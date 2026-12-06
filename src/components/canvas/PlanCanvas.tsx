@@ -57,7 +57,7 @@ import { OpeningGhost, openingFrame } from "./OpeningLayer";
 import { clampOpeningOffset, isOverOpening, placeOpening, type OpeningPlacement } from "@/lib/openingPlacement";
 import WallShape from "./WallShape";
 import { useHandFont } from "./useHandFont";
-import { BLUE_PENCIL, BLUE_PENCIL_FILL, INK, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
+import { BLUE_PENCIL, BLUE_PENCIL_FILL, INK, LETTER_SPACING_EM, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
 
 const PAN_DRAG_THRESHOLD_PX = 4;
 const WHEEL_ZOOM_INTENSITY = 0.002;
@@ -1453,6 +1453,7 @@ export default function PlanCanvas() {
                   fontSize={15}
                   fill={BLUE_PENCIL}
                   fontFamily={font}
+                  letterSpacing={15 * LETTER_SPACING_EM}
                 />
               )}
             </Layer>

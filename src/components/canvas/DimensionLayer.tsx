@@ -4,7 +4,7 @@ import { useMemo } from "react";
 import { Rect, Shape } from "react-konva";
 import type { Floor, Point } from "@/lib/types";
 import { computeDimensionStrings, type DimensionString } from "@/lib/dimensions";
-import { BLUE_PENCIL, GRAPHITE, INK, drawInkLine } from "@/lib/drafting";
+import { BLUE_PENCIL, GRAPHITE, INK, LETTER_SPACING_EM, drawInkLine } from "@/lib/drafting";
 import { formatFeetInches, worldToScreen } from "@/lib/units";
 
 type DimensionLayerProps = {
@@ -133,6 +133,11 @@ export function DimensionHits({
   );
 }
 
+/** Sets the lettering's tight tracking, where the browser's canvas supports letter spacing. */
+function setTracking(ctx: CanvasRenderingContext2D, size: number) {
+  if ("letterSpacing" in ctx) ctx.letterSpacing = `${size * LETTER_SPACING_EM}px`;
+}
+
 function drawString(
   ctx: CanvasRenderingContext2D,
   s: DimensionString,
@@ -204,10 +209,12 @@ function drawString(
       const lit = highlight === `${s.side}:${i}:${k}`;
       const runPx = Math.abs(sAlong(b) - sAlong(a));
       ctx.font = `${FONT_PX}px ${font}`;
+      setTracking(ctx, FONT_PX);
       const width = ctx.measureText(text).width;
       const size = Math.min(FONT_PX, (FONT_PX * (runPx - 2 * TICK_PX - 2)) / width);
       if (size < MIN_FONT_PX) continue; // too short to letter legibly at this zoom
       ctx.font = `${size}px ${font}`;
+      setTracking(ctx, size);
       ctx.fillStyle = lit ? BLUE_PENCIL : INK;
       if (lit) {
         // Pick out the run itself in blue pencil too.

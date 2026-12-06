@@ -4,7 +4,7 @@ import { Group, Rect, Shape, Text } from "react-konva";
 import type { Floor, Point } from "@/lib/types";
 import { polygonLabelPoint } from "@/lib/geometry";
 import { measureRoom, roomPolygon } from "@/lib/rooms";
-import { BLUE_PENCIL_FILL, GRAPHITE, INK, PAPER, fillPolygon } from "@/lib/drafting";
+import { BLUE_PENCIL_FILL, GRAPHITE, INK, LETTER_SPACING_EM, PAPER, fillPolygon } from "@/lib/drafting";
 import { PIXELS_PER_FOOT, formatFeetInches, worldToScreen } from "@/lib/units";
 
 type RoomLayerProps = {
@@ -125,7 +125,7 @@ export default function RoomLayer({ floor, zoom, pan, font, selectedRoomId, floo
                   fontSize={l.size}
                   fill={l.color}
                   fontFamily={font}
-                  letterSpacing={l.size >= 18 ? 1 : 0}
+                  letterSpacing={l.size * LETTER_SPACING_EM}
                 />
               );
               y += l.size + l.gap;

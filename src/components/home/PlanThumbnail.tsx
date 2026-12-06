@@ -3,7 +3,7 @@
 import { useId } from "react";
 import type { Floor, Point } from "@/lib/types";
 import type { PersistedPlan } from "@/lib/store";
-import { PALETTES } from "@/lib/drafting";
+import { LETTER_SPACING_EM, PALETTES } from "@/lib/drafting";
 
 // Thumbnails are part of the app's chrome, so they stay ink on paper whatever the sheet style.
 const { INK, PAPER } = PALETTES.paper;
@@ -31,7 +31,7 @@ export default function PlanThumbnail({ plan, className = "" }: { plan: Persiste
     return (
       <svg className={className} viewBox="0 0 40 30" preserveAspectRatio="xMidYMid slice" aria-hidden>
         <Grid id={gridId} x={0} y={0} w={40} h={30} />
-        <text x={20} y={16} textAnchor="middle" fontSize={2.4} fill="#a8a59e" style={{ fontFamily: "var(--font-architects)" }}>
+        <text x={20} y={16} textAnchor="middle" fontSize={2.4} fill="#a8a59e" style={{ fontFamily: "var(--font-lettering)", letterSpacing: `${LETTER_SPACING_EM}em` }}>
           EMPTY
         </text>
       </svg>
@@ -120,7 +120,7 @@ export default function PlanThumbnail({ plan, className = "" }: { plan: Persiste
             dominantBaseline="middle"
             fontSize={lettering}
             fill={INK}
-            style={{ fontFamily: "var(--font-architects)" }}
+            style={{ fontFamily: "var(--font-lettering)", letterSpacing: `${LETTER_SPACING_EM}em` }}
           >
             {room.name.toUpperCase()}
           </text>

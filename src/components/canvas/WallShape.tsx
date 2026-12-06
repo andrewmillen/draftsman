@@ -5,7 +5,7 @@ import { Circle, Group, Line, Text } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import type { Point } from "@/lib/types";
 import { wallPolygon } from "@/lib/geometry";
-import { BLUE_PENCIL, PAPER } from "@/lib/drafting";
+import { BLUE_PENCIL, LETTER_SPACING_EM, PAPER } from "@/lib/drafting";
 import { PIXELS_PER_FOOT, formatFeetInches, worldToScreen, screenToWorld } from "@/lib/units";
 
 type WallShapeProps = {
@@ -166,6 +166,7 @@ export default function WallShape({
             fontSize={14}
             fill={BLUE_PENCIL}
             fontFamily={font}
+            letterSpacing={14 * LETTER_SPACING_EM}
             listening={false}
           />
           )}

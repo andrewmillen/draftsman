@@ -10,7 +10,7 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-ui-sans);
   --font-mono: var(--font-geist-mono);
-  --font-hand: var(--font-architects);
+  --font-hand: var(--font-lettering);
 }
 
 /*
@@ -40,6 +40,13 @@
       opacity: 1;
       transform: none;
     }
+  }
+}
+
+/* The drawing's lettering is set a little tight everywhere it appears (LETTER_SPACING_EM). */
+@layer utilities {
+  .font-hand {
+    letter-spacing: -0.05em;
   }
 }
 

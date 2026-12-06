@@ -14,7 +14,7 @@ export function useHandFont(): string {
   const [family, setFamily] = useState(HAND_FONT_FALLBACK);
 
   useEffect(() => {
-    const loaded = getComputedStyle(document.documentElement).getPropertyValue("--font-architects").trim();
+    const loaded = getComputedStyle(document.documentElement).getPropertyValue("--font-lettering").trim();
     if (!loaded) return;
     let cancelled = false;
     document.fonts.load(`16px ${loaded}`).then(() => {

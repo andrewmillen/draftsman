@@ -271,7 +271,7 @@ function Sidebar({
         <span className="grid h-9 w-9 place-items-center rounded-xl bg-ink text-white">
           <LogoMark size={20} />
         </span>
-        <span className="font-hand text-lg leading-none tracking-wide text-ink">DRAFTSMAN</span>
+        <span className="font-hand text-lg leading-none text-ink">DRAFTSMAN</span>
       </div>
 
       <button

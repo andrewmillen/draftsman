@@ -93,8 +93,11 @@ export function setSheetStyle(style: SheetStyle) {
   WASH = p.WASH;
 }
 
+/** The lettering's tracking, as a share of its size: set a little tight, as a drafter letters. */
+export const LETTER_SPACING_EM = -0.05;
+
 /** Falls back to a generic hand-ish stack until the real font loads. */
-export const HAND_FONT_FALLBACK = "'Architects Daughter', 'Comic Sans MS', cursive";
+export const HAND_FONT_FALLBACK = "'Comic Sans MS', cursive";
 
 /** Small deterministic PRNG so a line's hand quirks don't shimmer from frame to frame. */
 export function seededRandom(seed: string): () => number {

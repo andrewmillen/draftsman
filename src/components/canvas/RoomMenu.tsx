@@ -190,7 +190,7 @@ function NameTab({
             onClose();
           }
         }}
-        className="mb-2.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-hand text-base uppercase tracking-wide text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-brand-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-100"
+        className="mb-2.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 font-hand text-base uppercase text-slate-900 placeholder:font-sans placeholder:text-sm placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-brand-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-100"
       />
 
       {/* Keep focus in the name field while clicking a chip, so it doesn't blur and save twice. */}
