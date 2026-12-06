@@ -27,6 +27,7 @@ import { WALL_BUILDS } from "@/lib/wallTypes";
 import {
   ApplianceIcon,
   CounterIcon,
+  FireplaceIcon,
   FurnitureIcon,
   CounterKindIcon,
   DoorIcon,
@@ -43,22 +44,24 @@ import { RailButton, type RailTool } from "./ToolRail";
 
 /** The building itself: walls and what's set into them. */
 const SHELL_TOOLS: RailTool[] = [
-  { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls, fences and columns · press W again for the next type", Icon: WallIcon },
-  { id: "door", label: "Door", shortcut: "D", tip: "Add doors · press D again for the next type", Icon: DoorIcon },
-  { id: "window", label: "Window", shortcut: "S", tip: "Add windows · press S again for the next type", Icon: WindowIcon },
+  { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls, fences and columns · press W again for the next type, ⇧W to go back", Icon: WallIcon },
+  { id: "door", label: "Door", shortcut: "D", tip: "Add doors · press D again for the next type, ⇧D to go back", Icon: DoorIcon },
+  { id: "window", label: "Window", shortcut: "S", tip: "Add windows · press S again for the next type, ⇧S to go back", Icon: WindowIcon },
 ];
 /** What goes in it. */
 const FITTING_TOOLS: RailTool[] = [
-  { id: "bath", label: "Bath", shortcut: "B", tip: "Add toilets, vanities, tubs and showers · press B again for the next type", Icon: FixtureIcon },
-  { id: "counter", label: "Counter", shortcut: "C", tip: "Draw counters and cabinets along walls, or add an island · press C again for the next type", Icon: CounterIcon },
-  { id: "appliance", label: "Appliance", shortcut: "A", tip: "Add the sink, range, fridge, dishwasher, washer and dryer · press A again for the next type", Icon: ApplianceIcon },
-  { id: "furniture", label: "Furniture", shortcut: "F", tip: "Add beds, sofas, tables and chairs · press F again for the next type", Icon: FurnitureIcon },
+  { id: "bath", label: "Bath", shortcut: "B", tip: "Add toilets, vanities, tubs and showers · press B again for the next type, ⇧B to go back", Icon: FixtureIcon },
+  { id: "counter", label: "Counter", shortcut: "C", tip: "Draw counters and cabinets along walls, or add an island · press C again for the next type, ⇧C to go back", Icon: CounterIcon },
+  { id: "appliance", label: "Appliance", shortcut: "A", tip: "Add the sink, range, fridge, dishwasher, washer and dryer · press A again for the next type, ⇧A to go back", Icon: ApplianceIcon },
+  { id: "fireplace", label: "Fireplace", shortcut: "E", tip: "Add a fireplace or wood stove, with its hearth · press E again for the next type, ⇧E to go back", Icon: FireplaceIcon },
+  { id: "furniture", label: "Furniture", shortcut: "F", tip: "Add beds, sofas, tables and chairs · press F again for the next type, ⇧F to go back", Icon: FurnitureIcon },
 ];
 
 /** Each placing tool's panel: its title and the key that steps through it. */
 const PLACING: Record<PlacingCategory, { title: string; key: string }> = {
   bath: { title: "Bath fixture to place", key: "B" },
   appliance: { title: "Appliance to place", key: "A" },
+  fireplace: { title: "Fireplace to place", key: "E" },
   furniture: { title: "Furniture to place", key: "F" },
 };
 
@@ -87,7 +90,7 @@ export default function BuildRail() {
   const lockedNote = (id: Tool) =>
     id === "furniture"
       ? furnitureLocked && "furniture is locked or hidden"
-      : id === "bath" || id === "counter" || id === "appliance"
+      : id === "bath" || id === "counter" || id === "appliance" || id === "fireplace"
         ? fixturesLocked && "fixtures are locked or hidden"
         : wallsLocked && "walls are locked";
   const button = (t: RailTool) => (
@@ -107,7 +110,9 @@ export default function BuildRail() {
       {tool === "wall" && !wallsLocked && <WallPanel />}
       {tool === "door" && !editingOne && !wallsLocked && <DoorPanel />}
       {tool === "window" && !editingOne && !wallsLocked && <WindowPanel />}
-      {(tool === "bath" || tool === "appliance") && !editingOne && !fixturesLocked && <FixturePanel category={tool} />}
+      {(tool === "bath" || tool === "appliance" || tool === "fireplace") && !editingOne && !fixturesLocked && (
+        <FixturePanel category={tool} />
+      )}
       {tool === "furniture" && !editingOne && !furnitureLocked && <FixturePanel category="furniture" />}
       {tool === "counter" && !editingOne && !fixturesLocked && <CounterPanel />}
       <nav aria-label="Building tools" className={`flex flex-col gap-0.5 p-1.5 ${FLOATING_SURFACE}`}>
@@ -313,7 +318,9 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
             ? "It sets into a counter, its back on the wall."
             : type.freeStanding
               ? "It stands where you click."
-              : "Its back finds the nearest wall."}{" "}
+              : type.wallGapIn
+                ? `It stands ${type.wallGapIn}" off the nearest wall.`
+                : "Its back finds the nearest wall."}{" "}
           Press <Kbd>R</Kbd> to turn {type.freeStanding ? "it" : "one standing free"}.
         </span>
       </Note>
@@ -368,7 +375,7 @@ function WallPanel() {
           <span className="font-semibold text-slate-700">{fixtureName({ kind, width: size.widthIn / 12 })}, {fixtureSizeLabel(kind, size)}.</span>{" "}
           {type.description}
           <span className="mt-1.5 block">
-            It snaps onto wall corners and into walls; hold <Kbd>⌥</Kbd> to place it anywhere.
+            It snaps onto wall corners and into walls; hold <Kbd>⌘</Kbd> to place it anywhere.
           </span>
         </Note>
       </PanelShell>

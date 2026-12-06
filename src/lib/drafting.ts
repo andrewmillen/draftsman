@@ -262,3 +262,51 @@ export function stipplePolygons(ctx: CanvasRenderingContext2D, polygons: Point[]
   ctx.stroke(stones);
   ctx.restore();
 }
+
+/** Screen px between insulation hatch lines. Fixed on screen, like hatching on a printed sheet. */
+const HATCH_SPACING_PX = 5;
+
+/**
+ * Fills the given polygons with fine 45° hatching (rising to the right, or with `dir` -1 falling),
+ * anchored to the drawing so it doesn't swim as you pan.
+ */
+export function hatchPolygons(ctx: CanvasRenderingContext2D, polygons: Point[][], pan: Point, color: string, dir: 1 | -1 = 1) {
+  if (polygons.length === 0) return;
+  const xs = polygons.flat().map((p) => p.x);
+  const ys = polygons.flat().map((p) => p.y);
+  const x0 = Math.min(...xs);
+  const x1 = Math.max(...xs);
+  const y0 = Math.min(...ys);
+  const y1 = Math.max(...ys);
+  ctx.save();
+  ctx.beginPath();
+  for (const poly of polygons) {
+    ctx.moveTo(poly[0].x, poly[0].y);
+    for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+    ctx.closePath();
+  }
+  ctx.clip();
+  ctx.strokeStyle = color;
+  ctx.globalAlpha *= 0.55;
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  if (dir === 1) {
+    // Lines x - y = c, with c stepping from a multiple of the spacing tied to the pan.
+    const phase = (((pan.x - pan.y) % HATCH_SPACING_PX) + HATCH_SPACING_PX) % HATCH_SPACING_PX;
+    const start = Math.floor((x0 - y1 - phase) / HATCH_SPACING_PX) * HATCH_SPACING_PX + phase;
+    for (let c = start; c <= x1 - y0; c += HATCH_SPACING_PX) {
+      ctx.moveTo(c + y0, y0);
+      ctx.lineTo(c + y1, y1);
+    }
+  } else {
+    // Lines x + y = c.
+    const phase = (((pan.x + pan.y) % HATCH_SPACING_PX) + HATCH_SPACING_PX) % HATCH_SPACING_PX;
+    const start = Math.floor((x0 + y0 - phase) / HATCH_SPACING_PX) * HATCH_SPACING_PX + phase;
+    for (let c = start; c <= x1 + y1; c += HATCH_SPACING_PX) {
+      ctx.moveTo(c - y0, y0);
+      ctx.lineTo(c - y1, y1);
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+}

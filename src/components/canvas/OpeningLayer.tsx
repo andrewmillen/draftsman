@@ -9,6 +9,7 @@ import { pointAlongSegment, projectOntoSegment, wallPolygon } from "@/lib/geomet
 import { isPair, isPairStyle, swingReach } from "@/lib/catalog";
 import { bayGeometry, bayWallParts, type Local } from "@/lib/bay";
 import { clampOpeningOffset } from "@/lib/openingPlacement";
+import { snapOff } from "@/lib/keys";
 import { PIXELS_PER_FOOT, worldToScreen, screenToWorld } from "@/lib/units";
 
 type OpeningLayerProps = {
@@ -183,7 +184,7 @@ function OpeningSymbol({
           e.target.position({ x: 0, y: 0 });
           const at = pointerOffset(e);
           if (at === null) return;
-          onMove(clampOpeningOffset(at + grabDeltaRef.current, opening.width, frame.wallLength), e.evt.altKey);
+          onMove(clampOpeningOffset(at + grabDeltaRef.current, opening.width, frame.wallLength), snapOff(e.evt));
         }}
         onDragEnd={(e) => {
           e.target.position({ x: 0, y: 0 });

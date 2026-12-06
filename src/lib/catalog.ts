@@ -29,12 +29,14 @@ export function windowStyleLabel(style: WindowStyle | undefined): string {
 }
 
 /** The next type along, for tapping the tool's key again to cycle through them. */
-function nextOf<T extends string>(list: { id: T }[], current: T | undefined): T {
-  const i = list.findIndex((s) => s.id === current);
-  return list[(i + 1) % list.length].id;
+/** The next one in the list after `current` (or before it, with `step` -1), wrapping round. */
+function nextOf<T extends string>(list: { id: T }[], current: T | undefined, step: 1 | -1 = 1): T {
+  const i = Math.max(0, list.findIndex((s) => s.id === current));
+  return list[(i + step + list.length) % list.length].id;
 }
-export const nextDoorStyle = (style: DoorStyle | undefined) => nextOf(DOOR_STYLES, style ?? "single");
-export const nextWindowStyle = (style: WindowStyle | undefined) => nextOf(WINDOW_STYLES, style ?? "double-hung");
+export const nextDoorStyle = (style: DoorStyle | undefined, step: 1 | -1 = 1) => nextOf(DOOR_STYLES, style ?? "single", step);
+export const nextWindowStyle = (style: WindowStyle | undefined, step: 1 | -1 = 1) =>
+  nextOf(WINDOW_STYLES, style ?? "double-hung", step);
 
 /** Casement sashes top out around 3' wide; wider openings get a pair, hinged at each side. */
 export const CASEMENT_PAIR_MIN_IN = 48;

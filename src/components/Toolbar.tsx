@@ -22,6 +22,7 @@ import {
   LogoMark,
   PlusIcon,
   RedoIcon,
+  RoomLabelIcon,
   SlidersIcon,
   UndoIcon,
   UnlockIcon,
@@ -158,6 +159,7 @@ const LAYER_ICONS: Record<LayerId, React.ReactNode> = {
   fixtures: <FixtureIcon size={18} />,
   furniture: <FurnitureIcon size={18} />,
   floors: <FloorIcon size={18} />,
+  rooms: <RoomLabelIcon size={18} />,
   dimensions: <DimensionIcon size={18} />,
 };
 

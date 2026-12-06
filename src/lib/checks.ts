@@ -7,13 +7,18 @@ import { clearSpan } from "./openingSnap";
 import { measureRoom, presetFor, roomPolygon, roomWarning } from "./rooms";
 import { formatFeetInches } from "./units";
 import {
+  HEARTH_FRONT_IN,
+  HEARTH_SIDE_IN,
+  STOVE_PAD_FRONT_IN,
   TOILET_FRONT_CLEARANCE_IN,
   TOILET_SIDE_CLEARANCE_IN,
   fixtureAxes,
   fixtureCorners,
+  fixtureHearth,
   fixtureName,
   fixturePoint,
   fixtureType,
+  setInto,
 } from "./fixtures";
 import { counterOutline, counterPieces } from "./counters";
 
@@ -709,6 +714,8 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     for (let j = i + 1; j < floor.fixtures.length; j++) {
       const a = floor.fixtures[i];
       const b = floor.fixtures[j];
+      // A sink or cooktop set into an island is meant to be on it.
+      if (setInto(a, b) || setInto(b, a)) continue;
       if (!convexOverlap(fixtureCore(a), fixtureCore(b))) continue;
       issues.push({
         id: issueId("fixture-fixture", [a.id, b.id]),
@@ -719,6 +726,25 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
         area: [...fixtureCorners(a), ...fixtureCorners(b)],
       });
     }
+  }
+
+  // Anything standing on a hearth: a spark or a log can land there.
+  for (const fire of floor.fixtures) {
+    const hearth = fixtureHearth(fire);
+    if (!hearth) continue;
+    const onIt = floor.fixtures.filter((f) => f.id !== fire.id && convexOverlap(hearth, fixtureCore(f)));
+    if (onIt.length === 0) continue;
+    const stove = fire.kind === "wood-stove";
+    issues.push({
+      id: issueId("hearth", [fire.id, ...onIt.map((f) => f.id)]),
+      severity: "warning",
+      title: `The ${fixtureName(onIt[0]).toLowerCase()} is on the ${stove ? "stove's hearth pad" : "hearth"}`,
+      detail: stove
+        ? `The pad is there to catch embers when the door's open: keep it clear, ${STOVE_PAD_FRONT_IN}" out in front.`
+        : `Code wants the hearth kept clear, ${HEARTH_FRONT_IN}" out in front and ${HEARTH_SIDE_IN}" past each side of the opening: sparks and rolling logs land there.`,
+      targets: { fixtures: [fire.id, ...onIt.map((f) => f.id)] },
+      area: [...hearth, ...onIt.flatMap((f) => fixtureCorners(f))],
+    });
   }
 
   // Doors that swing into a fixture.
@@ -916,7 +942,7 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
       ...walls.map((poly) => ({ edges: ringEdges(poly), label: "wall" })),
       ...base.flatMap((c) => counterPieces(c).map((piece) => ({ edges: ringEdges(piece), label: "counter" }))),
       ...floor.fixtures
-        .filter((f) => f.id !== island.id)
+        .filter((f) => f.id !== island.id && !setInto(f, island))
         .map((f) => ({ edges: ringEdges(fixtureCorners(f)), label: fixtureName(f).toLowerCase() })),
     ];
     const { across, facing } = fixtureAxes(island.rotation);

@@ -2,13 +2,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Fixture, FixtureKind, Point } from "@/lib/types";
-import { fixtureInches, fixtureLayer, kindsIn, fixtureName, fixtureSizeLabel, fixtureType, type FixtureSize } from "@/lib/fixtures";
+import {
+  fixtureInches,
+  fixtureLayer,
+  kindsIn,
+  fixtureName,
+  fixtureSizeLabel,
+  fixtureType,
+  type FixtureSize,
+  type FlipAxis,
+} from "@/lib/fixtures";
 import { formatFeetInches } from "@/lib/units";
 import type { Issue } from "@/lib/checks";
 import IssueNotes from "../IssueNotes";
 import { placePanel } from "./placePanel";
 import { Chip, IconButton, POPOVER_SURFACE, Row } from "../ui/primitives";
-import { FixtureKindIcon, FlipHorizontalIcon, TrashIcon } from "../ui/Icons";
+import { FixtureKindIcon, FlipHorizontalIcon, FlipVerticalIcon, TrashIcon } from "../ui/Icons";
 
 const MENU_WIDTH = 300;
 const GAP_PX = 16;
@@ -27,11 +36,11 @@ export default function FixtureMenu({
   container,
   onKind,
   onSize,
-  onRotate,
+  canFlip,
+  onFlip,
   onAngle,
   onAngleStart,
   onAngleEnd,
-  onMirror,
   onDelete,
 }: {
   fixture: Fixture;
@@ -45,13 +54,14 @@ export default function FixtureMenu({
   container: { width: number; height: number };
   onKind: (kind: FixtureKind) => void;
   onSize: (size: FixtureSize) => void;
-  onRotate: () => void;
+  /** Which flips make sense for it (none for a column; not round to face the wall it's against). */
+  canFlip: Record<FlipAxis, boolean>;
+  onFlip: (axis: FlipAxis) => void;
   /** Turns it to an exact angle, in degrees. */
   onAngle: (degrees: number) => void;
   /** A slider drag starts and ends: everything between is one undo step. */
   onAngleStart: () => void;
   onAngleEnd: () => void;
-  onMirror: () => void;
   onDelete: () => void;
 }) {
   const type = fixtureType(fixture.kind);
@@ -182,19 +192,22 @@ export default function FixtureMenu({
         </div>
       )}
 
-      <Row label="Turn">
-        <Chip onClick={onRotate} title="Turn it a quarter turn clockwise (R; ⇧R turns it 15°)">
-          <RotateIcon /> Rotate
-        </Chip>
-        {fixtureLayer(fixture.kind) !== "furniture" && (
+      {fixtureLayer(fixture.kind) !== "furniture" && (
+        <Row label="Angle">
           <AngleField key={fixture.rotation} degrees={fixture.rotation} onChange={onAngle} />
-        )}
-        {fixture.kind === "tub" && (
-          <Chip onClick={onMirror} title="Put the drain at the other end (⇧H)">
-            <FlipHorizontalIcon size={14} /> Drain end
+        </Row>
+      )}
+
+      {(canFlip.horizontal || canFlip.vertical) && (
+        <Row label="Flip">
+          <Chip disabled={!canFlip.horizontal} onClick={() => onFlip("horizontal")} title="Flip horizontally (⇧H)">
+            <FlipHorizontalIcon size={14} /> Horizontal
           </Chip>
-        )}
-      </Row>
+          <Chip disabled={!canFlip.vertical} onClick={() => onFlip("vertical")} title="Flip vertically (⇧V)">
+            <FlipVerticalIcon size={14} /> Vertical
+          </Chip>
+        </Row>
+      )}
 
       <IssueNotes issues={issues} />
 
@@ -306,14 +319,5 @@ function AngleField({ degrees, onChange }: { degrees: number; onChange: (degrees
       />
       °
     </label>
-  );
-}
-
-function RotateIcon() {
-  return (
-    <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M20 12a8 8 0 1 1-2.34-5.66" />
-      <path d="M20 4v5h-5" />
-    </svg>
   );
 }

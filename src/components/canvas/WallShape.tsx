@@ -7,6 +7,7 @@ import type { Point } from "@/lib/types";
 import { wallPolygon } from "@/lib/geometry";
 import { BLUE_PENCIL, LETTER_SPACING_EM, PAPER } from "@/lib/drafting";
 import { PIXELS_PER_FOOT, formatFeetInches, worldToScreen, screenToWorld } from "@/lib/units";
+import { snapOff } from "@/lib/keys";
 
 type WallShapeProps = {
   start: Point;
@@ -24,11 +25,12 @@ type WallShapeProps = {
   /** Whole-wall drag: called at the start, then with the total offset (feet) on every move. */
   onWallDragStart?: () => void;
   /** `shift` locks the move to one axis. */
-  onWallDragMove?: (delta: Point, shift: boolean) => void;
+  /** `free` with ⌘ held: no grid, no lining up. */
+  onWallDragMove?: (delta: Point, shift: boolean, free: boolean) => void;
   onWallDragEnd?: () => void;
   /** `shift` keeps the wall square (horizontal or vertical). */
-  onMoveStartNode?: (point: Point, shift: boolean) => void;
-  onMoveEndNode?: (point: Point, shift: boolean) => void;
+  onMoveStartNode?: (point: Point, shift: boolean, free: boolean) => void;
+  onMoveEndNode?: (point: Point, shift: boolean, free: boolean) => void;
   /** Bracket an endpoint drag, so the whole gesture becomes one undo step. */
   onNodeDragStart?: () => void;
   onNodeDragEnd?: () => void;
@@ -86,7 +88,8 @@ export default function WallShape({
         x: (pointer.x - origin.x) / (zoom * PIXELS_PER_FOOT),
         y: (pointer.y - origin.y) / (zoom * PIXELS_PER_FOOT),
       },
-      e.evt.shiftKey
+      e.evt.shiftKey,
+      snapOff(e.evt)
     );
   }
 
@@ -145,7 +148,7 @@ export default function WallShape({
             x={screenStart.x}
             y={screenStart.y}
             onDragMove={(e) =>
-              onMoveStartNode?.(screenToWorld({ x: e.target.x(), y: e.target.y() }, zoom, pan), e.evt.shiftKey)
+              onMoveStartNode?.(screenToWorld({ x: e.target.x(), y: e.target.y() }, zoom, pan), e.evt.shiftKey, snapOff(e.evt))
             }
           />
           <Circle
@@ -153,7 +156,7 @@ export default function WallShape({
             x={screenEnd.x}
             y={screenEnd.y}
             onDragMove={(e) =>
-              onMoveEndNode?.(screenToWorld({ x: e.target.x(), y: e.target.y() }, zoom, pan), e.evt.shiftKey)
+              onMoveEndNode?.(screenToWorld({ x: e.target.x(), y: e.target.y() }, zoom, pan), e.evt.shiftKey, snapOff(e.evt))
             }
           />
           {showLength && (

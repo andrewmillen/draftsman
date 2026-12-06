@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { create } from "zustand";
+import { create, type StateCreator } from "zustand";
 import type { Counter, CounterKind, DoorStyle, Fixture, FixtureKind, Floor, FloorFinish, Opening, Point, Tool, WallBuild, WallType, WindowStyle } from "./types";
 import { DEFAULT_LAYERS, type LayerId, type LayerState } from "./layers";
 import type { SnapTarget } from "./geometry";
@@ -21,7 +21,10 @@ import {
   DEFAULT_PLACING_KINDS,
   FIXTURE_TYPES,
   PLACING_CATEGORIES,
+  carriedWith,
   fixtureType,
+  islandContents,
+  squareDegrees,
   type FixtureSize,
   type PlacingCategory,
 } from "./fixtures";
@@ -253,11 +256,21 @@ const DEFAULT_COUNTER_PRESET: CounterPreset = { kind: "base" };
 export type FixturePreset = {
   /** What each tool places next. */
   kinds: Record<PlacingCategory, FixtureKind>;
-  /** Which way one placed away from any wall faces (degrees, as Fixture.rotation). */
+  /**
+   * Which way one placed away from any wall faces (degrees, as Fixture.rotation). Always a right
+   * angle: a piece turned to some free angle keeps it, but the next one still comes in square.
+   */
   rotation: number;
   sizes: Record<FixtureKind, FixtureSize>;
 };
 const FIXTURE_KINDS: FixtureKind[] = FIXTURE_TYPES.map((t) => t.id);
+
+/** These fixtures' ids, and those of whatever's set into any islands among them (which go with them). */
+function withIslandContents(fixtures: Fixture[], ids: string[]): Set<string> {
+  const out = new Set(ids);
+  for (const f of fixtures) if (out.has(f.id)) for (const x of islandContents(fixtures, f)) out.add(x.id);
+  return out;
+}
 const DEFAULT_FIXTURE_PRESET: FixturePreset = { kinds: DEFAULT_PLACING_KINDS, rotation: 0, sizes: DEFAULT_FIXTURE_SIZES };
 
 /** The size the preset holds for a kind. */
@@ -286,7 +299,7 @@ export function presetWallThicknessIn(preset: WallPreset, build: WallBuild): num
 
 /** The tool that places a category of fixture, and the other way round. */
 export function toolCategory(tool: Tool): PlacingCategory | null {
-  return tool === "bath" || tool === "appliance" || tool === "furniture" ? tool : null;
+  return tool === "bath" || tool === "appliance" || tool === "fireplace" || tool === "furniture" ? tool : null;
 }
 
 /**
@@ -366,7 +379,7 @@ function validSelection(
 let batchDepth = 0;
 let batchStart: Snapshot | null = null;
 
-export const usePlanStore = create<PlanState>()((set, get) => {
+const planStore: StateCreator<PlanState> = (set, get) => {
   const initial = blankPlan();
 
   /** Applies a change to the plan, recording an undo step unless we're inside a batch. */
@@ -673,10 +686,22 @@ export const usePlanStore = create<PlanState>()((set, get) => {
       set((state) =>
         commit(
           state,
-          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({
-            ...f,
-            fixtures: f.fixtures.map((x) => (x.id === id ? { ...x, ...patch } : x)),
-          }))
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => {
+            const was = f.fixtures.find((x) => x.id === id);
+            if (!was) return f;
+            const next = { ...was, ...patch };
+            // An island takes what's set into it (a sink, a cooktop) along when it moves or turns.
+            const carried =
+              next.kind === "island" && (patch.center || patch.rotation !== undefined)
+                ? new Set(islandContents(f.fixtures, was).map((x) => x.id))
+                : null;
+            return {
+              ...f,
+              fixtures: f.fixtures.map((x) =>
+                x.id === id ? next : carried?.has(x.id) ? { ...x, ...carriedWith(x, was, next) } : x
+              ),
+            };
+          })
         )
       ),
 
@@ -684,7 +709,10 @@ export const usePlanStore = create<PlanState>()((set, get) => {
       set((state) => ({
         ...commit(
           state,
-          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, fixtures: f.fixtures.filter((x) => x.id !== id) }))
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => {
+            const gone = withIslandContents(f.fixtures, [id]);
+            return { ...f, fixtures: f.fixtures.filter((x) => !gone.has(x.id)) };
+          })
         ),
         selectedFixtureId: state.selectedFixtureId === id ? null : state.selectedFixtureId,
       })),
@@ -766,10 +794,11 @@ export const usePlanStore = create<PlanState>()((set, get) => {
         const { walls, openings, fixtures, counters } = state.multiSelection;
         if (walls.length + openings.length + fixtures.length + counters.length === 0) return {};
         const floors = mapActiveFloor(state.floors, state.activeFloorId, (f) => {
+          const goneFixtures = withIslandContents(f.fixtures, fixtures);
           const kept = {
             ...f,
             openings: f.openings.filter((o) => !openings.includes(o.id)),
-            fixtures: f.fixtures.filter((x) => !fixtures.includes(x.id)),
+            fixtures: f.fixtures.filter((x) => !goneFixtures.has(x.id)),
             counters: f.counters.filter((x) => !counters.includes(x.id)),
           };
           return walls.length > 0 ? classifyWalls(deleteWallsOp(kept, walls)) : kept;
@@ -788,6 +817,8 @@ export const usePlanStore = create<PlanState>()((set, get) => {
         // Likewise a fixture, when fixtures are locked or hidden.
         if (id === "fixtures" && (layers.fixtures.locked || !layers.fixtures.visible)) return { layers, selectedFixtureId: null, selectedCounterId: null };
         if (id === "furniture" && (layers.furniture.locked || !layers.furniture.visible)) return { layers, selectedFixtureId: null };
+        // And a room being named, when room labels are hidden or locked.
+        if (id === "rooms" && (layers.rooms.locked || !layers.rooms.visible)) return { layers, selectedRoomId: null };
         return { layers };
       }),
     setDoorPreset: (patch) =>
@@ -804,7 +835,7 @@ export const usePlanStore = create<PlanState>()((set, get) => {
         const category = kind && fixtureType(kind).category;
         if (kind && category && (PLACING_CATEGORIES as string[]).includes(category)) next.kinds[category as PlacingCategory] = kind;
         if (kind && size) next.sizes[kind] = size;
-        if (rotation !== undefined) next.rotation = rotation;
+        if (rotation !== undefined) next.rotation = squareDegrees(rotation);
         return { fixturePreset: next };
       }),
     setCounterPreset: (patch) => set((state) => ({ counterPreset: { ...state.counterPreset, ...patch } })),
@@ -827,7 +858,25 @@ export const usePlanStore = create<PlanState>()((set, get) => {
     setZoom: (zoom) => set({ zoom: Math.min(4, Math.max(0.25, zoom)) }),
     setPan: (pan) => set({ pan }),
   };
-});
+};
+
+/**
+ * The one plan store. A hot reload while developing re-runs this module, which would otherwise
+ * make a new, empty store: the open plan would vanish, and autosave could write the blank one
+ * over it. So the store lives across reloads, and only takes up the new code's actions (and any
+ * state it didn't have before).
+ */
+const makePlanStore = () => create<PlanState>()(planStore);
+const hot = globalThis as unknown as { __draftsmanPlanStore?: ReturnType<typeof makePlanStore> };
+export const usePlanStore = hot.__draftsmanPlanStore ?? makePlanStore();
+if (hot.__draftsmanPlanStore) {
+  const live = usePlanStore.getState() as unknown as Record<string, unknown>;
+  const fresh = planStore(usePlanStore.setState, usePlanStore.getState, usePlanStore) as unknown as Record<string, unknown>;
+  usePlanStore.setState(
+    Object.fromEntries(Object.entries(fresh).filter(([k, v]) => typeof v === "function" || !(k in live))) as Partial<PlanState>
+  );
+}
+if (process.env.NODE_ENV === "development") hot.__draftsmanPlanStore = usePlanStore;
 
 /** A new, empty plan: one floor, everything shown. */
 export function blankPlan(): PersistedPlan {
@@ -896,6 +945,9 @@ export function restorePlan(persisted: unknown): PersistedPlan {
       counters: Array.isArray(f.counters) ? f.counters : [],
     }))
     .map(weldFloor)
+    // Rooms are worked out afresh, so plans saved before a fix to finding them get it too
+    // (rooms keep their names and floors).
+    .map((f) => ({ ...f, rooms: detectRooms(f) }))
     .map(classifyWalls);
   const northAngle = typeof saved.northAngle === "number" ? normalizeDegrees(saved.northAngle) : 0;
   // Layers added since the plan was saved start out shown; the old dimensions switch carries over.
@@ -922,7 +974,7 @@ export function restorePlan(persisted: unknown): PersistedPlan {
   ) as Record<PlacingCategory, FixtureKind>;
   const fixturePreset: FixturePreset = {
     kinds,
-    rotation: typeof savedFixtures?.rotation === "number" ? savedFixtures.rotation : 0,
+    rotation: typeof savedFixtures?.rotation === "number" ? squareDegrees(savedFixtures.rotation) : 0,
     sizes: { ...DEFAULT_FIXTURE_SIZES, ...savedFixtures?.sizes },
   };
   const counterPreset: CounterPreset = {

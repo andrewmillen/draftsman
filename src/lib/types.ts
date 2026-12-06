@@ -123,7 +123,10 @@ export type FixtureKind =
   | "post"
   | "steel-column"
   | "concrete-column"
-  | "round-column";
+  | "round-column"
+  | "fireplace"
+  | "wood-stove"
+  | "gas-fireplace";
 
 /**
  * A fixture set on the floor: a rectangle of `width` by `depth` (feet) around `center`, turned by
@@ -183,4 +186,5 @@ export type Tool =
   | "bath"
   | "counter"
   | "appliance"
+  | "fireplace"
   | "furniture";

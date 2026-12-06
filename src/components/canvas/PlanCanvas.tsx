@@ -7,6 +7,7 @@ import type Konva from "konva";
 import { usePlanStore, useActiveFloor, useFloorBelow } from "@/lib/store";
 import type { Counter, CounterKind, Fixture, FixtureKind, Opening, Point, Tool } from "@/lib/types";
 import { PIXELS_PER_FOOT, formatFeetInches, screenToWorld, worldToScreen } from "@/lib/units";
+import { snapOff } from "@/lib/keys";
 import {
   constrainToAxis,
   distance,
@@ -66,12 +67,16 @@ import { clampOpeningOffset, isOverOpening, placeOpening, type OpeningPlacement 
 import WallShape from "./WallShape";
 import FixtureHits, { FixtureDrawings, FixtureGhost } from "./FixtureLayer";
 import FixtureMenu from "./FixtureMenu";
+import RotateHandle from "./RotateHandle";
 import CounterHits, { CounterDraft, CounterDrawings } from "./CounterLayer";
 import CounterMenu, { counterKind } from "./CounterMenu";
 import { counterFront, counterLength, faceNear, loopLength, loopPoint, projectToLoop, traceRun, unwrapLoop } from "@/lib/counters";
 import {
+  canFlipFixture,
   fixtureAt,
   fixtureAxes,
+  flipFixture,
+  type FlipAxis,
   fixtureSizeLabel,
   kindsIn,
   fixtureInches,
@@ -80,12 +85,14 @@ import {
   placeFixture,
   reshapeFixture,
   rotateDegrees,
+  setInto,
   stepFixtureSize,
   fixtureLayer,
   fixtureType,
   COUNTER_DEPTH_IN,
   UPPER_DEPTH_IN,
   type FixtureSize,
+  type PlacingCategory,
 } from "@/lib/fixtures";
 import { useHandFont } from "./useHandFont";
 import { BLUE_PENCIL, BLUE_PENCIL_FILL, INK, LETTER_SPACING_EM, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
@@ -121,8 +128,8 @@ function selectedCounterNow(): Counter | null {
 }
 
 /** The key that places (and steps through) a fixture's kind: B, A, F; an island's is C. */
-const CATEGORY_KEY = { bath: "B", appliance: "A", furniture: "F", casework: "C", structure: "W" } as const;
-const KEY_TOOLS = { b: "bath", a: "appliance", f: "furniture" } as const;
+const CATEGORY_KEY = { bath: "B", appliance: "A", fireplace: "E", furniture: "F", casework: "C", structure: "W" } as const;
+const KEY_TOOLS = { b: "bath", a: "appliance", e: "fireplace", f: "furniture" } as const;
 
 const COUNTER_KIND_ORDER = ["base", "upper", "island"] as const;
 /** How deep each kind of run is, in feet. */
@@ -202,15 +209,16 @@ function contextualHint({
       }`;
     case "bath":
     case "appliance":
+    case "fireplace":
     case "furniture":
       if (selectedFixture)
         return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Arrow keys nudge · Click elsewhere to add another`;
       return `Click to add a ${placingFixture} · ${
         placingFreeStanding ? "It stands where you click" : "It backs onto the nearest wall"
-      } · R turns it, ⌥ for free`;
+      } · R turns it, ⌘ for free`;
     case "wall":
       if (wallTool.column)
-        return `Click to add a ${wallTool.name} · Snaps to corners and into walls, ⌥ for free · Tab for the size, W for the next`;
+        return `Click to add a ${wallTool.name} · Snaps to corners and into walls, ⌘ for free · Tab for the size, W for the next`;
       return drafting
         ? `Click to place the next corner · Hold Shift for 90° · Esc to stop · W for ${wallTool.next}`
         : `Click to start a ${wallTool.name} · Snaps to corners, along walls, and 15° angles · ${
@@ -220,12 +228,12 @@ function contextualHint({
       if (selectedOpening === "door")
         return "D for the next type, Tab for the next width · Drag to slide · Click another wall to add another door";
       return hasWalls
-        ? `Click a wall to add a ${placing}${placingSwings ? " · Swings toward your cursor's side" : ""} · Snaps to even spacing, ⌥ for free`
+        ? `Click a wall to add a ${placing}${placingSwings ? " · Swings toward your cursor's side" : ""} · Snaps to even spacing, ⌘ for free`
         : "Draw some walls first (W)";
     case "window":
       if (selectedOpening === "window")
         return "S for the next type, Tab for the next width · Drag to slide · Click another wall to add another window";
-      return hasWalls ? `Click a wall to add a ${placing} · Snaps to center and even spacing, ⌥ for free` : "Draw some walls first (W)";
+      return hasWalls ? `Click a wall to add a ${placing} · Snaps to center and even spacing, ⌘ for free` : "Draw some walls first (W)";
     case "multiselect":
       if (wallsLocked) return "Walls are locked · Unlock them under View → Layers to select them";
       if (multiCount > 0) return "Delete or X removes them · Shift-drag or Shift-click to add more · Esc to clear";
@@ -234,16 +242,16 @@ function contextualHint({
       if (selectedOpening === "door")
         return selectedSwings
           ? "D for the next type, Tab for the next width · Drag to slide it · ⇧H / ⇧V flip it"
-          : "D for the next type, Tab for the next width · Drag to slide it, ⌥ for free";
+          : "D for the next type, Tab for the next width · Drag to slide it, ⌘ for free";
       if (selectedOpening === "window")
         return selectedSwings
           ? "S for the next type, Tab for the next width · Drag to slide it · ⇧H / ⇧V flip it"
-          : "S for the next type, Tab for the next width · Drag to slide it, ⌥ for free";
+          : "S for the next type, Tab for the next width · Drag to slide it, ⌘ for free";
       if (selectedFixture)
-        return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Drag or arrow keys to move · X removes`;
+        return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Drag (⌘ for free) or arrow keys to move · X removes`;
       if (selectedCounter) return "C switches base and upper cabinets · Delete or X removes";
       if (selectedRoom) return "Name the room and pick its floor · Enter to finish · Click another room to edit it";
-      if (selectedWall) return "W for the next material · Drag to move · Drag an end to reshape · Delete or X removes";
+      if (selectedWall) return "W for the next material · Drag to move or drag an end to reshape, ⌘ for free · X removes";
       if (wallsLocked) return "Walls are locked · Click a room to name it and pick its floor";
       return "Click anything to edit it · Click a dimension to type it · Drag the background to pan";
   }
@@ -357,6 +365,9 @@ export default function PlanCanvas() {
   const columnMode = tool === "wall" && wallPreset.build === "column";
   const toolLayer = placingCategory === "furniture" ? "furniture" : placingCategory || tool === "counter" ? "fixtures" : null;
   const toolEditable = toolLayer === "furniture" ? furnitureEditable : toolLayer === "fixtures" ? fixturesEditable : true;
+  // Placing a sink, range or dishwasher: an island takes one, rather than catching the click.
+  const placingKindNow = placingCategory ? fixturePreset.kinds[placingCategory] : null;
+  const intoIslands = placingKindNow !== null && !!fixtureType(placingKindNow).inCounter;
 
   const font = useHandFont();
   const activeFloor = useActiveFloor();
@@ -367,9 +378,9 @@ export default function PlanCanvas() {
   const [chainStart, setChainStart] = useState<SnapTarget | null>(null);
   const [hoverTarget, setHoverTarget] = useState<SnapTarget | null>(null);
   // With the Door or Window tool: where one would go if you clicked now.
-  // Where the cursor is while placing a door or window (screen px), and whether ⌥ is held. The
+  // Where the cursor is while placing a door or window (screen px), and whether ⌘ is held. The
   // preview is worked out from this on every render, so it updates the moment anything it
-  // depends on changes (a new type or width from the keyboard, ⌥, an undo), not just on a move.
+  // depends on changes (a new type or width from the keyboard, ⌘, an undo), not just on a move.
   const [placementPointer, setPlacementPointer] = useState<{ pointer: Point; free: boolean } | null>(null);
   const drafting = chainStart !== null;
 
@@ -439,7 +450,7 @@ export default function PlanCanvas() {
   // Spacing guides while a door or window is slid along its wall.
   const [openingGuides, setOpeningGuides] = useState<OpeningGuides>(NO_GUIDES);
 
-  /** Slides an opening, settling it where the spacing comes out even (unless ⌥ is held). */
+  /** Slides an opening, settling it where the spacing comes out even (unless ⌘ is held). */
   function slideOpening(id: string, offset: number, free: boolean) {
     const opening = activeFloor.openings.find((o) => o.id === id);
     if (!opening) return;
@@ -531,9 +542,16 @@ export default function PlanCanvas() {
 
   /**
    * Where a dragged corner lands: onto a corner or wall it can join, else square to its wall with
-   * Shift, lined up with other corners.
+   * Shift, lined up with other corners. With ⌘ (`free`), exactly where it's put (still square
+   * with Shift).
    */
-  function placeCorner(point: Point, otherEnd: Point, shift: boolean, nodeId: string): Point {
+  function placeCorner(point: Point, otherEnd: Point, shift: boolean, nodeId: string, free = false): Point {
+    if (free) {
+      joinRef.current = { nodeId, target: null };
+      setJoinTarget(null);
+      setDragGuides([]);
+      return shift ? constrainToAxis(otherEnd, point) : point;
+    }
     const grid = showGrid ? gridSize : undefined;
     const exclude = new Set([nodeId]);
     const locked = shift ? constrainToAxis(otherEnd, point, grid) : null;
@@ -625,7 +643,7 @@ export default function PlanCanvas() {
    * D (doors) or S (windows) steps the selected one to the next type. While placing, it also
    * sets the type of the next one, so tapping the tool's key again cycles what you're placing.
    */
-  function cycleOpeningType(kind: "door" | "window") {
+  function cycleOpeningType(kind: "door" | "window", step: 1 | -1 = 1) {
     const state = usePlanStore.getState();
     const target = state.selectedOpeningId ? openingWithFrame(state.selectedOpeningId) : null;
     const selected = target && target.opening.kind === kind ? target : null;
@@ -633,7 +651,7 @@ export default function PlanCanvas() {
     if (!selected && !placing) return;
     if (kind === "door") {
       const current = selected ? selected.opening.style : state.openingPresets.door.style;
-      const style = nextDoorStyle(current);
+      const style = nextDoorStyle(current, step);
       const fromIn = selected ? openingWidthInches(selected.opening) : state.openingPresets.door.widthIn;
       const widthIn = nearestStandardWidth(style, fromIn);
       if (placing) setDoorPreset({ style, widthIn });
@@ -647,7 +665,7 @@ export default function PlanCanvas() {
       }
     } else {
       const current = selected ? selected.opening.windowStyle : state.openingPresets.window.style;
-      const style = nextWindowStyle(current);
+      const style = nextWindowStyle(current, step);
       // Bays come in wider sizes than flat windows, so the width follows the type.
       const fromIn = selected ? openingWidthInches(selected.opening) : state.openingPresets.window.widthIn;
       const widthIn = nearestStandardWindowWidth(style, fromIn);
@@ -695,13 +713,13 @@ export default function PlanCanvas() {
    * B, A or F again: the next type in that set, for the selected one if it's one of them, and
    * while that tool is out, for the next one placed.
    */
-  function cycleFixtureKind(category: "bath" | "appliance" | "furniture") {
+  function cycleFixtureKind(category: PlacingCategory, step: 1 | -1 = 1) {
     const state = usePlanStore.getState();
     const picked = selectedFixtureNow();
     const selected = picked && fixtureType(picked.kind).category === category ? picked : null;
     const placing = state.tool === category;
     if (!selected && !placing) return;
-    const kind = nextFixtureKind(selected ? selected.kind : state.fixturePreset.kinds[category]);
+    const kind = nextFixtureKind(selected ? selected.kind : state.fixturePreset.kinds[category], step);
     if (placing) setFixturePreset({ kind });
     if (selected) reshapeOne(selected, kind, presetFixtureSize(state.fixturePreset, kind));
   }
@@ -731,7 +749,8 @@ export default function PlanCanvas() {
       updateFixture(selected.id, { rotation });
       if (placing) setFixturePreset({ rotation });
     } else if (placing) {
-      setFixturePreset({ rotation: rotateDegrees(state.fixturePreset.rotation, by) });
+      // What comes in next is always square, so with nothing picked, a turn is a quarter turn.
+      setFixturePreset({ rotation: rotateDegrees(state.fixturePreset.rotation, 90) });
     }
   }
 
@@ -754,8 +773,10 @@ export default function PlanCanvas() {
       state.tool === "multiselect" ? state.multiSelection.fixtures : state.selectedFixtureId ? [state.selectedFixtureId] : [];
     const targets = floor.fixtures.filter((f) => ids.includes(f.id) && canEditKind(f.kind));
     if (targets.length === 0) return false;
+    // A sink in an island that's moving too goes with the island, not twice over.
+    const moving = targets.filter((f) => !targets.some((island) => setInto(f, island)));
     transact(() => {
-      for (const f of targets) updateFixture(f.id, { center: { x: f.center.x + dx, y: f.center.y + dy } });
+      for (const f of moving) updateFixture(f.id, { center: { x: f.center.x + dx, y: f.center.y + dy } });
     });
     return true;
   }
@@ -763,21 +784,23 @@ export default function PlanCanvas() {
   /**
    * W again. With the Wall tool out: the next thing it draws, round framed, concrete, masonry,
    * half wall, fence, then each kind of column. Otherwise, with a wall selected, the next
-   * material for it; with a column selected, the next kind of column.
+   * material for it; with a column selected, the next kind of column. ⇧W goes back (`step` -1).
    */
-  function cycleWallMaterial(): boolean {
+  function cycleWallMaterial(step: 1 | -1 = 1): boolean {
     const state = usePlanStore.getState();
     if (state.tool === "wall") {
       const preset = state.wallPreset;
       const columns = kindsIn("structure").map((t) => t.id);
-      if (preset.build === "column" && columns.indexOf(preset.column) < columns.length - 1) {
-        setWallPreset({ column: columns[columns.indexOf(preset.column) + 1] });
-        return true;
-      }
-      const next = WALL_PRESET_ORDER[(WALL_PRESET_ORDER.indexOf(preset.build) + 1) % WALL_PRESET_ORDER.length];
-      setWallPreset(next === "column" ? { build: next, column: columns[0] } : { build: next });
+      // One ring: each material, then each kind of column.
+      const ring = [
+        ...WALL_PRESET_ORDER.filter((b) => b !== "column").map((build) => ({ build, column: null })),
+        ...columns.map((column) => ({ build: "column" as const, column })),
+      ];
+      const at = ring.findIndex((r) => r.build === preset.build && (r.build !== "column" || r.column === preset.column));
+      const next = ring[(Math.max(0, at) + step + ring.length) % ring.length];
+      setWallPreset(next.column ? { build: "column", column: next.column } : { build: next.build });
       // The pointer is tracked in either mode, so the preview switches over where it is.
-      if (next === "column") {
+      if (next.column) {
         endChain();
         setHoverTarget(null);
       } else if (placementPointer) {
@@ -787,14 +810,14 @@ export default function PlanCanvas() {
     }
     const picked = selectedFixtureNow();
     if (picked && fixtureType(picked.kind).category === "structure") {
-      const kind = nextFixtureKind(picked.kind);
+      const kind = nextFixtureKind(picked.kind, step);
       reshapeOne(picked, kind, presetFixtureSize(state.fixturePreset, kind));
       return true;
     }
     const wall = state.tool === "select" && state.selectedWallId ? activeFloor.walls.find((w) => w.id === state.selectedWallId) : null;
     if (wall) {
       const order = WALL_PRESET_ORDER.filter((b) => b !== "column") as ReturnType<typeof wallBuild>[];
-      const next = order[(order.indexOf(wallBuild(wall)) + 1) % order.length];
+      const next = order[(order.indexOf(wallBuild(wall)) + step + order.length) % order.length];
       setWallBuild(wall.id, next, { thicknessIn: next === "framed" ? undefined : presetWallThicknessIn(state.wallPreset, next) });
       return true;
     }
@@ -817,23 +840,25 @@ export default function PlanCanvas() {
     return true;
   }
 
-  /** A tub's drain to the other end. */
-  function mirrorFixture(f: Fixture) {
-    if (f.kind === "tub") updateFixture(f.id, { mirrored: !f.mirrored });
+  /** ⇧H / ⇧V or the menu: mirrors a fixture across the screen, if that flip makes sense for it. */
+  function flipFixtureOn(f: Fixture, axis: FlipAxis) {
+    if (canFlipFixture(activeFloor, f, axis)) updateFixture(f.id, flipFixture(f, axis));
   }
 
-  /** Drags a fixture, fitting it against walls as it goes (unless ⌥ is held). */
+  /** Drags a fixture, fitting it against walls as it goes (unless ⌘ is held). */
   function dragFixture(f: Fixture, desired: Point, free: boolean) {
     const placed = placeFixture(activeFloor, f, desired, { tolerance: snapTolerance, free, excludeId: f.id });
     updateFixture(f.id, { center: placed.center, rotation: placed.rotation });
   }
   const [draggingFixture, setDraggingFixture] = useState(false);
+  // True while a fixture is being turned by its handle (its menu steps aside meanwhile).
+  const [turningFixture, setTurningFixture] = useState(false);
 
   /**
    * C again: with a run selected, switches it between base and upper cabinets; otherwise steps
    * what the Counter tool lays (base, upper, island).
    */
-  function cycleCounterKind() {
+  function cycleCounterKind(step: 1 | -1 = 1) {
     const state = usePlanStore.getState();
     const selected = selectedCounterNow();
     if (selected) {
@@ -844,7 +869,8 @@ export default function PlanCanvas() {
     }
     if (state.tool !== "counter") return;
     const i = COUNTER_KIND_ORDER.indexOf(state.counterPreset.kind);
-    setCounterPreset({ kind: COUNTER_KIND_ORDER[(i + 1) % COUNTER_KIND_ORDER.length] });
+    const n = COUNTER_KIND_ORDER.length;
+    setCounterPreset({ kind: COUNTER_KIND_ORDER[(i + step + n) % n] });
   }
 
   // The counter run being drawn: the room's inside faces it follows, and where it starts and
@@ -925,8 +951,8 @@ export default function PlanCanvas() {
   useEffect(() => {
     function onShift(e: KeyboardEvent) {
       if (e.key === "Shift") resnapRef.current(e.type === "keydown");
-      // ⌥ frees a door or window from snapping: show that straight away too.
-      if (e.key === "Alt") setPlacementPointer((p) => p && { ...p, free: e.type === "keydown" });
+      // ⌘ (or ⌥) frees what's being placed from snapping: show that straight away too.
+      if (e.key === "Meta" || e.key === "Alt") setPlacementPointer((p) => p && { ...p, free: snapOff(e) });
     }
     window.addEventListener("keydown", onShift);
     window.addEventListener("keyup", onShift);
@@ -997,7 +1023,7 @@ export default function PlanCanvas() {
     cycle: cycleFixtureKind,
     size: cycleFixtureSize,
     rotate: rotateFixture,
-    mirror: mirrorFixture,
+    flip: flipFixtureOn,
     counter: cycleCounterKind,
     nudge: nudgeFixtures,
     wall: cycleWallMaterial,
@@ -1011,7 +1037,7 @@ export default function PlanCanvas() {
       cycle: cycleFixtureKind,
       size: cycleFixtureSize,
       rotate: rotateFixture,
-      mirror: mirrorFixture,
+      flip: flipFixtureOn,
       counter: cycleCounterKind,
       nudge: nudgeFixtures,
       wall: cycleWallMaterial,
@@ -1035,6 +1061,7 @@ export default function PlanCanvas() {
       s: "window",
       b: "bath",
       a: "appliance",
+      e: "fireplace",
       f: "furniture",
       c: "counter",
     };
@@ -1156,12 +1183,16 @@ export default function PlanCanvas() {
           const part = flipPart(key === "h" ? "horizontal" : "vertical", target.frame);
           if (canFlip(part, target.opening)) flipDoor(selectedOpeningId, part);
         }
-      } else if (e.shiftKey && !mod && (key === "h" || key === "v") && selectedFixtureNow()?.kind === "tub") {
-        // A tub mirrors end for end: ⇧H when it runs across the screen, ⇧V when it runs up and down.
+      } else if (
+        e.shiftKey &&
+        !mod &&
+        (key === "h" || key === "v") &&
+        selectedFixtureNow() &&
+        fixtureType(selectedFixtureNow()!.kind).category !== "structure"
+      ) {
+        // Flip it across the screen, as in Figma (a tub's drain changes ends).
         e.preventDefault();
-        const tub = selectedFixtureNow()!;
-        const { across } = fixtureAxes(tub.rotation);
-        if ((key === "h") === Math.abs(across.x) >= Math.abs(across.y)) fixtureActionsRef.current.mirror(tub);
+        fixtureActionsRef.current.flip(selectedFixtureNow()!, key === "h" ? "horizontal" : "vertical");
       } else if (key === "r" && !mod && !e.altKey) {
         // R: a quarter turn. ⇧R: 15°, and it may be held down to keep turning.
         if (e.repeat && !e.shiftKey) return;
@@ -1173,6 +1204,8 @@ export default function PlanCanvas() {
         setTool("multiselect");
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const shortcutTool = TOOL_SHORTCUTS[e.key.toLowerCase()];
+        // The tool's key again steps to its next type; with Shift, back to the one before.
+        const step = e.shiftKey ? -1 : 1;
         if (shortcutTool) {
           const current = usePlanStore.getState().tool;
           // D/S again while placing cycles the type; with a door (D) or window (S) selected, it
@@ -1181,24 +1214,24 @@ export default function PlanCanvas() {
             (shortcutTool === "door" || shortcutTool === "window") &&
             (current === shortcutTool || selectedOpeningKind() === shortcutTool)
           ) {
-            if (!e.repeat) cycleRef.current(shortcutTool);
+            if (!e.repeat) cycleRef.current(shortcutTool, step);
             return;
           }
           // B, A or F again, or with one of its kind selected, steps through that set's types.
           const category = KEY_TOOLS[key as keyof typeof KEY_TOOLS];
           const picked = selectedFixtureNow();
           if (category && (current === category || (picked && fixtureType(picked.kind).category === category))) {
-            if (!e.repeat) fixtureActionsRef.current.cycle(category);
+            if (!e.repeat) fixtureActionsRef.current.cycle(category, step);
             return;
           }
           // W again steps the Wall tool's material (or columns); with a wall or column selected, its own.
           if (shortcutTool === "wall") {
             if (e.repeat) return;
-            if (fixtureActionsRef.current.wall()) return;
+            if (fixtureActionsRef.current.wall(step)) return;
           }
           // C again steps what the Counter tool lays; with a run selected, it switches that run.
           if (shortcutTool === "counter" && (current === "counter" || selectedCounterNow())) {
-            if (!e.repeat) fixtureActionsRef.current.counter();
+            if (!e.repeat) fixtureActionsRef.current.counter(step);
             return;
           }
           endChain();
@@ -1380,7 +1413,7 @@ export default function PlanCanvas() {
     if (drawingTool && !canEditWalls) return;
     if (tool === "wall" && !columnMode) setHoverTarget(snapAt(pointer, chainStart, e.evt.shiftKey));
     if (tool === "door" || tool === "window" || tool === "counter" || placingCategory || tool === "wall") {
-      setPlacementPointer({ pointer, free: e.evt.altKey });
+      setPlacementPointer({ pointer, free: snapOff(e.evt) });
     }
     if (tool === "counter" && counterDraft) {
       const { loop, from, to } = counterDraft;
@@ -1450,7 +1483,7 @@ export default function PlanCanvas() {
       } else if (tool === "door" || tool === "window") {
         // Place exactly what the ghost previewed. Clicking an existing opening selects it
         // instead (handled by the opening itself), and empty canvas clears the selection.
-        const placement = openingPlacementAt(pointer, tool, e.evt.altKey);
+        const placement = openingPlacementAt(pointer, tool, snapOff(e.evt));
         if (placement && !placement.blocked) {
           // The real one is there now, under the cursor, so the preview steps aside by itself.
           selectOpening(addOpening(placement.input).id);
@@ -1477,12 +1510,14 @@ export default function PlanCanvas() {
         const world = screenToWorld(pointer, zoom, pan);
         const onColumn = columnMode && fixtureAt(activeFloor, world);
         if (toolEditable && !down.onFixture && !onColumn && !isOverOpening(activeFloor, world, snapTolerance)) {
-          const { fixture } = fixturePlacementAt(pointer, e.evt.altKey);
+          const { fixture } = fixturePlacementAt(pointer, snapOff(e.evt));
           selectFixture(addFixture(fixture).id);
         }
       } else if (down.targetIsEmpty) {
         // In Select, clicking inside a room picks the room (to name it); anywhere else clears.
-        const room = tool === "select" ? roomAt(activeFloor, screenToWorld(pointer, zoom, pan)) : null;
+        // (Not with room labels hidden or locked: then there's nothing to name.)
+        const roomsEditable = layers.rooms.visible && !layers.rooms.locked;
+        const room = tool === "select" && roomsEditable ? roomAt(activeFloor, screenToWorld(pointer, zoom, pan)) : null;
         if (room) selectRoom(room.id);
         else selectWall(null);
       }
@@ -1546,6 +1581,12 @@ export default function PlanCanvas() {
     };
   })();
 
+  /** The fixture a placing click at `world` would land on (and so select instead), if any. */
+  function fixtureInTheWay(world: Point) {
+    const under = fixtureAt(activeFloor, world);
+    return under && !(intoIslands && under.kind === "island") ? under : null;
+  }
+
   // The fixture about to be placed: against the wall in reach, or carried under the cursor.
   // Nothing while the cursor is over one already placed, or a door or window (a click there
   // selects it).
@@ -1553,11 +1594,11 @@ export default function PlanCanvas() {
     const placing = placingCategory || (tool === "counter" && counterPreset.kind === "island") || (columnMode && canEditWalls);
     if (!placing || !toolEditable || spaceHeld || !placementPointer) return null;
     const world = screenToWorld(placementPointer.pointer, zoom, pan);
-    if (fixtureAt(activeFloor, world) || isOverOpening(activeFloor, world, snapTolerance)) return null;
+    if (fixtureInTheWay(world) || isOverOpening(activeFloor, world, snapTolerance)) return null;
     return fixturePlacementAt(placementPointer.pointer, placementPointer.free);
   })();
   const fixtureMenuTarget = (() => {
-    if (!selectedFixtureId || tool === "wall" || tool === "multiselect" || draggingFixture) return null;
+    if (!selectedFixtureId || tool === "wall" || tool === "multiselect" || draggingFixture || turningFixture) return null;
     const fixture = activeFloor.fixtures.find((f) => f.id === selectedFixtureId);
     if (!fixture) return null;
     const pxPerFoot = PIXELS_PER_FOOT * zoom;
@@ -1798,11 +1839,14 @@ export default function PlanCanvas() {
             reshapeFixtureAndPreset(fixtureMenuTarget.fixture, kind, fixturePreset.sizes[kind])
           }
           onSize={(s) => reshapeFixtureAndPreset(fixtureMenuTarget.fixture, fixtureMenuTarget.fixture.kind, s)}
-          onRotate={() => rotateFixture()}
+          canFlip={{
+            horizontal: canFlipFixture(activeFloor, fixtureMenuTarget.fixture, "horizontal"),
+            vertical: canFlipFixture(activeFloor, fixtureMenuTarget.fixture, "vertical"),
+          }}
+          onFlip={(axis) => flipFixtureOn(fixtureMenuTarget.fixture, axis)}
           onAngle={(deg) => setFixtureAngle(fixtureMenuTarget.fixture, deg)}
           onAngleStart={beginBatch}
           onAngleEnd={endBatch}
-          onMirror={() => mirrorFixture(fixtureMenuTarget.fixture)}
           onDelete={() => deleteFixture(fixtureMenuTarget.fixture.id)}
         />
       )}
@@ -1883,7 +1927,18 @@ export default function PlanCanvas() {
               font={font}
               selectedIds={fixtureIds}
             />
-            {/* Furniture on the floor; base cabinets, the fixtures set into and beside them, then uppers overhead. */}
+            {/* Hearths (they're floor); furniture on the floor; base cabinets, the fixtures set
+                into and beside them, then uppers overhead. */}
+            {layers.fixtures.visible && (
+              <FixtureDrawings
+                floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => fixtureLayer(f.kind) === "fixtures") }}
+                zoom={zoom}
+                pan={pan}
+                font={font}
+                selectedIds={fixtureIds}
+                part="hearth"
+              />
+            )}
             {layers.furniture.visible && (
               <FixtureDrawings
                 floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => fixtureLayer(f.kind) === "furniture") }}
@@ -1902,18 +1957,21 @@ export default function PlanCanvas() {
                   pan={pan}
                   font={font}
                   selectedIds={fixtureIds}
+                  part="body"
                 />
                 <CounterDrawings floor={activeFloor} kind="upper" zoom={zoom} pan={pan} selectedIds={counterIds} />
               </>
             )}
-            <RoomLayer
-              floor={activeFloor}
-              zoom={zoom}
-              pan={pan}
-              font={font}
-              selectedRoomId={visibleSelectedRoomId}
-              floorsShown={layers.floors.visible}
-            />
+            {layers.rooms.visible && (
+              <RoomLayer
+                floor={activeFloor}
+                zoom={zoom}
+                pan={pan}
+                font={font}
+                selectedRoomId={visibleSelectedRoomId}
+                floorsShown={layers.floors.visible}
+              />
+            )}
             {showDimensions && (
               <DimensionLayer
                 floor={activeFloor}
@@ -1970,11 +2028,20 @@ export default function PlanCanvas() {
                     setWallGesture(true);
                     beginBatch();
                   }}
-                  onWallDragMove={(delta, shift) => {
+                  onWallDragMove={(delta, shift, free) => {
                     const origin = wallDragOriginRef.current;
                     if (!origin) return;
                     // Shift locks the move to whichever axis it's mostly along.
                     const locked = shift ? constrainToAxis({ x: 0, y: 0 }, delta) : delta;
+                    // ⌘: exactly where it's dragged, no grid and no lining up.
+                    if (free) {
+                      setDragGuides([]);
+                      moveNodes({
+                        [wall.startNodeId]: { x: origin.start.x + locked.x, y: origin.start.y + locked.y },
+                        [wall.endNodeId]: { x: origin.end.x + locked.x, y: origin.end.y + locked.y },
+                      });
+                      return;
+                    }
                     // Snap the offset, not the corners, so the wall keeps its exact length and angle.
                     const gridded = showGrid ? snapToGrid(locked, gridSize) : locked;
                     // Line either end up with other corners; Shift keeps the locked axis locked.
@@ -2015,11 +2082,11 @@ export default function PlanCanvas() {
                     }
                     endBatch();
                   }}
-                  onMoveStartNode={(point, shift) =>
-                    moveNode(wall.startNodeId, placeCorner(point, end, shift, wall.startNodeId))
+                  onMoveStartNode={(point, shift, free) =>
+                    moveNode(wall.startNodeId, placeCorner(point, end, shift, wall.startNodeId, free))
                   }
-                  onMoveEndNode={(point, shift) =>
-                    moveNode(wall.endNodeId, placeCorner(point, start, shift, wall.endNodeId))
+                  onMoveEndNode={(point, shift, free) =>
+                    moveNode(wall.endNodeId, placeCorner(point, start, shift, wall.endNodeId, free))
                   }
                 />
               );
@@ -2032,7 +2099,10 @@ export default function PlanCanvas() {
 
             {tool !== "wall" && tool !== "multiselect" && !drawingRuns && (
               <FixtureHits
-                floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => canEditKind(f.kind)) }}
+                floor={{
+                  ...activeFloor,
+                  fixtures: activeFloor.fixtures.filter((f) => canEditKind(f.kind) && !(intoIslands && f.kind === "island")),
+                }}
                 zoom={zoom}
                 pan={pan}
                 onSelect={selectFixture}
@@ -2047,6 +2117,30 @@ export default function PlanCanvas() {
                 }}
               />
             )}
+
+            {/* Furniture turns by a handle off its back. */}
+            {selectedFixture &&
+              fixtureLayer(selectedFixture.kind) === "furniture" &&
+              canEditKind(selectedFixture.kind) &&
+              tool !== "wall" &&
+              tool !== "multiselect" &&
+              !draggingFixture && (
+                <RotateHandle
+                  fixture={selectedFixture}
+                  zoom={zoom}
+                  pan={pan}
+                  font={font}
+                  onStart={() => {
+                    setTurningFixture(true);
+                    beginBatch();
+                  }}
+                  onRotate={(deg) => setFixtureAngle(selectedFixture, deg)}
+                  onEnd={() => {
+                    setTurningFixture(false);
+                    endBatch();
+                  }}
+                />
+              )}
 
             <OpeningLayer
               floor={activeFloor}

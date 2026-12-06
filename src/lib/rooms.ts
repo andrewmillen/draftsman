@@ -21,6 +21,9 @@ export type RoomMeasurements = {
  * (what you'd actually measure with a tape, and what fits furniture).
  */
 export function measureRoom(room: Room, floor: Floor, outline = roomPolygon(room, floor)): RoomMeasurements {
+  // A room that wraps round a closet or the like (reached by a wall walked in and back out)
+  // isn't a plain rectangle, whatever its outside: its area is what's left round the closet.
+  if (new Set(room.nodeIds).size !== room.nodeIds.length) return { interior: null, area: polygonArea(outline) };
   // Walls teeing in add corners along the sides; a rectangle is still a rectangle.
   const points = simplifyPolygon(outline);
   const isAxisRect =

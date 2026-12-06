@@ -12,14 +12,14 @@ import { counterPieces } from "./counters";
 export type FixtureSize = { widthIn: number; depthIn: number };
 
 /**
- * Which set one belongs to, and so which tool places it: Bath (B), Appliances (A) or Furniture
- * (F). Islands are casework, placed with the Counter tool (C); columns are structure, placed
+ * Which set one belongs to, and so which tool places it: Bath (B), Appliances (A), Fireplaces
+ * (E) or Furniture (F). Islands are casework, placed with the Counter tool (C); columns are structure, placed
  * with the Wall tool (W).
  */
-export type FixtureCategory = "bath" | "appliance" | "casework" | "furniture" | "structure";
+export type FixtureCategory = "bath" | "appliance" | "fireplace" | "casework" | "furniture" | "structure";
 /** The categories with a tool of their own, each remembering what it places next. */
-export type PlacingCategory = "bath" | "appliance" | "furniture";
-export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "furniture"];
+export type PlacingCategory = "bath" | "appliance" | "fireplace" | "furniture";
+export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "fireplace", "furniture"];
 
 /**
  * Which layer a kind is drawn on: furniture has its own, to hide for a clean plan; columns go
@@ -64,6 +64,17 @@ export const COUNTER_DEPTH_IN = 25;
 export const UPPER_DEPTH_IN = 12;
 /** Clear floor beside a bed, to make it and get in and out. */
 export const BED_SIDE_CLEARANCE_IN = 24;
+/**
+ * A masonry fireplace's hearth extension: noncombustible floor 20" out in front of the opening
+ * and 12" past each side (IRC R1001.10, for an opening of 6 sq ft or more, as most are).
+ */
+export const HEARTH_FRONT_IN = 20;
+export const HEARTH_SIDE_IN = 12;
+/** A wood stove's hearth pad: 18" out in front of its door, 8" to the sides and behind. */
+export const STOVE_PAD_FRONT_IN = 18;
+export const STOVE_PAD_SIDE_IN = 8;
+/** A typical listed wood stove's clearance from the wall behind it. */
+const STOVE_WALL_GAP_IN = 12;
 
 export const FIXTURE_TYPES: FixtureType[] = [
   {
@@ -284,6 +295,41 @@ export const FIXTURE_TYPES: FixtureType[] = [
     ],
   },
   {
+    id: "fireplace",
+    label: "Masonry",
+    name: "Masonry fireplace",
+    category: "fireplace",
+    description: `Brick or stone, with a chimney up the wall behind. Code wants a hearth of brick or stone ${HEARTH_FRONT_IN}" out in front and ${HEARTH_SIDE_IN}" past each side of the opening: keep furniture and rugs off it.`,
+    // A 36", 42" or 48" opening in its surround of masonry.
+    sizes: [
+      { widthIn: 60, depthIn: 24 },
+      { widthIn: 72, depthIn: 26 },
+      { widthIn: 84, depthIn: 28 },
+    ],
+    sizeNames: { 60: '36" opening', 72: '42" opening', 84: '48" opening' },
+  },
+  {
+    id: "wood-stove",
+    label: "Wood stove",
+    category: "fireplace",
+    description: `A cast-iron stove on a hearth pad, its flue rising from the back (a Franklin stove is the old open-fronted kind). It stands ${STOVE_WALL_GAP_IN}" off the wall, as most need (check the stove's label), and the pad runs ${STOVE_PAD_FRONT_IN}" out in front.`,
+    sizes: [
+      { widthIn: 20, depthIn: 24 },
+      { widthIn: 24, depthIn: 28 },
+      { widthIn: 28, depthIn: 30 },
+    ],
+    sizeNames: { 20: "Small", 24: "Medium", 28: "Large" },
+    wallGapIn: STOVE_WALL_GAP_IN,
+  },
+  {
+    id: "gas-fireplace",
+    label: "Gas",
+    name: "Gas fireplace",
+    category: "fireplace",
+    description: "A sealed firebox behind glass, vented straight out through the wall, so no chimney: built into the wall or a framed surround. The long, low ones are linear fireplaces.",
+    sizes: [36, 48, 60, 72].map((w) => ({ widthIn: w, depthIn: 20 })),
+  },
+  {
     id: "post",
     label: "Wood",
     name: "Wood post",
@@ -322,6 +368,9 @@ export const FIXTURE_TYPES: FixtureType[] = [
 ];
 
 export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
+  fireplace: { widthIn: 60, depthIn: 24 },
+  "wood-stove": { widthIn: 24, depthIn: 28 },
+  "gas-fireplace": { widthIn: 48, depthIn: 20 },
   toilet: { widthIn: 20, depthIn: 30 },
   vanity: { widthIn: 36, depthIn: 21 },
   tub: { widthIn: 60, depthIn: 30 },
@@ -352,6 +401,7 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
 export const DEFAULT_PLACING_KINDS: Record<PlacingCategory, FixtureKind> = {
   bath: "toilet",
   appliance: "range",
+  fireplace: "fireplace",
   furniture: "bed",
 };
 
@@ -365,10 +415,11 @@ export function kindsIn(category: FixtureCategory): FixtureType[] {
 }
 
 /** The next fixture in the same category, wrapping around. */
-export function nextFixtureKind(kind: FixtureKind): FixtureKind {
+/** The next type in a fixture's set (the one before it, with `step` -1), wrapping round. */
+export function nextFixtureKind(kind: FixtureKind, step: 1 | -1 = 1): FixtureKind {
   const kinds = kindsIn(fixtureType(kind).category);
   const i = kinds.findIndex((t) => t.id === kind);
-  return kinds[(i + 1) % kinds.length].id;
+  return kinds[(i + step + kinds.length) % kinds.length].id;
 }
 
 /**
@@ -461,10 +512,38 @@ export function pointInFixture(f: Fixture, p: Point, pad = 0): boolean {
 
 /** The topmost fixture under a point. */
 export function fixtureAt(floor: Floor, p: Point, pad = 0): Fixture | null {
-  for (let i = floor.fixtures.length - 1; i >= 0; i--) {
-    if (pointInFixture(floor.fixtures[i], p, pad)) return floor.fixtures[i];
+  const stack = fixtureStack(floor.fixtures);
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (pointInFixture(stack[i], p, pad)) return stack[i];
   }
   return null;
+}
+
+/** Fixtures bottom to top, as drawn and clicked: islands first, so a sink set into one sits on it. */
+export function fixtureStack(fixtures: Fixture[]): Fixture[] {
+  if (!fixtures.some((f) => f.kind === "island")) return fixtures;
+  return [...fixtures.filter((f) => f.kind === "island"), ...fixtures.filter((f) => f.kind !== "island")];
+}
+
+/** Whether `f` is set into `island`: a sink, range or dishwasher with its middle on the island's top. */
+export function setInto(f: Fixture, island: Fixture): boolean {
+  if (island.kind !== "island" || f.id === island.id || !fixtureType(f.kind).inCounter) return false;
+  return pointInFixture(island, f.center, 0.01);
+}
+
+/** What's set into an island: it moves, turns and goes with it. */
+export function islandContents(fixtures: Fixture[], island: Fixture): Fixture[] {
+  return island.kind === "island" ? fixtures.filter((f) => setInto(f, island)) : [];
+}
+
+/** Where something set into an island ends up when the island moves from `from` to `to`. */
+export function carriedWith(
+  f: Pick<Fixture, "center" | "rotation">,
+  from: Pick<Fixture, "center" | "rotation">,
+  to: Pick<Fixture, "center" | "rotation">
+): Pick<Fixture, "center" | "rotation"> {
+  const { u, v } = toFixtureLocal(from, f.center);
+  return { center: fixturePoint(to, u, v), rotation: rotateDegrees(f.rotation, to.rotation - from.rotation) };
 }
 
 function normalizeDegrees(deg: number): number {
@@ -476,6 +555,77 @@ function normalizeDegrees(deg: number): number {
 
 export function rotateDegrees(rotation: number, by: number): number {
   return normalizeDegrees(rotation + by);
+}
+
+/** The nearest right angle (0, 90, 180 or 270): new fixtures come in square, whatever the last was turned to. */
+export function squareDegrees(rotation: number): number {
+  return normalizeDegrees(Math.round(rotation / 90) * 90);
+}
+
+/** A masonry fireplace's opening (feet): its width less a foot of masonry each side. */
+export function fireplaceOpening(width: number): number {
+  return Math.max(width - 2, width * 0.5);
+}
+
+/**
+ * The floor in front of a fire that has to be kept clear: a masonry fireplace's hearth, or the
+ * pad a wood stove stands on (from the wall behind it). Null for anything else.
+ */
+export function fixtureHearth(f: Fixture): Point[] | null {
+  const D = f.depth / 2;
+  const IN = 1 / 12;
+  const rect = (u0: number, v0: number, u1: number, v1: number) =>
+    [fixturePoint(f, u0, v0), fixturePoint(f, u1, v0), fixturePoint(f, u1, v1), fixturePoint(f, u0, v1)];
+  if (f.kind === "fireplace") {
+    const half = fireplaceOpening(f.width) / 2 + HEARTH_SIDE_IN * IN;
+    return rect(-half, D, half, D + HEARTH_FRONT_IN * IN);
+  }
+  if (f.kind === "wood-stove") {
+    const half = f.width / 2 + STOVE_PAD_SIDE_IN * IN;
+    return rect(-half, -D - wallGap(f.kind), half, D + STOVE_PAD_FRONT_IN * IN);
+  }
+  return null;
+}
+
+export type FlipAxis = "horizontal" | "vertical";
+
+/**
+ * A fixture mirrored across the screen's vertical (horizontal flip) or horizontal (vertical flip)
+ * axis through its center: it turns to the mirror angle, and its drawing is mirrored too (a
+ * tub's drain changes ends).
+ */
+export function flipFixture(f: Pick<Fixture, "rotation" | "mirrored">, axis: FlipAxis): Pick<Fixture, "rotation" | "mirrored"> {
+  return {
+    rotation: normalizeDegrees(axis === "horizontal" ? -f.rotation : 180 - f.rotation),
+    mirrored: !f.mirrored,
+  };
+}
+
+/** Whether a fixture's back is up against a wall's face (within an inch, past any standoff). */
+export function backAgainstWall(floor: Floor, f: Fixture): boolean {
+  const back = fixturePoint(f, 0, -f.depth / 2);
+  const reach = wallGap(f.kind) + 1 / 12;
+  return floor.walls.some((wall) => {
+    const a = floor.nodes[wall.startNodeId]?.point;
+    const b = floor.nodes[wall.endNodeId]?.point;
+    if (!a || !b) return false;
+    const len2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+    if (len2 < 1e-9) return false;
+    const t = Math.max(0, Math.min(1, ((back.x - a.x) * (b.x - a.x) + (back.y - a.y) * (b.y - a.y)) / len2));
+    const d = Math.hypot(back.x - (a.x + (b.x - a.x) * t), back.y - (a.y + (b.y - a.y) * t));
+    return d <= wall.thickness / 2 + reach;
+  });
+}
+
+/**
+ * Whether a flip makes sense: not for a column, and not one that would turn a fixture backed
+ * onto a wall round to face it.
+ */
+export function canFlipFixture(floor: Floor, f: Fixture, axis: FlipAxis): boolean {
+  if (fixtureType(f.kind).category === "structure") return false;
+  if (!backAgainstWall(floor, f)) return true;
+  const { facing } = fixtureAxes(f.rotation);
+  return Math.abs(axis === "horizontal" ? facing.x : facing.y) < 0.5;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -522,7 +672,7 @@ function placeColumn(floor: Floor, spec: Spec, desired: Point, tolerance: number
 export type FixturePlacement = {
   center: Point;
   rotation: number;
-  /** The wall its back is against, if any. */
+  /** The wall its back is against (or the island it's set into), if any. */
   wallId: string | null;
 };
 
@@ -559,6 +709,11 @@ export function placeFixture(
   const type = fixtureType(spec.kind);
   if (type.category === "structure") return opts.free ? floating : placeColumn(floor, spec, desired, opts.tolerance);
   if (opts.free || type.freeStanding) return floating;
+  if (type.inCounter) {
+    const islands = floor.fixtures.filter((o) => o.kind === "island" && o.id !== opts.excludeId);
+    const island = islands.reverse().find((o) => pointInFixture(o, desired, opts.tolerance / 2));
+    if (island) return placeInIsland(floor, spec, island, desired, opts);
+  }
   const { width, depth } = spec;
   const gap = wallGap(spec.kind);
 
@@ -653,7 +808,7 @@ export function placeFixture(
     if ((s.lo + s.hi) / 2 < c) lo = Math.max(lo, s.hi);
     else hi = Math.min(hi, s.lo);
   }
-  // Fixtures belong snug in corners, so they're pulled in from well out (⌥ places one freely);
+  // Fixtures belong snug in corners, so they're pulled in from well out (⌘ places one freely);
   // a space it nearly fits, like a tub's alcove, takes it centered.
   const pull = Math.max(opts.tolerance * 2, CORNER_PULL_FT);
   if (Number.isFinite(lo) && Number.isFinite(hi) && hi - lo < 2 * reach + opts.tolerance * 2) {
@@ -674,6 +829,56 @@ export function placeFixture(
     rotation,
     wallId: best.wallId,
   };
+}
+
+/**
+ * Where a sink, range or dishwasher goes in an island: square to it, with its front flush to the
+ * long side the cursor is nearer, facing out of it (across the middle of an island too shallow
+ * to give it a back). It slides along to where it's wanted, but settles snug beside anything
+ * else set in, or in the middle when it's near there.
+ */
+function placeInIsland(
+  floor: Floor,
+  spec: Spec,
+  island: Fixture,
+  desired: Point,
+  opts: { tolerance: number; excludeId?: string }
+): FixturePlacement {
+  const { u, v } = toFixtureLocal(island, desired);
+  const side = v < 0 ? -1 : 1;
+  const hw = island.width / 2;
+  const half = spec.width / 2;
+  const cv = island.depth - spec.depth < 2 / 12 ? 0 : side * (island.depth - spec.depth) / 2;
+  const rotation = rotateDegrees(island.rotation, side > 0 ? 0 : 180);
+
+  // Others set into it, where they'd stand in its way, as spans along it.
+  let lo = -hw;
+  let hi = hw;
+  for (const other of floor.fixtures) {
+    if (other.id === opts.excludeId || !setInto(other, island)) continue;
+    const local = fixtureCorners(other).map((p) => toFixtureLocal(island, p));
+    const vs = local.map((p) => p.v);
+    if (Math.max(...vs) <= cv - spec.depth / 2 + 0.01 || Math.min(...vs) >= cv + spec.depth / 2 - 0.01) continue;
+    const us = local.map((p) => p.u);
+    const span = { lo: Math.min(...us), hi: Math.max(...us) };
+    if ((span.lo + span.hi) / 2 < u) lo = Math.max(lo, span.hi);
+    else hi = Math.min(hi, span.lo);
+  }
+
+  let c: number;
+  if (hi - lo <= spec.width) {
+    // No room beside the others: still on the island, in the gap as near as it'll go.
+    c = Math.min(Math.max((lo + hi) / 2, -hw + half), hw - half);
+  } else {
+    c = Math.min(Math.max(u, lo + half), hi - half);
+    const pull = Math.max(opts.tolerance * 2, CORNER_PULL_FT);
+    const byLo = lo > -hw && c - half - lo < pull;
+    const byHi = hi < hw && hi - (c + half) < pull;
+    if (byLo && (!byHi || c - half - lo <= hi - (c + half))) c = lo + half;
+    else if (byHi) c = hi - half;
+    else if (Math.abs(c) < pull && lo <= -half && hi >= half) c = 0;
+  }
+  return { center: fixturePoint(island, c, cv), rotation, wallId: island.id };
 }
 
 /**

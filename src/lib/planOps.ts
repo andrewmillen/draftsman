@@ -394,6 +394,9 @@ type Face = { nodeIds: string[]; wallIds: string[]; signedArea: number };
  * Every enclosed face of the wall layout, found by walking around the plan: from each wall end,
  * keep taking the next wall around the corner until back at the start. Dead-end walls (a stub
  * partition, a wall still being drawn) are set aside first, since they don't enclose anything.
+ * A wall with the same space on both sides that still links two loops (one tying a closet out
+ * in an open room to the outside wall) is walked up one side and back down the other: the face
+ * keeps it, as a slit to the loop it reaches, so the open room around it is still a room.
  * Returns the faces with their signed areas; interior faces all share one sign.
  */
 function enclosedFaces(floor: Floor): Face[] {
@@ -461,7 +464,11 @@ function enclosedFaces(floor: Floor): Face[] {
         at = edge.to;
         edge = best;
       }
-      if (!ok || wallIds.length < 3 || new Set(wallIds).size !== wallIds.length) continue;
+      if (!ok || wallIds.length < 3) continue;
+      // Each wall bounds a face at most once from each side.
+      const sides = new Map<string, number>();
+      for (const id of wallIds) sides.set(id, (sides.get(id) ?? 0) + 1);
+      if ([...sides.values()].some((count) => count > 2)) continue;
       const pts = nodeIds.map((id) => nodePoint(floor, id));
       let signed = 0;
       for (let i = 0; i < pts.length; i++) {
@@ -469,6 +476,7 @@ function enclosedFaces(floor: Floor): Face[] {
         const q = pts[(i + 1) % pts.length];
         signed += p.x * q.y - q.x * p.y;
       }
+      if (Math.abs(signed) < 1e-6) continue;
       faces.push({ nodeIds, wallIds, signedArea: signed / 2 });
     }
   }

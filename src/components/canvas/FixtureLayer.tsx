@@ -3,9 +3,31 @@
 import { useRef } from "react";
 import { Group, Line, Shape } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
-import { BLUE_PENCIL, GRAPHITE, INK, LETTER_SPACING_EM, PAPER, POCHE, drawInkLine, stipplePolygons } from "@/lib/drafting";
+import {
+  BLUE_PENCIL,
+  GRAPHITE,
+  INK,
+  LETTER_SPACING_EM,
+  PAPER,
+  POCHE,
+  drawInkLine,
+  hatchPolygons,
+  stipplePolygons,
+} from "@/lib/drafting";
 import type { Fixture, Floor, Point } from "@/lib/types";
-import { fixtureCorners, fixturePoint, fixtureType, sinkCount } from "@/lib/fixtures";
+import { snapOff } from "@/lib/keys";
+import {
+  HEARTH_FRONT_IN,
+  HEARTH_SIDE_IN,
+  STOVE_PAD_FRONT_IN,
+  STOVE_PAD_SIDE_IN,
+  fireplaceOpening,
+  fixtureCorners,
+  fixturePoint,
+  fixtureStack,
+  fixtureType,
+  sinkCount,
+} from "@/lib/fixtures";
 import { PIXELS_PER_FOOT, screenToWorld, worldToScreen } from "@/lib/units";
 
 const IN = 1 / 12;
@@ -20,6 +42,7 @@ export function FixtureDrawings({
   pan,
   selectedIds,
   font,
+  part = "all",
 }: {
   floor: Floor;
   zoom: number;
@@ -28,18 +51,21 @@ export function FixtureDrawings({
   selectedIds: Set<string>;
   /** The lettering's font, for appliance labels. */
   font: string;
+  /** Just hearths (drawn under the furniture that stands on the floor), or all but them. */
+  part?: DrawPart;
 }) {
   return (
     <Shape
       listening={false}
       sceneFunc={(context) => {
         const ctx = context._context;
-        for (const fixture of floor.fixtures) {
+        for (const fixture of fixtureStack(floor.fixtures)) {
           drawFixture(ctx, fixture, {
             toScreen: (p) => worldToScreen(p, zoom, pan),
             pxPerFoot: PIXELS_PER_FOOT * zoom,
             color: selectedIds.has(fixture.id) ? BLUE_PENCIL : undefined,
             font,
+            part,
           });
         }
       }}
@@ -52,7 +78,7 @@ type FixtureHitsProps = {
   zoom: number;
   pan: Point;
   onSelect: (id: string) => void;
-  /** Where its center is being dragged to; `free` with ⌥ held, to skip snapping. */
+  /** Where its center is being dragged to; `free` with ⌘ held, to skip snapping. */
   onMove: (fixture: Fixture, center: Point, free: boolean) => void;
   /** Bracket a drag, so it's one undo step. */
   onMoveStart: () => void;
@@ -63,7 +89,7 @@ type FixtureHitsProps = {
 export default function FixtureHits({ floor, zoom, pan, onSelect, onMove, onMoveStart, onMoveEnd }: FixtureHitsProps) {
   return (
     <Group>
-      {floor.fixtures.map((fixture) => (
+      {fixtureStack(floor.fixtures).map((fixture) => (
         <FixtureHit
           key={fixture.id}
           fixture={fixture}
@@ -135,7 +161,7 @@ function FixtureHit({
         e.target.position({ x: 0, y: 0 });
         const at = pointerWorld(e);
         if (!at) return;
-        onMove({ x: at.x + grabRef.current.x, y: at.y + grabRef.current.y }, e.evt.altKey);
+        onMove({ x: at.x + grabRef.current.x, y: at.y + grabRef.current.y }, snapOff(e.evt));
       }}
       onDragEnd={(e) => {
         e.target.position({ x: 0, y: 0 });
@@ -210,14 +236,27 @@ type DrawOptions = {
   color?: string;
   /** The lettering's font, for labels like REF. */
   font: string;
+  part?: DrawPart;
 };
+
+/**
+ * A fireplace's hearth is floor, so it goes under furniture; the rest of the fixture over it.
+ * "all" draws both, as a preview does.
+ */
+type DrawPart = "all" | "hearth" | "body";
 
 /**
  * A fixture's plan symbol, the way they're drawn on construction documents: the fixture's
  * outline in ink, filled with paper so the floor's hatching stops at it, and its bowl or basin
  * and drain in a lighter line inside.
  */
-export function drawFixture(ctx: CanvasRenderingContext2D, f: Fixture, { toScreen, pxPerFoot, color, font }: DrawOptions) {
+export function drawFixture(
+  ctx: CanvasRenderingContext2D,
+  f: Fixture,
+  { toScreen, pxPerFoot, color, font, part = "all" }: DrawOptions
+) {
+  const hearthed = f.kind === "fireplace" || f.kind === "wood-stove";
+  if (part === "hearth" && !hearthed) return;
   // Furniture is drawn lighter still, in graphite: it's not built in.
   const furniture = fixtureType(f.kind).category === "furniture";
   const ink = color ?? (furniture ? GRAPHITE : INK);
@@ -523,6 +562,53 @@ export function drawFixture(ctx: CanvasRenderingContext2D, f: Fixture, { toScree
       ctx.restore();
       stipplePolygons(ctx, [screen], at(0, 0), light, 5);
       path(outline, ink, heavy);
+      break;
+    }
+    case "fireplace": {
+      // The hearth out in front first: stone at floor level, so a fine solid line.
+      const opening = fireplaceOpening(f.width);
+      const hearthHalf = opening / 2 + HEARTH_SIDE_IN * IN;
+      if (part !== "body") path(roundedRect(-hearthHalf, D - 1 * IN, hearthHalf, D + HEARTH_FRONT_IN * IN, 0), light, fine, PAPER);
+      if (part === "hearth") break;
+      // The masonry, crosshatched as brick is in section, with the firebox cut into it: wide at
+      // the opening, its sides splayed in to throw heat out into the room.
+      const mass: Local[] = [[-W, -D], [W, -D], [W, D], [-W, D]];
+      path(mass, ink, heavy, color ? undefined : POCHE);
+      const massScreen = mass.map(([u, v]) => at(u, v));
+      const anchor = at(0, 0);
+      hatchPolygons(ctx, [massScreen], anchor, light);
+      hatchPolygons(ctx, [massScreen], anchor, light, -1);
+      const fireDepth = Math.min(f.depth - 8 * IN, 20 * IN);
+      const firebox: Local[] = [
+        [-opening / 2, D],
+        [-opening * 0.3, D - fireDepth],
+        [opening * 0.3, D - fireDepth],
+        [opening / 2, D],
+      ];
+      path(firebox, ink, heavy, PAPER);
+      path(mass, ink, heavy);
+      break;
+    }
+    case "wood-stove": {
+      // The hearth pad under it, to the wall behind and out in front of the door.
+      const gap = (fixtureType(f.kind).wallGapIn ?? 0) * IN;
+      const side = STOVE_PAD_SIDE_IN * IN;
+      if (part !== "body") path(roundedRect(-W - side, -D - gap, W + side, D + STOVE_PAD_FRONT_IN * IN, 0), light, fine, PAPER);
+      if (part === "hearth") break;
+      // The stove, its top plate, the flue collar at the back, and the door across the front.
+      path(roundedRect(-W, -D, W, D, 2 * IN), ink, heavy, PAPER);
+      path(roundedRect(-W + 2 * IN, -D + 2 * IN, W - 2 * IN, D - 4 * IN, 1 * IN), light, fine);
+      path(ellipse(0, -D + 5 * IN, 3 * IN, 3 * IN, 24), ink, fine, PAPER);
+      line([-W + 3 * IN, D - 1.5 * IN], [W - 3 * IN, D - 1.5 * IN], light, fine, "door");
+      break;
+    }
+    case "gas-fireplace": {
+      // A sealed box: its firebox inside, and the glass across the front.
+      box(-W, -D, W, D, "g");
+      const glass = D - 2.5 * IN;
+      line([-W + 1.5 * IN, glass], [W - 1.5 * IN, glass], ink, fine, "glass");
+      path(roundedRect(-W + 2.5 * IN, -D + 3 * IN, W - 2.5 * IN, glass, 0), light, fine);
+      if (pxPerFoot >= 18) letter("GAS", 0, (-D + 3 * IN + glass) / 2);
       break;
     }
     case "shower": {

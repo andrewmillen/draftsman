@@ -88,6 +88,14 @@ export const DimensionIcon = (p: IconProps) => (
   </Svg>
 );
 
+/** A room with its name lettered in it: room labels. */
+export const RoomLabelIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="1" />
+    <path d="M8.5 10.5h7M10 14h4" />
+  </Svg>
+);
+
 export const PlusIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M12 5v14M5 12h14" />
@@ -305,6 +313,16 @@ export const ApplianceIcon = (p: IconProps) => (
   </Svg>
 );
 
+/** A fireplace from the front: mantel, arched opening, a flame. The Fireplace tool. */
+export const FireplaceIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M2.5 6.5h19" />
+    <path d="M4.5 6.5v14M19.5 6.5v14M3 20.5h18" />
+    <path d="M8 20.5v-6a4 4 0 0 1 8 0v6" strokeWidth={1.25} />
+    <path d="M12 19.5c-1.6 0-2.2-1.1-2-2.2.2-.9 1-1.4 1.2-2.5.9.6 1.2 1.3 1.1 2 .5-.2.8-.6.9-1.1.6.6.9 1.3.8 2-.2 1.1-1 1.8-2 1.8z" strokeWidth={1.1} />
+  </Svg>
+);
+
 /** An armchair from above: the Furniture tool. */
 export const FurnitureIcon = (p: IconProps) => (
   <Svg {...p}>
@@ -442,6 +460,28 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
         <>
           <rect x="3.5" y="4.5" width="25" height="12" rx="1" />
           <rect x="11.5" y="14.5" width="9" height="9" rx="2" {...thin} />
+        </>
+      )}
+      {kind === "fireplace" && (
+        <>
+          <rect x="3" y="4" width="26" height="12" fill="currentColor" fillOpacity={0.12} />
+          <path d="M9.5 16l2.5-7h8l2.5 7" {...thin} fill="white" />
+          <path d="M6 16v10h20V16" {...thin} />
+        </>
+      )}
+      {kind === "wood-stove" && (
+        <>
+          <rect x="5" y="3" width="22" height="26" {...thin} strokeDasharray="2 2" />
+          <rect x="10" y="7" width="12" height="13" rx="1.5" />
+          <circle cx="16" cy="10.5" r="2" {...thin} />
+          <path d="M11.5 18h9" {...thin} />
+        </>
+      )}
+      {kind === "gas-fireplace" && (
+        <>
+          <rect x="2.5" y="11" width="27" height="10" rx="0.5" />
+          <path d="M4.5 18.5h23" {...thin} />
+          <path d="M4.5 13v5.5M27.5 13v5.5" {...thin} />
         </>
       )}
       {kind === "post" && (
