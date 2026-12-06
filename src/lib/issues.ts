@@ -44,6 +44,7 @@ export function applyFix(fix: IssueFix) {
     for (const step of fix.steps) {
       if (step.type === "flip") usePlanStore.getState().flipDoor(step.openingId, step.part);
       else if (step.type === "move") usePlanStore.getState().moveNode(step.nodeId, step.point);
+      else if (step.type === "fixture") usePlanStore.getState().updateFixture(step.fixtureId, step.patch);
       else usePlanStore.getState().updateOpening(step.openingId, step.patch);
     }
   });
@@ -71,7 +72,11 @@ export function showIssue(issue: Issue) {
   const opening = issue.targets.openings?.[0];
   const room = issue.targets.rooms?.[0];
   const wall = issue.targets.walls?.[0];
+  const fixture = issue.targets.fixtures?.[0];
+  const counter = issue.targets.counters?.[0];
   if (opening) store.selectOpening(opening);
+  else if (fixture) store.selectFixture(fixture);
+  else if (counter) store.selectCounter(counter);
   else if (room) store.selectRoom(room);
   else if (wall) store.selectWall(wall);
 }

@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { followOtherTabs, readDesign, useDesignStore, type DeletedDesign, type DesignMeta } from "@/lib/designs";
-import { STARTERS, type Starter } from "@/lib/starters";
 import { measureRoom } from "@/lib/rooms";
 import type { PersistedPlan } from "@/lib/store";
 import PlanThumbnail from "./PlanThumbnail";
@@ -130,8 +129,8 @@ export default function Home() {
     window.localStorage.setItem(PREFS_KEY, JSON.stringify(next));
   };
 
-  const startPlan = (starter?: Starter) => {
-    const id = create(starter ? { name: starter.name, plan: starter.build() } : undefined);
+  const startPlan = () => {
+    const id = create();
     router.push(`/plan/${id}`);
   };
 
@@ -174,9 +173,7 @@ export default function Home() {
             </label>
           </div>
 
-          {section === "all" && !q && <StartRow onStart={startPlan} />}
-
-          <div className="mt-10 flex items-center justify-between">
+          <div className="mt-7 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">
               {section === "all" ? "Your plans" : "Starred plans"}
               <span className="ml-2 font-medium text-slate-400">{shown.length}</span>
@@ -308,40 +305,6 @@ function Sidebar({
         <span>Plans save as you draw, in this browser. Another browser or computer won&apos;t see them.</span>
       </div>
     </aside>
-  );
-}
-
-/** Starting points: a blank sheet, or the outside walls of a common house shape. */
-function StartRow({ onStart }: { onStart: (starter?: Starter) => void }) {
-  const previews = useMemo(() => STARTERS.map((s) => ({ starter: s, plan: s.build() })), []);
-  const tile =
-    "group flex flex-col overflow-hidden rounded-2xl bg-white text-left shadow-float transition-shadow hover:shadow-pop focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200";
-  return (
-    <section className="mt-7">
-      <h2 className="text-sm font-semibold text-slate-900">Start a new plan</h2>
-      <div className="mt-3 grid grid-cols-4 gap-5">
-        <button onClick={() => onStart()} className={tile}>
-          <div className="grid aspect-[4/3] place-items-center border-b border-slate-100 bg-paper">
-            <span className="grid h-12 w-12 place-items-center rounded-full bg-ink text-white transition-transform group-hover:scale-105">
-              <PlusIcon size={24} />
-            </span>
-          </div>
-          <div className="px-3.5 py-3">
-            <div className="text-sm font-semibold text-slate-900">Blank plan</div>
-            <div className="text-xs text-slate-500">Draw from scratch</div>
-          </div>
-        </button>
-        {previews.map(({ starter, plan }) => (
-          <button key={starter.id} onClick={() => onStart(starter)} className={tile}>
-            <PlanThumbnail plan={plan} className="aspect-[4/3] w-full border-b border-slate-100" />
-            <div className="px-3.5 py-3">
-              <div className="text-sm font-semibold text-slate-900">{starter.name}</div>
-              <div className="truncate text-xs text-slate-500">{starter.size}</div>
-            </div>
-          </button>
-        ))}
-      </div>
-    </section>
   );
 }
 
@@ -682,7 +645,7 @@ function EmptyState({ section, query, onNew }: { section: Section; query: string
     ? [`No plans match “${q}”`, "Try another name."]
     : section === "starred"
       ? ["Nothing starred yet", "Star the plans you're working on to keep them here and in the sidebar."]
-      : ["Your plans will show up here", "Start with a blank plan or one of the house shapes above."];
+      : ["Your plans will show up here", "Start one, and it saves as you draw."];
   return (
     <div className="mt-4 flex flex-col items-center rounded-2xl border-2 border-dashed border-slate-200 px-6 py-14 text-center">
       <div className="text-sm font-semibold text-slate-900">{title}</div>

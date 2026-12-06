@@ -87,6 +87,67 @@ export type Opening = {
   windowStyle?: WindowStyle;
 };
 
+/**
+ * Fixtures, appliances, kitchen islands and furniture drawn in plan: all placed the same way, a
+ * box of a standard size set against a wall or out in the room.
+ */
+export type FixtureKind =
+  | "toilet"
+  | "vanity"
+  | "tub"
+  | "freestanding"
+  | "shower"
+  | "sink"
+  | "range"
+  | "fridge"
+  | "dishwasher"
+  | "washer"
+  | "dryer"
+  | "island"
+  | "bed"
+  | "nightstand"
+  | "dresser"
+  | "sofa"
+  | "armchair"
+  | "coffee-table"
+  | "dining-table"
+  | "desk";
+
+/**
+ * A fixture set on the floor: a rectangle of `width` by `depth` (feet) around `center`, turned by
+ * `rotation`. Unturned (0°), its back is to the north (up the page) and it faces south: so its
+ * back sits against a wall, and `rotation` says which way it faces into the room. Fixtures stand
+ * on their own: they're snapped against walls when placed, but don't follow a wall that moves.
+ */
+export type Fixture = {
+  id: string;
+  kind: FixtureKind;
+  center: Point;
+  /** Degrees clockwise. */
+  rotation: number;
+  /** Feet across the back. */
+  width: number;
+  /** Feet from back to front. */
+  depth: number;
+  /** Mirrored left to right: which end a tub's drain is at. */
+  mirrored?: boolean;
+};
+
+/** Base cabinets with a countertop, or wall (upper) cabinets above them. */
+export type CounterKind = "base" | "upper";
+
+/**
+ * A run of counter or cabinets along the walls. `points` trace its back, against the walls'
+ * faces, turning where they turn; it reaches `depth` (feet) out to the +normal side of each
+ * stretch (normal = (-dy, dx) along it), into the room.
+ */
+export type Counter = {
+  id: string;
+  kind: CounterKind;
+  points: Point[];
+  depth: number;
+};
+
 export type Floor = {
   id: string;
   name: string;
@@ -96,7 +157,18 @@ export type Floor = {
   walls: Wall[];
   rooms: Room[];
   openings: Opening[];
+  fixtures: Fixture[];
+  counters: Counter[];
 };
 
 /** "multiselect" drags a box to pick several things at once. */
-export type Tool = "select" | "multiselect" | "wall" | "door" | "window";
+export type Tool =
+  | "select"
+  | "multiselect"
+  | "wall"
+  | "door"
+  | "window"
+  | "bath"
+  | "counter"
+  | "appliance"
+  | "furniture";

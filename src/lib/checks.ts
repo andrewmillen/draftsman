@@ -1,11 +1,26 @@
-import type { Floor, Opening, Point, Room, Wall } from "./types";
-import type { OpeningPatch } from "./store";
+import type { Counter, Fixture, Floor, Opening, Point, Room, Wall } from "./types";
+import type { FixturePatch, OpeningPatch } from "./store";
 import { distance, wallPolygon } from "./geometry";
 import { doorWidthOptions, isPair, swings, windowWidthOptions } from "./catalog";
 import { bayMiter } from "./bay";
 import { clearSpan } from "./openingSnap";
 import { measureRoom, presetFor, roomPolygon, roomWarning } from "./rooms";
 import { formatFeetInches } from "./units";
+import {
+  TOILET_FRONT_CLEARANCE_IN,
+  TOILET_SIDE_CLEARANCE_IN,
+  fixtureAxes,
+  fixtureCorners,
+  fixtureName,
+  fixturePoint,
+  fixtureType,
+} from "./fixtures";
+import { counterOutline, counterPieces } from "./counters";
+
+/** Clear floor all round a kitchen island (NKBA: 42" for one cook, 48" for two). */
+const ISLAND_AISLE_IN = 42;
+/** How far a dishwasher's edge may be from the sink's (NKBA). */
+const DISHWASHER_SINK_IN = 36;
 
 /**
  * Plan checks: things in the drawing worth fixing, each explained in plain language, with a
@@ -22,7 +37,8 @@ export type IssueSeverity = "error" | "warning";
 export type FixStep =
   | { type: "flip"; openingId: string; part: "hinge" | "swing" }
   | { type: "update"; openingId: string; patch: OpeningPatch }
-  | { type: "move"; nodeId: string; point: Point };
+  | { type: "move"; nodeId: string; point: Point }
+  | { type: "fixture"; fixtureId: string; patch: FixturePatch };
 
 export type IssueFix = { label: string; steps: FixStep[] };
 
@@ -32,7 +48,7 @@ export type Issue = {
   severity: IssueSeverity;
   title: string;
   detail: string;
-  targets: { openings?: string[]; walls?: string[]; rooms?: string[] };
+  targets: { openings?: string[]; walls?: string[]; rooms?: string[]; fixtures?: string[]; counters?: string[] };
   /** Plan points the problem covers: what the cloud is drawn around and "Show me" zooms to. */
   area: Point[];
   fix?: IssueFix;
@@ -608,6 +624,352 @@ function entryChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   ];
 }
 
+// ---------------------------------------------------------------------------------------------
+// Fixtures
+
+/** The shortest distance between two polygons' outlines (0 if they overlap). */
+function polygonGap(a: Point[], b: Point[]): number {
+  if (convexOverlap(a, b)) return 0;
+  const toSegment = (p: Point, s: Point, t: Point) => {
+    const dx = t.x - s.x;
+    const dy = t.y - s.y;
+    const len2 = dx * dx + dy * dy || 1;
+    const k = Math.max(0, Math.min(1, ((p.x - s.x) * dx + (p.y - s.y) * dy) / len2));
+    return Math.hypot(p.x - (s.x + dx * k), p.y - (s.y + dy * k));
+  };
+  let best = Infinity;
+  for (const [x, y] of [
+    [a, b],
+    [b, a],
+  ]) {
+    for (const p of x) for (const [s, t] of ringEdges(y)) best = Math.min(best, toSegment(p, s, t));
+  }
+  return best;
+}
+
+const counterNoun = (c: Counter) => (c.kind === "base" ? "counter" : "upper cabinets");
+
+/** A fixture's outline pulled in a hair, so one standing flush against a wall doesn't count as in it. */
+function fixtureCore(f: Fixture): Point[] {
+  const inset = 0.5 / 12;
+  return fixtureCorners({ ...f, width: Math.max(0.01, f.width - 2 * inset), depth: Math.max(0.01, f.depth - 2 * inset) });
+}
+
+/** How far a ray goes before it meets one of `edges`, if it does. */
+function rayHit(origin: Point, dir: Point, edges: [Point, Point][]): number {
+  let best = Infinity;
+  for (const [a, b] of edges) {
+    const ex = b.x - a.x;
+    const ey = b.y - a.y;
+    const denom = dir.x * ey - dir.y * ex;
+    if (Math.abs(denom) < EPS) continue;
+    const ox = a.x - origin.x;
+    const oy = a.y - origin.y;
+    const t = (ox * ey - oy * ex) / denom;
+    const s = (ox * dir.y - oy * dir.x) / denom;
+    if (t > EPS && s >= -EPS && s <= 1 + EPS) best = Math.min(best, t);
+  }
+  return best;
+}
+
+const ringEdges = (poly: Point[]): [Point, Point][] => poly.map((p, i) => [p, poly[(i + 1) % poly.length]]);
+
+/** Inches, rounded to the nearest half. */
+const inches = (feet: number) => `${Math.round(feet * 24) / 2}"`;
+
+function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
+  const issues: Issue[] = [];
+  const walls = floor.walls.map((w) => ({ wall: w, poly: wallPoly(floor, w) })).filter((w) => w.poly) as {
+    wall: Wall;
+    poly: Point[];
+  }[];
+
+  // Standing in a wall, or in another fixture: it won't fit as drawn.
+  for (const f of floor.fixtures) {
+    const core = fixtureCore(f);
+    const blockers = walls.filter((w) => convexOverlap(core, w.poly));
+    if (blockers.length === 0) continue;
+    const name = fixtureName(f).toLowerCase();
+    issues.push({
+      id: issueId("fixture-wall", [f.id]),
+      severity: "error",
+      title: `The ${name} runs into a wall`,
+      detail: `Part of it is drawn inside a wall. Drag it clear, or pick a smaller size.`,
+      targets: { fixtures: [f.id], walls: blockers.map((b) => b.wall.id) },
+      area: fixtureCorners(f),
+    });
+  }
+  for (let i = 0; i < floor.fixtures.length; i++) {
+    for (let j = i + 1; j < floor.fixtures.length; j++) {
+      const a = floor.fixtures[i];
+      const b = floor.fixtures[j];
+      if (!convexOverlap(fixtureCore(a), fixtureCore(b))) continue;
+      issues.push({
+        id: issueId("fixture-fixture", [a.id, b.id]),
+        severity: "error",
+        title: `The ${fixtureName(a).toLowerCase()} and ${fixtureName(b).toLowerCase()} overlap`,
+        detail: "They're drawn on top of each other. Move one over.",
+        targets: { fixtures: [a.id, b.id] },
+        area: [...fixtureCorners(a), ...fixtureCorners(b)],
+      });
+    }
+  }
+
+  // Doors that swing into a fixture.
+  for (const g of geos) {
+    const sectors = swingSectors(g);
+    if (sectors.length === 0) continue;
+    const hit = floor.fixtures.filter((f) => sectors.some((s) => convexOverlap(s, fixtureCore(f))));
+    if (hit.length === 0) continue;
+    const clears = (flip: { hinge?: boolean; swing?: boolean }) =>
+      swingSectors(g, flip).every((s) => floor.fixtures.every((f) => !convexOverlap(s, fixtureCore(f))));
+    const fix: IssueFix | undefined =
+      !isPair(g.opening) && clears({ hinge: true })
+        ? { label: "Hinge it on the other side", steps: [{ type: "flip", openingId: g.opening.id, part: "hinge" }] }
+        : clears({ swing: true })
+          ? { label: "Swing it the other way", steps: [{ type: "flip", openingId: g.opening.id, part: "swing" }] }
+          : undefined;
+    const name = kindName(g.opening);
+    issues.push({
+      id: issueId("swing-fixture", [g.opening.id, ...hit.map((f) => f.id)]),
+      severity: "error",
+      title: `${capital(name)} swings into the ${fixtureName(hit[0]).toLowerCase()}`,
+      detail: "It can't open all the way. Rehinge it, swing it the other way, or move one of them.",
+      targets: { openings: [g.opening.id], fixtures: hit.map((f) => f.id) },
+      area: [...sectors.flat(), ...hit.flatMap((f) => fixtureCorners(f))],
+      fix,
+    });
+  }
+
+  // A toilet's elbow and knee room (IRC R307.1).
+  for (const t of floor.fixtures) {
+    if (t.kind !== "toilet") continue;
+    const others = floor.fixtures.filter((f) => f.id !== t.id);
+    const obstacles: { edges: [Point, Point][]; label: string }[] = [
+      ...walls.map((w) => ({ edges: ringEdges(w.poly), label: "wall" })),
+      ...others.map((f) => ({ edges: ringEdges(fixtureCorners(f)), label: fixtureName(f).toLowerCase() })),
+    ];
+    const nearest = (origin: Point, dir: Point) => {
+      let best = { d: Infinity, label: "" };
+      for (const o of obstacles) {
+        const d = rayHit(origin, dir, o.edges);
+        if (d < best.d) best = { d, label: o.label };
+      }
+      return best;
+    };
+    const { across, facing } = fixtureAxes(t.rotation);
+    const half = t.depth / 2;
+    // From its centerline, at the tank's front and out at the front of the bowl.
+    const stations = [-half + 0.75, half - 2 / 12].map((v) => fixturePoint(t, 0, v));
+    const sideRoom = (sign: 1 | -1) => {
+      const dir = { x: across.x * sign, y: across.y * sign };
+      return stations.map((p) => nearest(p, dir)).reduce((a, b) => (b.d < a.d ? b : a));
+    };
+    const left = sideRoom(-1);
+    const right = sideRoom(1);
+    const need = TOILET_SIDE_CLEARANCE_IN / 12;
+    const slack = 0.25 / 12;
+    const tight = [left, right].filter((s) => s.d < need - slack);
+    if (tight.length > 0) {
+      const worst = tight.reduce((a, b) => (b.d < a.d ? b : a));
+      // Slide it away from the tight side, if the other side has room to give.
+      let fix: IssueFix | undefined;
+      if (tight.length === 1) {
+        const sign = left.d < right.d ? 1 : -1;
+        const move = need - worst.d;
+        const spare = (sign === 1 ? right.d : left.d) - need;
+        if (spare >= move - EPS) {
+          fix = {
+            label: `Move it over ${inches(move)}`,
+            steps: [
+              {
+                type: "fixture",
+                fixtureId: t.id,
+                patch: { center: { x: t.center.x + across.x * sign * move, y: t.center.y + across.y * sign * move } },
+              },
+            ],
+          };
+        }
+      }
+      issues.push({
+        id: issueId("toilet-side", [t.id]),
+        severity: "warning",
+        title: "Tight squeeze beside the toilet",
+        detail: `Its center is ${inches(worst.d)} from the ${worst.label} beside it. Code asks for ${TOILET_SIDE_CLEARANCE_IN}" each side of center, so there's room to sit.`,
+        targets: { fixtures: [t.id] },
+        area: fixtureCorners(t),
+        fix,
+      });
+    }
+
+    const front = [-0.5, 0, 0.5]
+      .map((u) => nearest(fixturePoint(t, u, half), facing))
+      .reduce((a, b) => (b.d < a.d ? b : a));
+    if (front.d < TOILET_FRONT_CLEARANCE_IN / 12 - slack) {
+      const reach = Math.min(front.d, 3);
+      issues.push({
+        id: issueId("toilet-front", [t.id]),
+        severity: "warning",
+        title: "Not much knee room at the toilet",
+        detail: `There's ${inches(front.d)} clear in front of it, up to the ${front.label}. Code asks for ${TOILET_FRONT_CLEARANCE_IN}"; 24" or more feels right.`,
+        targets: { fixtures: [t.id] },
+        area: [...fixtureCorners(t), fixturePoint(t, 0, half + reach)],
+      });
+    }
+  }
+  return issues;
+}
+
+/** Counters and cabinets, and the kitchen appliances that go with them. */
+function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
+  const issues: Issue[] = [];
+  const base = floor.counters.filter((c) => c.kind === "base");
+
+  // A run drawn across a doorway, or uppers hung across a window.
+  const acrossDoors = new Set<string>();
+  for (const g of geos) {
+    const isDoor = g.opening.kind === "door";
+    const inset = 0.5 / 12;
+    const reach = g.half + 2 / 12;
+    const a = { x: g.gapStart.x + g.dir.x * inset, y: g.gapStart.y + g.dir.y * inset };
+    const b = { x: g.gapEnd.x - g.dir.x * inset, y: g.gapEnd.y - g.dir.y * inset };
+    const strip = [
+      { x: a.x + g.normal.x * reach, y: a.y + g.normal.y * reach },
+      { x: b.x + g.normal.x * reach, y: b.y + g.normal.y * reach },
+      { x: b.x - g.normal.x * reach, y: b.y - g.normal.y * reach },
+      { x: a.x - g.normal.x * reach, y: a.y - g.normal.y * reach },
+    ];
+    for (const c of floor.counters) {
+      if (!isDoor && c.kind === "base") continue; // a counter under a window is fine
+      if (!counterPieces(c).some((piece) => convexOverlap(piece, strip))) continue;
+      const noun = counterNoun(c);
+      if (isDoor) acrossDoors.add(`${c.id}:${g.opening.id}`);
+      issues.push({
+        id: issueId("counter-opening", [c.id, g.opening.id]),
+        severity: isDoor ? "error" : "warning",
+        title: isDoor ? `The ${noun} ${c.kind === "base" ? "runs" : "run"} across a door` : "Upper cabinets cover a window",
+        detail: isDoor
+          ? `It's drawn across the ${kindName(g.opening)}, so nobody can get through. Stop the run at the door's edge.`
+          : "Wall cabinets hang where the window is. Stop them either side of it, or leave the uppers off this wall.",
+        targets: { counters: [c.id], openings: [g.opening.id] },
+        area: [...strip, ...counterOutline(c)],
+      });
+    }
+  }
+
+  // Doors that swing into a counter (unless that's already said: it swings into a sink or range
+  // set in the counter, or the run is drawn right across the door).
+  for (const g of geos) {
+    if (g.opening.kind !== "door") continue;
+    const sectors = swingSectors(g);
+    if (sectors.length === 0) continue;
+    if (floor.fixtures.some((f) => sectors.some((s) => convexOverlap(s, fixtureCore(f))))) continue;
+    const blocks = (secs: Point[][]) =>
+      base.filter((c) => counterPieces(c).some((piece) => secs.some((s) => convexOverlap(s, piece))));
+    const hit = blocks(sectors);
+    if (hit.length === 0 || hit.some((c) => acrossDoors.has(`${c.id}:${g.opening.id}`))) continue;
+    const fix: IssueFix | undefined =
+      !isPair(g.opening) && blocks(swingSectors(g, { hinge: true })).length === 0
+        ? { label: "Hinge it on the other side", steps: [{ type: "flip", openingId: g.opening.id, part: "hinge" }] }
+        : blocks(swingSectors(g, { swing: true })).length === 0
+          ? { label: "Swing it the other way", steps: [{ type: "flip", openingId: g.opening.id, part: "swing" }] }
+          : undefined;
+    issues.push({
+      id: issueId("swing-counter", [g.opening.id, ...hit.map((c) => c.id)]),
+      severity: "error",
+      title: `${capital(kindName(g.opening))} swings into the counter`,
+      detail: "It can't open all the way. Rehinge it, swing it the other way, or shorten the run.",
+      targets: { openings: [g.opening.id], counters: hit.map((c) => c.id) },
+      area: [...sectors.flat(), ...hit.flatMap((c) => counterOutline(c))],
+      fix,
+    });
+  }
+
+  // Anything that stands on the floor, drawn into a counter (a sink or range sets into one; a
+  // fridge or a tub doesn't).
+  for (const f of floor.fixtures) {
+    if (fixtureType(f.kind).inCounter) continue;
+    const core = fixtureCore(f);
+    const hit = base.filter((c) => counterPieces(c).some((piece) => convexOverlap(piece, core)));
+    if (hit.length === 0) continue;
+    issues.push({
+      id: issueId("fixture-counter", [f.id, ...hit.map((c) => c.id)]),
+      severity: "error",
+      title: `The ${fixtureName(f).toLowerCase()} runs into the counter`,
+      detail: "They're drawn on top of each other. Move it clear, or shorten the run to make room for it.",
+      targets: { fixtures: [f.id], counters: hit.map((c) => c.id) },
+      area: [...fixtureCorners(f), ...hit.flatMap((c) => counterOutline(c))],
+    });
+  }
+
+  // Room to walk and work all round an island.
+  const walls = floor.walls.map((w) => wallPoly(floor, w)).filter(Boolean) as Point[][];
+  for (const island of floor.fixtures) {
+    if (island.kind !== "island") continue;
+    const obstacles: { edges: [Point, Point][]; label: string }[] = [
+      ...walls.map((poly) => ({ edges: ringEdges(poly), label: "wall" })),
+      ...base.flatMap((c) => counterPieces(c).map((piece) => ({ edges: ringEdges(piece), label: "counter" }))),
+      ...floor.fixtures
+        .filter((f) => f.id !== island.id)
+        .map((f) => ({ edges: ringEdges(fixtureCorners(f)), label: fixtureName(f).toLowerCase() })),
+    ];
+    const { across, facing } = fixtureAxes(island.rotation);
+    const hw = island.width / 2;
+    const hd = island.depth / 2;
+    let worst = { d: Infinity, label: "", from: island.center };
+    const sides: { dir: Point; points: Point[] }[] = [
+      { dir: facing, points: [-0.8, 0, 0.8].map((k) => fixturePoint(island, k * hw, hd)) },
+      { dir: { x: -facing.x, y: -facing.y }, points: [-0.8, 0, 0.8].map((k) => fixturePoint(island, k * hw, -hd)) },
+      { dir: across, points: [-0.7, 0, 0.7].map((k) => fixturePoint(island, hw, k * hd)) },
+      { dir: { x: -across.x, y: -across.y }, points: [-0.7, 0, 0.7].map((k) => fixturePoint(island, -hw, k * hd)) },
+    ];
+    for (const side of sides) {
+      for (const p of side.points) {
+        for (const o of obstacles) {
+          const d = rayHit(p, side.dir, o.edges);
+          if (d < worst.d) worst = { d, label: o.label, from: p };
+        }
+      }
+    }
+    if (worst.d < ISLAND_AISLE_IN / 12 - 0.25 / 12) {
+      issues.push({
+        id: issueId("island-aisle", [island.id]),
+        severity: "warning",
+        title: "Tight aisle at the island",
+        detail: `It's ${inches(worst.d)} from the ${worst.label}. Leave ${ISLAND_AISLE_IN}" all round (48" if two people cook), so drawers and the dishwasher can open with someone behind them.`,
+        targets: { fixtures: [island.id] },
+        area: fixtureCorners(island),
+      });
+    }
+  }
+
+  // The dishwasher beside the sink, so dishes go straight from one to the other.
+  const sinks = floor.fixtures.filter((f) => f.kind === "sink");
+  if (sinks.length > 0) {
+    for (const dw of floor.fixtures) {
+      if (dw.kind !== "dishwasher") continue;
+      const corners = fixtureCorners(dw);
+      const nearest = sinks.reduce(
+        (best, s) => {
+          const gap = polygonGap(corners, fixtureCorners(s));
+          return gap < best.gap ? { sink: s, gap } : best;
+        },
+        { sink: sinks[0], gap: Infinity }
+      );
+      if (nearest.gap <= DISHWASHER_SINK_IN / 12 + 0.25 / 12) continue;
+      issues.push({
+        id: issueId("dishwasher-sink", [dw.id]),
+        severity: "warning",
+        title: "Dishwasher is far from the sink",
+        detail: `It's ${formatFeetInches(nearest.gap)} from the sink. Within ${DISHWASHER_SINK_IN}" (right next to it is best) saves dripping across the kitchen, and shares the plumbing.`,
+        targets: { fixtures: [dw.id] },
+        area: [...corners, ...fixtureCorners(nearest.sink)],
+      });
+    }
+  }
+  return issues;
+}
+
 /** Everything worth flagging on a floor: what won't work first, then what's worth a look. */
 export function checkFloor(floor: Floor): Issue[] {
   const geos = floor.openings.map((o) => openingGeo(floor, o)).filter(Boolean) as OpeningGeo[];
@@ -618,14 +980,18 @@ export function checkFloor(floor: Floor): Issue[] {
     ...roomChecks(floor),
     ...entryChecks(floor, geos),
     ...squareChecks(floor),
+    ...fixtureChecks(floor, geos),
+    ...kitchenChecks(floor, geos),
   ];
   return [...all.filter((i) => i.severity === "error"), ...all.filter((i) => i.severity === "warning")];
 }
 
-/** The issues that involve a particular door, window or room. */
-export function issuesFor(issues: Issue[], target: { opening?: string; room?: string }): Issue[] {
+/** The issues that involve a particular door, window, room or fixture. */
+export function issuesFor(issues: Issue[], target: { opening?: string; room?: string; fixture?: string }): Issue[] {
   return issues.filter(
     (i) =>
-      (target.opening && i.targets.openings?.includes(target.opening)) || (target.room && i.targets.rooms?.includes(target.room))
+      (target.opening && i.targets.openings?.includes(target.opening)) ||
+      (target.room && i.targets.rooms?.includes(target.room)) ||
+      (target.fixture && i.targets.fixtures?.includes(target.fixture))
   );
 }

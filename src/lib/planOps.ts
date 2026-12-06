@@ -649,5 +649,10 @@ export function stretchPlan(floor: Floor, axis: "x" | "y", cut: number, delta: n
     const offset = clampOpeningOffset(projectOntoSegment(shift(before), start, end), o.width, distance(start, end));
     return Math.abs(offset - o.offset) < 1e-9 ? o : { ...o, offset };
   });
-  return { ...floor, nodes, openings };
+  // Fixtures beyond the cut go with the walls they stand against.
+  const fixtures = floor.fixtures.map((f) => (f.center[axis] > cut ? { ...f, center: shift(f.center) } : f));
+  const counters = floor.counters.map((c) =>
+    c.points.some((p) => p[axis] > cut) ? { ...c, points: c.points.map(shift) } : c
+  );
+  return { ...floor, nodes, openings, fixtures, counters };
 }

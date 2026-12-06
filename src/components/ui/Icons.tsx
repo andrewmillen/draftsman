@@ -284,6 +284,197 @@ export function DoorStyleIcon({ style, size = 28, className }: { style: string; 
   );
 }
 
+/** A bathtub seen from above: the Bath tool. */
+export const FixtureIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="2.5" y="6.5" width="19" height="11" rx="1" />
+    <rect x="4.75" y="8.5" width="14.5" height="7" rx="3.25" strokeWidth={1.25} />
+    <circle cx="7.6" cy="12" r="0.9" strokeWidth={1.1} />
+  </Svg>
+);
+
+/** A range's cooktop from above: the Appliances tool. */
+export const ApplianceIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="3.5" y="3.5" width="17" height="17" rx="1.5" />
+    <path d="M3.5 7h17" strokeWidth={1.25} />
+    <circle cx="8.5" cy="11.5" r="2" strokeWidth={1.25} />
+    <circle cx="15.5" cy="11.5" r="2" strokeWidth={1.25} />
+    <circle cx="8.5" cy="17" r="1.5" strokeWidth={1.25} />
+    <circle cx="15.5" cy="17" r="1.5" strokeWidth={1.25} />
+  </Svg>
+);
+
+/** An armchair from above: the Furniture tool. */
+export const FurnitureIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 5.5h16v13.5H4Z" />
+    <path d="M4 5.5h16v3.5H4ZM4 9h3v10M20 9h-3v10" strokeWidth={1.25} />
+  </Svg>
+);
+
+/** Each fixture as its plan symbol, for picking one. */
+export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; size?: number; className?: string }) {
+  const thin = { strokeWidth: 1.1 };
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      {kind === "toilet" && (
+        <>
+          <rect x="8" y="2.5" width="16" height="6" rx="1.2" />
+          <path d="M11 8.5c-1.6 2.2-2.6 5.4-2.6 9 0 6.2 3.4 11.5 7.6 11.5s7.6-5.3 7.6-11.5c0-3.6-1-6.8-2.6-9" />
+          <ellipse cx="16" cy="18.5" rx="4.6" ry="7.2" {...thin} />
+        </>
+      )}
+      {kind === "vanity" && (
+        <>
+          <rect x="2.5" y="7.5" width="27" height="16" rx="1" />
+          <ellipse cx="16" cy="16.5" rx="7.5" ry="4.8" {...thin} />
+          <path d="M16 9.5v2.6" {...thin} />
+        </>
+      )}
+      {kind === "tub" && (
+        <>
+          <rect x="2" y="7.5" width="28" height="17" rx="1" />
+          <rect x="4.5" y="10" width="23" height="12" rx="5" {...thin} />
+          <circle cx="8" cy="16" r="1.2" {...thin} />
+        </>
+      )}
+      {kind === "freestanding" && (
+        <>
+          <rect x="1.5" y="8" width="29" height="16" rx="7.5" />
+          <rect x="4" y="10.5" width="24" height="11" rx="5.5" {...thin} />
+          <circle cx="16" cy="16" r="1.1" {...thin} />
+        </>
+      )}
+      {kind === "shower" && (
+        <>
+          <rect x="4.5" y="4.5" width="23" height="23" rx="1" />
+          <path d="M4.5 4.5l23 23M27.5 4.5l-23 23" {...thin} opacity={0.55} />
+          <circle cx="16" cy="16" r="1.8" {...thin} />
+        </>
+      )}
+      {kind === "sink" && (
+        <>
+          <path d="M1.5 6.5h29M1.5 25.5h29" {...thin} opacity={0.55} />
+          <rect x="3.5" y="10" width="11.5" height="12.5" rx="2" />
+          <rect x="17" y="10" width="11.5" height="12.5" rx="2" />
+          <circle cx="9.25" cy="16.25" r="1" {...thin} />
+          <circle cx="22.75" cy="16.25" r="1" {...thin} />
+          <path d="M16 6.5v2.5" {...thin} />
+        </>
+      )}
+      {kind === "range" && (
+        <>
+          <rect x="3.5" y="3.5" width="25" height="25" rx="1" />
+          <path d="M3.5 7.5h25" {...thin} />
+          <circle cx="10" cy="13.5" r="3.2" {...thin} />
+          <circle cx="22" cy="13.5" r="3.2" {...thin} />
+          <circle cx="10" cy="23" r="3.2" {...thin} />
+          <circle cx="22" cy="23" r="3.2" {...thin} />
+        </>
+      )}
+      {kind === "fridge" && (
+        <>
+          <rect x="4.5" y="3.5" width="23" height="25" rx="1" />
+          <path d="M4.5 24.5h23" {...thin} />
+          <path d="M11 14.5h10" {...thin} />
+        </>
+      )}
+      {kind === "dishwasher" && (
+        <>
+          <rect x="5.5" y="4.5" width="21" height="23" rx="1" strokeDasharray="3 2.2" />
+          <path d="M5.5 23.5h21" {...thin} />
+        </>
+      )}
+      {kind === "island" && (
+        <>
+          <rect x="2" y="8" width="28" height="16" rx="1" />
+          <rect x="4.5" y="10.5" width="23" height="11" {...thin} strokeDasharray="2.4 1.8" />
+        </>
+      )}
+      {(kind === "washer" || kind === "dryer") && (
+        <>
+          <rect x="4.5" y="4.5" width="23" height="23" rx="1" />
+          <path d="M4.5 9h23" {...thin} />
+          {kind === "washer" ? <circle cx="16" cy="18.25" r="6" {...thin} /> : <rect x="10" y="12.5" width="12" height="11.5" rx="1.5" {...thin} />}
+        </>
+      )}
+      {kind === "bed" && (
+        <>
+          <rect x="5.5" y="2.5" width="21" height="27" rx="1" />
+          <rect x="7.5" y="4.5" width="7.5" height="4.5" rx="1.5" {...thin} />
+          <rect x="17" y="4.5" width="7.5" height="4.5" rx="1.5" {...thin} />
+          <path d="M5.5 12.5h21M5.5 15.5l21-3" {...thin} />
+        </>
+      )}
+      {kind === "nightstand" && (
+        <>
+          <rect x="7.5" y="8.5" width="17" height="15" rx="1" />
+          <circle cx="16" cy="16" r="3.5" {...thin} />
+        </>
+      )}
+      {kind === "dresser" && (
+        <>
+          <rect x="2.5" y="10" width="27" height="12" rx="1" />
+          <path d="M16 10v12" {...thin} />
+        </>
+      )}
+      {kind === "sofa" && (
+        <>
+          <rect x="1.5" y="8" width="29" height="16" rx="2" />
+          <path d="M1.5 12.5h29M5.5 12.5V24M26.5 12.5V24M16 12.5V24" {...thin} />
+        </>
+      )}
+      {kind === "armchair" && (
+        <>
+          <rect x="6" y="6.5" width="20" height="19" rx="2" />
+          <path d="M6 11h20M10 11v14.5M22 11v14.5" {...thin} />
+        </>
+      )}
+      {kind === "coffee-table" && <rect x="3.5" y="10.5" width="25" height="11" rx="1" />}
+      {kind === "dining-table" && (
+        <>
+          <rect x="6.5" y="9" width="19" height="14" rx="1" />
+          <path d="M9.5 9V5.5h5V9M17.5 9V5.5h5V9M9.5 23v3.5h5V23M17.5 23v3.5h5V23" {...thin} />
+        </>
+      )}
+      {kind === "desk" && (
+        <>
+          <rect x="3.5" y="4.5" width="25" height="12" rx="1" />
+          <rect x="11.5" y="14.5" width="9" height="9" rx="2" {...thin} />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** A counter run turning a corner, seen from above: the Counter tool. */
+export const CounterIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3.5 3.5h17v6.5h-10.5v10.5h-6.5Z" />
+    <path d="M10 10l-6.5-6.5" strokeWidth={1.1} opacity={0.5} />
+  </Svg>
+);
+
+/** Each kind of counter run, from above: base cabinets solid, uppers dashed, an island on its own. */
+export function CounterKindIcon({ kind, size = 28, className }: { kind: string; size?: number; className?: string }) {
+  const thin = { strokeWidth: 1.1 };
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      {/* The walls they run along. */}
+      {kind !== "island" && <path d="M2 2.5h28M2.5 2v28" strokeWidth={2.6} opacity={0.35} />}
+      {kind === "base" && <path d="M3.5 3.5h26v8.5H12v17.5H3.5Z" />}
+      {kind === "upper" && <path d="M29.5 3.5v5.5H9v20.5H3.5" strokeDasharray="3 2.2" />}
+      {kind === "island" && (
+        <>
+          <rect x="3" y="9" width="26" height="14" rx="1" />
+          <path d="M5.5 11.5h21v9h-21Z" {...thin} strokeDasharray="2.4 1.8" />
+        </>
+      )}
+    </svg>
+  );
+}
+
 /** A revision cloud: the scalloped outline architects draw around something to look at. */
 export const RevisionCloudIcon = (p: IconProps) => (
   <Svg {...p}>

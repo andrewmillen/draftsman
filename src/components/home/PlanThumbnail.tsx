@@ -9,6 +9,8 @@ import { LETTER_SPACING_EM, PALETTES } from "@/lib/drafting";
 const { INK, PAPER } = PALETTES.paper;
 import { polygonLabelPoint } from "@/lib/geometry";
 import { roomPolygon } from "@/lib/rooms";
+import { fixtureCorners } from "@/lib/fixtures";
+import { counterOutline } from "@/lib/counters";
 
 /** Feet between grid lines in a preview. */
 const GRID_FT = 4;
@@ -105,6 +107,28 @@ export default function PlanThumbnail({ plan, className = "" }: { plan: Persiste
           </g>
         );
       })}
+
+      {/* Counters, then fixtures, as plain outlines: at this size, a tub or a toilet is just its footprint. */}
+      {(floor.counters ?? [])
+        .filter((c) => c.kind === "base")
+        .map((c) => (
+          <polygon
+            key={c.id}
+            points={counterOutline(c).map((p) => `${p.x},${p.y}`).join(" ")}
+            fill={PAPER}
+            stroke={INK}
+            strokeWidth={fine}
+          />
+        ))}
+      {(floor.fixtures ?? []).map((f) => (
+        <polygon
+          key={f.id}
+          points={fixtureCorners(f).map((p) => `${p.x},${p.y}`).join(" ")}
+          fill={PAPER}
+          stroke={INK}
+          strokeWidth={fine}
+        />
+      ))}
 
       {floor.rooms.map((room) => {
         if (!room.name) return null;

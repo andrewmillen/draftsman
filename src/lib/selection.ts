@@ -1,12 +1,15 @@
 import type { Floor, Point } from "./types";
 import type { MultiSelection } from "./store";
 import { distance, pointInPolygon, projectOntoSegment, wallPolygon } from "./geometry";
+import { fixtureCorners } from "./fixtures";
+import { counterPieces } from "./counters";
 
 /**
  * Picking with a selection box, the way CAD programs do it:
  * - drag to the right (a "window"): only what's wholly inside the box,
  * - drag to the left (a "crossing"): anything the box touches.
- * Walls are tested as their full thickness; doors and windows as the gap they cut in the wall.
+ * Walls are tested as their full thickness; doors and windows as the gap they cut in the wall;
+ * fixtures and counters as their outlines.
  */
 
 export type Box = { x0: number; y0: number; x1: number; y1: number };
@@ -69,13 +72,31 @@ export function itemsInBox(floor: Floor, box: Box, mode: BoxMode): MultiSelectio
   return {
     walls: walls.filter((w) => hit(w.poly)).map((w) => w.id),
     openings: openings.filter((o) => hit(o.poly)).map((o) => o.id),
+    fixtures: floor.fixtures.filter((f) => hit(fixtureCorners(f))).map((f) => f.id),
+    counters: floor.counters
+      .filter((c) => {
+        const pieces = counterPieces(c);
+        return mode === "window" ? pieces.every(hit) : pieces.some(hit);
+      })
+      .map((c) => c.id),
   };
 }
 
-/** The door, window or wall under a point (doors and windows first: they sit in walls). */
-export function itemAt(floor: Floor, point: Point, tolerance: number): { kind: "wall" | "opening"; id: string } | null {
+/** The door, window, fixture or wall under a point (doors and windows first: they sit in walls). */
+export function itemAt(
+  floor: Floor,
+  point: Point,
+  tolerance: number
+): { kind: "wall" | "opening" | "fixture" | "counter"; id: string } | null {
   const { walls, openings } = shapes(floor);
   for (const o of openings) if (pointInPolygon(point, o.poly)) return { kind: "opening", id: o.id };
+  for (let i = floor.fixtures.length - 1; i >= 0; i--) {
+    const f = floor.fixtures[i];
+    if (pointInPolygon(point, fixtureCorners(f))) return { kind: "fixture", id: f.id };
+  }
+  for (const c of floor.counters) {
+    if (counterPieces(c).some((piece) => pointInPolygon(point, piece))) return { kind: "counter", id: c.id };
+  }
   let best: { id: string; d: number } | null = null;
   for (const w of walls) {
     const t = projectOntoSegment(point, w.start, w.end);
@@ -97,5 +118,5 @@ export function combine(a: MultiSelection, b: MultiSelection, toggle = false): M
     }
     return [...set];
   };
-  return { walls: merge(a.walls, b.walls), openings: merge(a.openings, b.openings) };
+  return { walls: merge(a.walls, b.walls), openings: merge(a.openings, b.openings), fixtures: merge(a.fixtures, b.fixtures), counters: merge(a.counters, b.counters) };
 }

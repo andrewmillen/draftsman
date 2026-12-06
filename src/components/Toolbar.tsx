@@ -26,6 +26,8 @@ import {
   UndoIcon,
   UnlockIcon,
   WallIcon,
+  FixtureIcon,
+  FurnitureIcon,
 } from "./ui/Icons";
 import { FLOATING_SURFACE, IconButton, POPOVER_SURFACE, SwitchRow, Tooltip } from "./ui/primitives";
 import IssuesHub from "./IssuesHub";
@@ -153,6 +155,8 @@ function PlanName({ designId }: { designId: string }) {
 
 const LAYER_ICONS: Record<LayerId, React.ReactNode> = {
   walls: <WallIcon size={18} />,
+  fixtures: <FixtureIcon size={18} />,
+  furniture: <FurnitureIcon size={18} />,
   floors: <FloorIcon size={18} />,
   dimensions: <DimensionIcon size={18} />,
 };

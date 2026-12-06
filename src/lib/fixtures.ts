@@ -1,0 +1,619 @@
+import type { Fixture, FixtureKind, Floor, Point } from "./types";
+import { wallPolygon } from "./geometry";
+import { roomAt } from "./rooms";
+import { counterPieces } from "./counters";
+
+/**
+ * Fixtures, appliances and furniture: what they are, the sizes they're sold in, and how one finds
+ * its place against a wall. Sizes are nominal, in inches, across the back by back to front, the
+ * way a catalog lists them ("a 60 by 30 tub").
+ */
+
+export type FixtureSize = { widthIn: number; depthIn: number };
+
+/**
+ * Which set one belongs to, and so which tool places it: Bath (B), Appliances (A) or Furniture
+ * (F). Islands are casework, placed with the Counter tool (C).
+ */
+export type FixtureCategory = "bath" | "appliance" | "casework" | "furniture";
+/** The categories with a tool of their own, each remembering what it places next. */
+export type PlacingCategory = "bath" | "appliance" | "furniture";
+export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "furniture"];
+
+/** Which layer a kind is drawn on: furniture has its own, to hide for a clean plan. */
+export function fixtureLayer(kind: FixtureKind): "fixtures" | "furniture" {
+  return fixtureType(kind).category === "furniture" ? "furniture" : "fixtures";
+}
+
+type FixtureType = {
+  id: FixtureKind;
+  category: FixtureCategory;
+  label: string;
+  /** What one's called in a sentence or a menu's title, if not its label. */
+  name?: string;
+  description: string;
+  sizes: FixtureSize[];
+  /** How far it stands off the wall at its back and any beside it (inches). */
+  wallGapIn?: number;
+  /** Set into a counter run (a sink, a range, a dishwasher): counters don't push it aside. */
+  inCounter?: boolean;
+  /** Stands out in the room (an island, a dining table): it doesn't back onto walls. */
+  freeStanding?: boolean;
+  /** Size chips' names, matched by width, where the size alone isn't what people call it. */
+  sizeNames?: Record<number, string>;
+};
+
+/** Code minimum from a toilet's centerline to a wall or anything beside it (IRC R307.1). */
+export const TOILET_SIDE_CLEARANCE_IN = 15;
+/** Code minimum clear floor in front of a toilet (IRC R307.1); 24" or more is comfortable. */
+export const TOILET_FRONT_CLEARANCE_IN = 21;
+/** How far a freestanding tub is set off the walls around it. */
+const FREESTANDING_GAP_IN = 6;
+/** A vanity this wide or wider gets two sinks. */
+const DOUBLE_VANITY_IN = 60;
+/** A kitchen sink this wide or wider has two bowls. */
+const DOUBLE_SINK_IN = 36;
+/** A countertop's depth: 24" cabinets with a 1" overhang. */
+export const COUNTER_DEPTH_IN = 25;
+/** Wall cabinets' depth. */
+export const UPPER_DEPTH_IN = 12;
+/** Clear floor beside a bed, to make it and get in and out. */
+export const BED_SIDE_CLEARANCE_IN = 24;
+
+export const FIXTURE_TYPES: FixtureType[] = [
+  {
+    id: "toilet",
+    category: "bath",
+    label: "Toilet",
+    description: `Tank to the wall. Keep ${TOILET_SIDE_CLEARANCE_IN}" from its center to anything beside it and ${TOILET_FRONT_CLEARANCE_IN}" clear in front (24" feels better).`,
+    // Round bowl, then elongated: the same tank, a longer bowl.
+    sizes: [
+      { widthIn: 20, depthIn: 28 },
+      { widthIn: 20, depthIn: 30 },
+    ],
+  },
+  {
+    id: "vanity",
+    category: "bath",
+    label: "Vanity",
+    description: `A cabinet with a sink, 21" deep. From ${DOUBLE_VANITY_IN}" wide it's a double, with a sink for two.`,
+    sizes: [24, 30, 36, 48, 60, 72].map((widthIn) => ({ widthIn, depthIn: 21 })),
+  },
+  {
+    id: "tub",
+    category: "bath",
+    label: "Tub",
+    description: "A built-in tub, walled in on three sides, with its drain at one end. Add a shower head and it's a tub-shower: it's drawn the same.",
+    sizes: [
+      { widthIn: 60, depthIn: 30 },
+      { widthIn: 60, depthIn: 32 },
+      { widthIn: 66, depthIn: 32 },
+      { widthIn: 72, depthIn: 36 },
+    ],
+  },
+  {
+    id: "freestanding",
+    category: "bath",
+    label: "Freestanding",
+    name: "Freestanding tub",
+    description: `A tub that stands on its own, finished all round, so it's set ${FREESTANDING_GAP_IN}" off the walls (to fit its filler and to clean behind) or out in the room. Its drain is in the middle.`,
+    sizes: [
+      { widthIn: 59, depthIn: 28 },
+      { widthIn: 59, depthIn: 30 },
+      { widthIn: 67, depthIn: 30 },
+      { widthIn: 71, depthIn: 32 },
+    ],
+    wallGapIn: FREESTANDING_GAP_IN,
+  },
+  {
+    id: "shower",
+    category: "bath",
+    label: "Shower",
+    description: 'A stall with a glass door or curtain on its open side. 30" square is the legal minimum; 36" is comfortable.',
+    sizes: [
+      { widthIn: 32, depthIn: 32 },
+      { widthIn: 36, depthIn: 36 },
+      { widthIn: 48, depthIn: 36 },
+      { widthIn: 60, depthIn: 36 },
+    ],
+  },
+  {
+    id: "sink",
+    category: "appliance",
+    label: "Sink",
+    name: "Kitchen sink",
+    description: `Sized by the cabinet under it. From ${DOUBLE_SINK_IN}" it's a double bowl. Set it in a counter run, ideally under a window and beside the dishwasher.`,
+    sizes: [30, 33, 36].map((widthIn) => ({ widthIn, depthIn: COUNTER_DEPTH_IN })),
+    inCounter: true,
+  },
+  {
+    id: "range",
+    label: "Range",
+    category: "appliance",
+    description: "A cooktop over an oven, standing in the counter run. Leave counter either side of it to set pots down: 12\" on one side and 15\" on the other is the rule of thumb.",
+    sizes: [30, 36].map((widthIn) => ({ widthIn, depthIn: 26 })),
+    inCounter: true,
+  },
+  {
+    id: "fridge",
+    label: "Fridge",
+    name: "Refrigerator",
+    category: "appliance",
+    description: "Stands at the end of a counter run, a little deeper than the counter. Keep its door clear of corners and leave counter beside it for unloading.",
+    sizes: [30, 33, 36].map((widthIn) => ({ widthIn, depthIn: 30 })),
+  },
+  {
+    id: "dishwasher",
+    label: "Dishwasher",
+    category: "appliance",
+    description: "Under the counter, so it's drawn dashed. Keep it within 36\" of the sink, so dishes go straight from one to the other.",
+    sizes: [18, 24].map((widthIn) => ({ widthIn, depthIn: 24 })),
+    inCounter: true,
+  },
+  {
+    id: "washer",
+    label: "Washer",
+    category: "appliance",
+    description: "A clothes washer. 27\" wide is standard, 24\" compact. Put it beside the dryer, with 36\" clear in front to load it.",
+    sizes: [
+      { widthIn: 24, depthIn: 25 },
+      { widthIn: 27, depthIn: 30 },
+    ],
+  },
+  {
+    id: "dryer",
+    label: "Dryer",
+    category: "appliance",
+    description: "A clothes dryer, beside the washer. It needs an outside wall nearby for its vent (or a 240V outlet if it's a heat-pump dryer).",
+    sizes: [
+      { widthIn: 24, depthIn: 25 },
+      { widthIn: 27, depthIn: 30 },
+    ],
+  },
+  {
+    id: "island",
+    label: "Island",
+    name: "Kitchen island",
+    category: "casework",
+    description: "Base cabinets with a countertop, out in the room. Leave a 42\" aisle around it (48\" if two people cook) so doors and drawers can open with someone behind them.",
+    sizes: [
+      { widthIn: 48, depthIn: 24 },
+      { widthIn: 72, depthIn: 36 },
+      { widthIn: 84, depthIn: 42 },
+      { widthIn: 96, depthIn: 48 },
+    ],
+    freeStanding: true,
+  },
+  {
+    id: "bed",
+    label: "Bed",
+    category: "furniture",
+    description: `Headboard to the wall. Leave ${BED_SIDE_CLEARANCE_IN}" beside it on the sides you get in from, and 36" at the foot to walk past.`,
+    sizes: [
+      { widthIn: 38, depthIn: 75 },
+      { widthIn: 54, depthIn: 75 },
+      { widthIn: 60, depthIn: 80 },
+      { widthIn: 76, depthIn: 80 },
+    ],
+    sizeNames: { 38: "Twin", 54: "Full", 60: "Queen", 76: "King" },
+  },
+  {
+    id: "nightstand",
+    label: "Nightstand",
+    category: "furniture",
+    description: "Beside the bed, at mattress height. It snaps in against the bed's side.",
+    sizes: [
+      { widthIn: 18, depthIn: 16 },
+      { widthIn: 24, depthIn: 18 },
+    ],
+  },
+  {
+    id: "dresser",
+    label: "Dresser",
+    category: "furniture",
+    description: "Against a wall. Leave 36\" in front of it to open the drawers and stand there.",
+    sizes: [
+      { widthIn: 36, depthIn: 18 },
+      { widthIn: 48, depthIn: 20 },
+      { widthIn: 60, depthIn: 20 },
+    ],
+  },
+  {
+    id: "sofa",
+    label: "Sofa",
+    category: "furniture",
+    description: "Back to the wall, or out in the room facing the fireplace or TV. A loveseat is 5', a sofa 7', a long one 8'.",
+    sizes: [
+      { widthIn: 60, depthIn: 36 },
+      { widthIn: 84, depthIn: 38 },
+      { widthIn: 96, depthIn: 38 },
+    ],
+    sizeNames: { 60: "Loveseat" },
+  },
+  {
+    id: "armchair",
+    label: "Armchair",
+    category: "furniture",
+    description: "An easy chair. Set a pair across from a sofa, or angle one into a corner.",
+    sizes: [
+      { widthIn: 30, depthIn: 32 },
+      { widthIn: 36, depthIn: 36 },
+    ],
+  },
+  {
+    id: "coffee-table",
+    label: "Coffee",
+    name: "Coffee table",
+    category: "furniture",
+    description: "In front of the sofa, 16\" to 18\" from it: close enough to reach, far enough for knees. About two thirds the sofa's length.",
+    sizes: [
+      { widthIn: 36, depthIn: 20 },
+      { widthIn: 48, depthIn: 24 },
+      { widthIn: 54, depthIn: 28 },
+    ],
+    freeStanding: true,
+  },
+  {
+    id: "dining-table",
+    label: "Dining",
+    name: "Dining table",
+    category: "furniture",
+    description: "With its chairs. Leave 36\" from the table's edge to a wall so chairs can pull out, 44\" if people walk behind them.",
+    sizes: [
+      { widthIn: 42, depthIn: 42 },
+      { widthIn: 60, depthIn: 36 },
+      { widthIn: 72, depthIn: 40 },
+      { widthIn: 84, depthIn: 42 },
+    ],
+    sizeNames: { 42: "Square 4", 60: "4 seats", 72: "6 seats", 84: "8 seats" },
+    freeStanding: true,
+  },
+  {
+    id: "desk",
+    label: "Desk",
+    category: "furniture",
+    description: "Against a wall, with its chair. Leave 36\" behind it to pull the chair out.",
+    sizes: [
+      { widthIn: 48, depthIn: 24 },
+      { widthIn: 60, depthIn: 30 },
+    ],
+  },
+];
+
+export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
+  toilet: { widthIn: 20, depthIn: 30 },
+  vanity: { widthIn: 36, depthIn: 21 },
+  tub: { widthIn: 60, depthIn: 30 },
+  freestanding: { widthIn: 59, depthIn: 30 },
+  shower: { widthIn: 36, depthIn: 36 },
+  sink: { widthIn: 33, depthIn: COUNTER_DEPTH_IN },
+  range: { widthIn: 30, depthIn: 26 },
+  fridge: { widthIn: 36, depthIn: 30 },
+  dishwasher: { widthIn: 24, depthIn: 24 },
+  island: { widthIn: 72, depthIn: 36 },
+  washer: { widthIn: 27, depthIn: 30 },
+  dryer: { widthIn: 27, depthIn: 30 },
+  bed: { widthIn: 60, depthIn: 80 },
+  nightstand: { widthIn: 24, depthIn: 18 },
+  dresser: { widthIn: 48, depthIn: 20 },
+  sofa: { widthIn: 84, depthIn: 38 },
+  armchair: { widthIn: 30, depthIn: 32 },
+  "coffee-table": { widthIn: 48, depthIn: 24 },
+  "dining-table": { widthIn: 72, depthIn: 40 },
+  desk: { widthIn: 48, depthIn: 24 },
+};
+
+/** What each placing tool starts on. */
+export const DEFAULT_PLACING_KINDS: Record<PlacingCategory, FixtureKind> = {
+  bath: "toilet",
+  appliance: "range",
+  furniture: "bed",
+};
+
+export function fixtureType(kind: FixtureKind): FixtureType {
+  return FIXTURE_TYPES.find((t) => t.id === kind) ?? FIXTURE_TYPES[0];
+}
+
+/** The kinds in a category, in the order its tool's key steps through them. */
+export function kindsIn(category: FixtureCategory): FixtureType[] {
+  return FIXTURE_TYPES.filter((t) => t.category === category);
+}
+
+/** The next fixture in the same category, wrapping around. */
+export function nextFixtureKind(kind: FixtureKind): FixtureKind {
+  const kinds = kindsIn(fixtureType(kind).category);
+  const i = kinds.findIndex((t) => t.id === kind);
+  return kinds[(i + 1) % kinds.length].id;
+}
+
+/**
+ * What a size chip says: a toilet's bowl shape; the width alone for things that come in one
+ * depth (vanities, sinks, appliances); an island in feet; otherwise width × depth.
+ */
+export function fixtureSizeLabel(kind: FixtureKind, size: FixtureSize): string {
+  if (kind === "toilet") return size.depthIn <= 28 ? "Round" : "Elongated";
+  const named = fixtureType(kind).sizeNames?.[size.widthIn];
+  if (named) return named;
+  if (kind === "sofa") return `${size.widthIn / 12}'`;
+  if (kind === "island") return `${size.widthIn / 12}'×${size.depthIn / 12}'`;
+  if (fixtureType(kind).sizes.every((s) => s.depthIn === size.depthIn)) return `${size.widthIn}"`;
+  return `${size.widthIn}×${size.depthIn}`;
+}
+
+export function fixtureInches(f: Pick<Fixture, "width" | "depth">): FixtureSize {
+  return { widthIn: Math.round(f.width * 12), depthIn: Math.round(f.depth * 12) };
+}
+
+/** How many sinks a vanity has, or bowls a kitchen sink has. */
+export function sinkCount(widthIn: number, kind: FixtureKind = "vanity"): 1 | 2 {
+  return widthIn >= (kind === "sink" ? DOUBLE_SINK_IN : DOUBLE_VANITY_IN) ? 2 : 1;
+}
+
+/** "Toilet", "Double vanity", and so on. */
+export function fixtureName(f: Pick<Fixture, "kind" | "width">): string {
+  if (f.kind === "vanity" && sinkCount(Math.round(f.width * 12)) === 2) return "Double vanity";
+  const type = fixtureType(f.kind);
+  return type.name ?? type.label;
+}
+
+/** The size a fixture of `kind` should be, coming from another: the same if it's offered, or its usual size. */
+export function nearestFixtureSize(kind: FixtureKind, from: FixtureSize): FixtureSize {
+  const sizes = fixtureType(kind).sizes;
+  const exact = sizes.find((s) => s.widthIn === from.widthIn && s.depthIn === from.depthIn);
+  if (exact) return exact;
+  return DEFAULT_FIXTURE_SIZES[kind];
+}
+
+/** Steps through the sizes on offer, wrapping around. From one not on the list, starts at the nearest. */
+export function stepFixtureSize(kind: FixtureKind, from: FixtureSize, step: 1 | -1): FixtureSize {
+  const sizes = fixtureType(kind).sizes;
+  const i = sizes.findIndex((s) => s.widthIn === from.widthIn && s.depthIn === from.depthIn);
+  if (i === -1) {
+    const area = from.widthIn * from.depthIn;
+    const above = sizes.findIndex((s) => s.widthIn * s.depthIn > area);
+    const j = step === 1 ? (above === -1 ? 0 : above) : (above === -1 ? sizes.length : above) - 1;
+    return sizes[(j + sizes.length) % sizes.length];
+  }
+  return sizes[(i + step + sizes.length) % sizes.length];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Geometry. A fixture's own coordinates: `u` across it (left to right as you face its back, so
+// right is +u at 0°), `v` from its center toward its front.
+
+/** Unit vectors for a rotation: `across` (+u) and `facing` (+v, out of its front). */
+export function fixtureAxes(rotation: number): { across: Point; facing: Point } {
+  const r = (rotation * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  return { across: { x: c, y: s }, facing: { x: -s, y: c } };
+}
+
+export function fixturePoint(f: Pick<Fixture, "center" | "rotation">, u: number, v: number): Point {
+  const { across, facing } = fixtureAxes(f.rotation);
+  return { x: f.center.x + across.x * u + facing.x * v, y: f.center.y + across.y * u + facing.y * v };
+}
+
+/** Its outline: back left, back right, front right, front left. */
+export function fixtureCorners(f: Pick<Fixture, "center" | "rotation" | "width" | "depth">): Point[] {
+  const w = f.width / 2;
+  const d = f.depth / 2;
+  return [fixturePoint(f, -w, -d), fixturePoint(f, w, -d), fixturePoint(f, w, d), fixturePoint(f, -w, d)];
+}
+
+/** A point in the fixture's own coordinates. */
+export function toFixtureLocal(f: Pick<Fixture, "center" | "rotation">, p: Point): { u: number; v: number } {
+  const { across, facing } = fixtureAxes(f.rotation);
+  const dx = p.x - f.center.x;
+  const dy = p.y - f.center.y;
+  return { u: dx * across.x + dy * across.y, v: dx * facing.x + dy * facing.y };
+}
+
+export function pointInFixture(f: Fixture, p: Point, pad = 0): boolean {
+  const { u, v } = toFixtureLocal(f, p);
+  return Math.abs(u) <= f.width / 2 + pad && Math.abs(v) <= f.depth / 2 + pad;
+}
+
+/** The topmost fixture under a point. */
+export function fixtureAt(floor: Floor, p: Point, pad = 0): Fixture | null {
+  for (let i = floor.fixtures.length - 1; i >= 0; i--) {
+    if (pointInFixture(floor.fixtures[i], p, pad)) return floor.fixtures[i];
+  }
+  return null;
+}
+
+function normalizeDegrees(deg: number): number {
+  const d = ((deg % 360) + 360) % 360;
+  // Snap away float dust, so a fixture against a square wall reads as exactly 90°.
+  const r = Math.round(d * 1000) / 1000;
+  return r === 360 ? 0 : r;
+}
+
+export function rotateDegrees(rotation: number, by: number): number {
+  return normalizeDegrees(rotation + by);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Placement
+
+/** How near a fixture's end must come to a wall or fixture beside it to be pulled up against it. */
+const CORNER_PULL_FT = 9 / 12;
+
+export type FixturePlacement = {
+  center: Point;
+  rotation: number;
+  /** The wall its back is against, if any. */
+  wallId: string | null;
+};
+
+type Spec = Pick<Fixture, "kind" | "width" | "depth" | "rotation">;
+
+/**
+ * How far a fixture keeps its center from things beside it: half its width, but a toilet needs
+ * its code clearance either side.
+ */
+function sideReach(kind: FixtureKind, width: number): number {
+  if (kind === "toilet") return Math.max(width / 2, TOILET_SIDE_CLEARANCE_IN / 12);
+  return width / 2 + wallGap(kind);
+}
+
+/** Feet a fixture stands off the wall behind it (and beside it): only a freestanding tub does. */
+function wallGap(kind: FixtureKind): number {
+  return (fixtureType(kind).wallGapIn ?? 0) / 12;
+}
+
+/**
+ * Where a fixture goes with its center wanted at `desired`. Near a wall, its back goes flat
+ * against the wall's face (a freestanding tub keeps a little off it, and off walls beside it), facing into the room on the cursor's side (never out of the house); then it slides along the
+ * wall to sit snug against a wall or fixture beside it, or centered in an alcove it just fits.
+ * A toilet keeps its code clearance from whatever's beside it instead of touching it. Away from
+ * walls (or with `free`), it stays where it's put, turned as it was.
+ */
+export function placeFixture(
+  floor: Floor,
+  spec: Spec,
+  desired: Point,
+  opts: { tolerance: number; free?: boolean; excludeId?: string }
+): FixturePlacement {
+  const floating = { center: desired, rotation: spec.rotation, wallId: null };
+  const type = fixtureType(spec.kind);
+  if (opts.free || type.freeStanding) return floating;
+  const { width, depth } = spec;
+  const gap = wallGap(spec.kind);
+
+  // The wall whose face the fixture's center would be nearest to sitting off, with the cursor
+  // standing in for its center.
+  type Candidate = { wallId: string; start: Point; dir: Point; facing: Point; len: number; half: number; along: number; score: number };
+  let best: Candidate | null = null;
+  for (const wall of floor.walls) {
+    const start = floor.nodes[wall.startNodeId]?.point;
+    const end = floor.nodes[wall.endNodeId]?.point;
+    if (!start || !end) continue;
+    const len = Math.hypot(end.x - start.x, end.y - start.y);
+    if (len < 1e-6) continue;
+    const dir = { x: (end.x - start.x) / len, y: (end.y - start.y) / len };
+    const normal = { x: -dir.y, y: dir.x };
+    const rel = { x: desired.x - start.x, y: desired.y - start.y };
+    const along = rel.x * dir.x + rel.y * dir.y;
+    const across = rel.x * normal.x + rel.y * normal.y;
+    if (along < -opts.tolerance || along > len + opts.tolerance) continue;
+    const half = wall.thickness / 2;
+    const off = Math.abs(across) - half;
+    if (off > gap + depth + opts.tolerance) continue;
+    const score = Math.abs(off - gap - depth / 2);
+    if (!best || score < best.score) {
+      const side = across < 0 ? -1 : 1;
+      // Fixtures go indoors: not against the outside face of a wall that has a room within.
+      const at = { x: start.x + dir.x * Math.min(Math.max(along, 0), len), y: start.y + dir.y * Math.min(Math.max(along, 0), len) };
+      const probe = (sign: number) => ({ x: at.x + normal.x * sign * (half + 0.1), y: at.y + normal.y * sign * (half + 0.1) });
+      if (!roomAt(floor, probe(side)) && roomAt(floor, probe(-side))) continue;
+      best = { wallId: wall.id, start, dir, facing: { x: normal.x * side, y: normal.y * side }, len, half, along, score };
+    }
+  }
+  if (!best) return floating;
+
+  const { dir, facing, len, half } = best;
+  const rotation = normalizeDegrees((Math.atan2(-facing.x, facing.y) * 180) / Math.PI);
+  // The wall's face, where along = 0.
+  const origin = { x: best.start.x + facing.x * half, y: best.start.y + facing.y * half };
+  let c = Math.min(Math.max(best.along, 0), len);
+
+  // Whatever stands beside it, as spans along the wall: walls running out from this one, and
+  // other fixtures (a toilet's with its clearance), wherever they cut across the strip of floor
+  // it stands on.
+  const reach = sideReach(spec.kind, width);
+  const spans: { lo: number; hi: number }[] = [];
+  const project = (pts: Point[]) => {
+    const us = pts.map((p) => (p.x - origin.x) * dir.x + (p.y - origin.y) * dir.y);
+    const vs = pts.map((p) => (p.x - origin.x) * facing.x + (p.y - origin.y) * facing.y);
+    if (Math.max(...vs) <= gap + 0.01 || Math.min(...vs) >= gap + depth - 0.01) return null;
+    return { lo: Math.min(...us), hi: Math.max(...us) };
+  };
+  for (const wall of floor.walls) {
+    if (wall.id === best.wallId) continue;
+    const a = floor.nodes[wall.startNodeId]?.point;
+    const b = floor.nodes[wall.endNodeId]?.point;
+    if (!a || !b) continue;
+    const span = project(wallPolygon(a, b, wall.thickness));
+    if (span) spans.push(span);
+  }
+  // Counter runs, for what stands beside them (a fridge at the end of one). What's set into a
+  // run (a sink, a range) goes right in, but still not into the corner of an L, where the other
+  // leg's cabinets are: only runs along this wall let it in.
+  for (const counter of floor.counters) {
+    if (counter.kind !== "base") continue;
+    for (const piece of counterPieces(counter)) {
+      const run = { x: piece[1].x - piece[0].x, y: piece[1].y - piece[0].y };
+      const along = Math.abs(run.x * dir.y - run.y * dir.x) < 0.1 * Math.hypot(run.x, run.y);
+      if (type.inCounter && along) continue;
+      const span = project(piece);
+      if (span) spans.push(span);
+    }
+  }
+  for (const other of floor.fixtures) {
+    if (other.id === opts.excludeId) continue;
+    const span = project(fixtureCorners(other));
+    if (!span) continue;
+    if (other.kind === "toilet") {
+      // Keep clear of a toilet's elbow room, measured from its centerline.
+      const mid = ((other.center.x - origin.x) * dir.x + (other.center.y - origin.y) * dir.y);
+      const r = TOILET_SIDE_CLEARANCE_IN / 12;
+      spans.push({ lo: Math.min(span.lo, mid - r), hi: Math.max(span.hi, mid + r) });
+    } else {
+      spans.push(span);
+    }
+  }
+
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (const s of spans) {
+    // Something it's standing right in (a wall it would straddle) is no guide to either side.
+    if (s.lo < c && s.hi > c && s.hi - s.lo > 2 * reach) continue;
+    if ((s.lo + s.hi) / 2 < c) lo = Math.max(lo, s.hi);
+    else hi = Math.min(hi, s.lo);
+  }
+  // Fixtures belong snug in corners, so they're pulled in from well out (⌥ places one freely);
+  // a space it nearly fits, like a tub's alcove, takes it centered.
+  const pull = Math.max(opts.tolerance * 2, CORNER_PULL_FT);
+  if (Number.isFinite(lo) && Number.isFinite(hi) && hi - lo < 2 * reach + opts.tolerance * 2) {
+    c = (lo + hi) / 2;
+  } else {
+    // Toward whichever side it's nearer.
+    const toLo = c - reach - lo;
+    const toHi = hi - (c + reach);
+    if (toLo < pull && toLo <= toHi) c = lo + reach;
+    else if (toHi < pull) c = hi - reach;
+  }
+
+  return {
+    center: {
+      x: origin.x + dir.x * c + facing.x * (gap + depth / 2),
+      y: origin.y + dir.y * c + facing.y * (gap + depth / 2),
+    },
+    rotation,
+    wallId: best.wallId,
+  };
+}
+
+/**
+ * A fixture made another kind or size, keeping its back where it was. One that sat snapped in
+ * place against a wall is fitted in again, so a longer tub still sits snug in its alcove.
+ */
+export function reshapeFixture(
+  floor: Floor,
+  f: Fixture,
+  next: Pick<Fixture, "kind" | "width" | "depth">,
+  tolerance: number
+): Pick<Fixture, "kind" | "width" | "depth" | "center" | "rotation"> {
+  const back = fixturePoint(f, 0, -f.depth / 2);
+  const { facing } = fixtureAxes(f.rotation);
+  const center = { x: back.x + (facing.x * next.depth) / 2, y: back.y + (facing.y * next.depth) / 2 };
+  const was = placeFixture(floor, f, f.center, { tolerance, excludeId: f.id });
+  const snapped =
+    was.wallId !== null &&
+    Math.hypot(was.center.x - f.center.x, was.center.y - f.center.y) < 0.02 &&
+    Math.abs(was.rotation - f.rotation) < 0.01;
+  if (!snapped) return { ...next, center, rotation: f.rotation };
+  const placed = placeFixture(floor, { ...next, rotation: f.rotation }, center, { tolerance, excludeId: f.id });
+  return { ...next, center: placed.center, rotation: placed.rotation };
+}

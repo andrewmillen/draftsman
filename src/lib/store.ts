@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 import { create } from "zustand";
-import type { DoorStyle, Floor, FloorFinish, Opening, Point, Tool, WallType, WindowStyle } from "./types";
+import type { Counter, CounterKind, DoorStyle, Fixture, FixtureKind, Floor, FloorFinish, Opening, Point, Tool, WallType, WindowStyle } from "./types";
 import { DEFAULT_LAYERS, type LayerId, type LayerState } from "./layers";
 import type { SnapTarget } from "./geometry";
 import {
@@ -15,6 +15,15 @@ import {
 import { WALL_TYPES, classifyWalls } from "./wallTypes";
 import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN } from "./catalog";
 import { outwardSide } from "./openingPlacement";
+import {
+  DEFAULT_FIXTURE_SIZES,
+  DEFAULT_PLACING_KINDS,
+  FIXTURE_TYPES,
+  PLACING_CATEGORIES,
+  fixtureType,
+  type FixtureSize,
+  type PlacingCategory,
+} from "./fixtures";
 
 export const DEFAULT_WALL_THICKNESS = 0.5; // feet (6")
 const DEFAULT_GRID_SIZE = 1 / 12; // feet (1"), matches the grid's inch subdivisions
@@ -33,7 +42,7 @@ function settleFloor(floor: Floor): Floor {
 }
 
 function createFloor(name: string, level: number): Floor {
-  return { id: nanoid(), name, level, nodes: {}, walls: [], rooms: [], openings: [] };
+  return { id: nanoid(), name, level, nodes: {}, walls: [], rooms: [], openings: [], fixtures: [], counters: [] };
 }
 
 function mapActiveFloor(floors: Floor[], activeFloorId: string, fn: (floor: Floor) => Floor): Floor[] {
@@ -85,10 +94,16 @@ export type PlanState = {
   selectedWallId: string | null;
   selectedOpeningId: string | null;
   selectedRoomId: string | null;
+  selectedFixtureId: string | null;
+  selectedCounterId: string | null;
   /** What's picked with the Multi-select tool. */
   multiSelection: MultiSelection;
   /** The kind of door and window the Door and Window tools place next. */
   openingPresets: OpeningPresets;
+  /** What the Bath, Appliance and Furniture tools each place next, and the size last used for each kind. */
+  fixturePreset: FixturePreset;
+  /** What the Counter tool lays next: a run of base or upper cabinets, or an island. */
+  counterPreset: CounterPreset;
   /** A plan was just opened without a saved view: frame it once the canvas knows its size. */
   fitPending: boolean;
 
@@ -144,6 +159,16 @@ export type PlanState = {
   flipDoor: (id: string, what: "swing" | "hinge") => void;
   deleteOpening: (id: string) => void;
 
+  // Fixture actions
+  addFixture: (input: Omit<Fixture, "id">) => Fixture;
+  updateFixture: (id: string, patch: FixturePatch) => void;
+  deleteFixture: (id: string) => void;
+
+  // Counter actions
+  addCounter: (input: Omit<Counter, "id">) => Counter;
+  updateCounter: (id: string, patch: Partial<Omit<Counter, "id">>) => void;
+  deleteCounter: (id: string) => void;
+
   // Site
   /** Turns the north arrow (degrees clockwise from up). An undoable plan change. */
   setNorthAngle: (degrees: number) => void;
@@ -158,6 +183,8 @@ export type PlanState = {
   selectWall: (id: string | null) => void;
   selectOpening: (id: string | null) => void;
   selectRoom: (id: string | null) => void;
+  selectFixture: (id: string | null) => void;
+  selectCounter: (id: string | null) => void;
   setMultiSelection: (selection: MultiSelection) => void;
   /** Deletes everything in the multi-selection, as one undo step. */
   deleteSelection: () => void;
@@ -169,6 +196,12 @@ export type PlanState = {
   setLayer: (id: LayerId, patch: Partial<LayerState>) => void;
   setDoorPreset: (patch: Partial<OpeningPresets["door"]>) => void;
   setWindowPreset: (patch: Partial<OpeningPresets["window"]>) => void;
+  /**
+   * Sets what the next fixture is: `kind` becomes what its tool places next, and `size` is
+   * remembered for that kind.
+   */
+  setFixturePreset: (patch: { kind?: FixtureKind; size?: FixtureSize; rotation?: number }) => void;
+  setCounterPreset: (patch: Partial<CounterPreset>) => void;
   toggleNorthArrow: () => void;
   setIssueIgnored: (id: string, ignored: boolean) => void;
   toggleIssueMarkers: () => void;
@@ -186,6 +219,8 @@ export type PersistedPlan = Pick<
   | "showFloorBelow"
   | "layers"
   | "openingPresets"
+  | "fixturePreset"
+  | "counterPreset"
   | "showNorthArrow"
   | "ignoredIssues"
   | "showIssueMarkers"
@@ -198,9 +233,46 @@ function pushCapped(stack: Snapshot[], snapshot: Snapshot): Snapshot[] {
   return next.length > HISTORY_LIMIT ? next.slice(next.length - HISTORY_LIMIT) : next;
 }
 
-export type MultiSelection = { walls: string[]; openings: string[] };
+export type MultiSelection = { walls: string[]; openings: string[]; fixtures: string[]; counters: string[] };
 
 export type OpeningPatch = Partial<Pick<Opening, "width" | "style" | "windowStyle" | "offset">>;
+
+export type FixturePatch = Partial<Omit<Fixture, "id">>;
+
+/** The Counter tool's types: runs of base or upper cabinets drawn along walls, or an island. */
+export type CounterPreset = { kind: CounterKind | "island" };
+const DEFAULT_COUNTER_PRESET: CounterPreset = { kind: "base" };
+
+export type FixturePreset = {
+  /** What each tool places next. */
+  kinds: Record<PlacingCategory, FixtureKind>;
+  /** Which way one placed away from any wall faces (degrees, as Fixture.rotation). */
+  rotation: number;
+  sizes: Record<FixtureKind, FixtureSize>;
+};
+const FIXTURE_KINDS: FixtureKind[] = FIXTURE_TYPES.map((t) => t.id);
+const DEFAULT_FIXTURE_PRESET: FixturePreset = { kinds: DEFAULT_PLACING_KINDS, rotation: 0, sizes: DEFAULT_FIXTURE_SIZES };
+
+/** The size the preset holds for a kind. */
+export function presetFixtureSize(preset: FixturePreset, kind: FixtureKind): FixtureSize {
+  return preset.sizes[kind] ?? DEFAULT_FIXTURE_SIZES[kind];
+}
+
+/** The tool that places a category of fixture, and the other way round. */
+export function toolCategory(tool: Tool): PlacingCategory | null {
+  return tool === "bath" || tool === "appliance" || tool === "furniture" ? tool : null;
+}
+
+/**
+ * What a click would place right now: the Bath, Appliance or Furniture tool's next kind, or an
+ * island with the Counter tool set to islands.
+ */
+export function placingFixtureKind(state: Pick<PlanState, "tool" | "fixturePreset" | "counterPreset">): FixtureKind | null {
+  const category = toolCategory(state.tool);
+  if (category) return state.fixturePreset.kinds[category];
+  if (state.tool === "counter" && state.counterPreset.kind === "island") return "island";
+  return null;
+}
 
 export type OpeningPresets = {
   door: { style: DoorStyle; widthIn: number };
@@ -210,12 +282,14 @@ const DEFAULT_PRESETS: OpeningPresets = {
   door: { style: "single", widthIn: DEFAULT_DOOR_WIDTH_IN },
   window: { style: "double-hung", widthIn: DEFAULT_WINDOW_WIDTH_IN },
 };
-export const EMPTY_SELECTION: MultiSelection = { walls: [], openings: [] };
+export const EMPTY_SELECTION: MultiSelection = { walls: [], openings: [], fixtures: [], counters: [] };
 
 const NO_SELECTION = {
   selectedWallId: null,
   selectedOpeningId: null,
   selectedRoomId: null,
+  selectedFixtureId: null,
+  selectedCounterId: null,
   multiSelection: EMPTY_SELECTION,
 } as const;
 
@@ -223,20 +297,39 @@ const NO_SELECTION = {
 function validSelection(
   floors: Floor[],
   activeFloorId: string,
-  selection: Pick<PlanState, "selectedWallId" | "selectedOpeningId" | "selectedRoomId" | "multiSelection">
+  selection: Pick<
+    PlanState,
+    "selectedWallId" | "selectedOpeningId" | "selectedRoomId" | "selectedFixtureId" | "selectedCounterId" | "multiSelection"
+  >
 ) {
   const floor = floors.find((f) => f.id === activeFloorId);
-  const { selectedWallId: w, selectedOpeningId: o, selectedRoomId: r, multiSelection: m } = selection;
-  const walls = new Set(floor?.walls.map((x) => x.id));
-  const openings = new Set(floor?.openings.map((x) => x.id));
+  const {
+    selectedWallId: w,
+    selectedOpeningId: o,
+    selectedRoomId: r,
+    selectedFixtureId: x,
+    selectedCounterId: c,
+    multiSelection: m,
+  } = selection;
+  const counters = new Set(floor?.counters.map((i) => i.id));
+  const walls = new Set(floor?.walls.map((i) => i.id));
+  const openings = new Set(floor?.openings.map((i) => i.id));
+  const fixtures = new Set(floor?.fixtures.map((i) => i.id));
   return {
     selectedWallId: w && walls.has(w) ? w : null,
     selectedOpeningId: o && openings.has(o) ? o : null,
-    selectedRoomId: r && floor?.rooms.some((x) => x.id === r) ? r : null,
+    selectedRoomId: r && floor?.rooms.some((i) => i.id === r) ? r : null,
+    selectedFixtureId: x && fixtures.has(x) ? x : null,
+    selectedCounterId: c && counters.has(c) ? c : null,
     multiSelection:
-      m.walls.length + m.openings.length === 0
+      m.walls.length + m.openings.length + m.fixtures.length + m.counters.length === 0
         ? m
-        : { walls: m.walls.filter((id) => walls.has(id)), openings: m.openings.filter((id) => openings.has(id)) },
+        : {
+            walls: m.walls.filter((id) => walls.has(id)),
+            openings: m.openings.filter((id) => openings.has(id)),
+            fixtures: m.fixtures.filter((id) => fixtures.has(id)),
+            counters: m.counters.filter((id) => counters.has(id)),
+          },
   };
 }
 
@@ -515,6 +608,68 @@ export const usePlanStore = create<PlanState>()((set, get) => {
         selectedOpeningId: state.selectedOpeningId === id ? null : state.selectedOpeningId,
       })),
 
+    addFixture: (input) => {
+      const fixture: Fixture = { id: nanoid(), ...input };
+      set((state) =>
+        commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, fixtures: [...f.fixtures, fixture] }))
+        )
+      );
+      return fixture;
+    },
+
+    updateFixture: (id, patch) =>
+      set((state) =>
+        commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({
+            ...f,
+            fixtures: f.fixtures.map((x) => (x.id === id ? { ...x, ...patch } : x)),
+          }))
+        )
+      ),
+
+    deleteFixture: (id) =>
+      set((state) => ({
+        ...commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, fixtures: f.fixtures.filter((x) => x.id !== id) }))
+        ),
+        selectedFixtureId: state.selectedFixtureId === id ? null : state.selectedFixtureId,
+      })),
+
+    addCounter: (input) => {
+      const counter: Counter = { id: nanoid(), ...input };
+      set((state) =>
+        commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, counters: [...f.counters, counter] }))
+        )
+      );
+      return counter;
+    },
+
+    updateCounter: (id, patch) =>
+      set((state) =>
+        commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({
+            ...f,
+            counters: f.counters.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+          }))
+        )
+      ),
+
+    deleteCounter: (id) =>
+      set((state) => ({
+        ...commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, counters: f.counters.filter((c) => c.id !== id) }))
+        ),
+        selectedCounterId: state.selectedCounterId === id ? null : state.selectedCounterId,
+      })),
+
     setNorthAngle: (degrees) =>
       set((state) => {
         const northAngle = normalizeDegrees(degrees);
@@ -552,15 +707,23 @@ export const usePlanStore = create<PlanState>()((set, get) => {
     selectWall: (id) => set({ ...NO_SELECTION, selectedWallId: id }),
     selectOpening: (id) => set({ ...NO_SELECTION, selectedOpeningId: id }),
     selectRoom: (id) => set({ ...NO_SELECTION, selectedRoomId: id }),
+    selectFixture: (id) => set({ ...NO_SELECTION, selectedFixtureId: id }),
+    selectCounter: (id) => set({ ...NO_SELECTION, selectedCounterId: id }),
     setMultiSelection: (selection) => set({ ...NO_SELECTION, multiSelection: selection }),
 
     deleteSelection: () =>
       set((state) => {
-        const { walls, openings } = state.multiSelection;
-        if (walls.length + openings.length === 0) return {};
-        const floors = mapActiveFloor(state.floors, state.activeFloorId, (f) =>
-          classifyWalls(deleteWallsOp({ ...f, openings: f.openings.filter((o) => !openings.includes(o.id)) }, walls))
-        );
+        const { walls, openings, fixtures, counters } = state.multiSelection;
+        if (walls.length + openings.length + fixtures.length + counters.length === 0) return {};
+        const floors = mapActiveFloor(state.floors, state.activeFloorId, (f) => {
+          const kept = {
+            ...f,
+            openings: f.openings.filter((o) => !openings.includes(o.id)),
+            fixtures: f.fixtures.filter((x) => !fixtures.includes(x.id)),
+            counters: f.counters.filter((x) => !counters.includes(x.id)),
+          };
+          return walls.length > 0 ? classifyWalls(deleteWallsOp(kept, walls)) : kept;
+        });
         return { ...commit(state, floors), ...NO_SELECTION };
       }),
 
@@ -571,8 +734,11 @@ export const usePlanStore = create<PlanState>()((set, get) => {
       set((state) => {
         const layers = { ...state.layers, [id]: { ...state.layers[id], ...patch } };
         // Locking walls lets go of a wall or opening that was selected for editing.
-        const releases = id === "walls" && layers.walls.locked;
-        return releases ? { layers, selectedWallId: null, selectedOpeningId: null } : { layers };
+        if (id === "walls" && layers.walls.locked) return { layers, selectedWallId: null, selectedOpeningId: null };
+        // Likewise a fixture, when fixtures are locked or hidden.
+        if (id === "fixtures" && (layers.fixtures.locked || !layers.fixtures.visible)) return { layers, selectedFixtureId: null, selectedCounterId: null };
+        if (id === "furniture" && (layers.furniture.locked || !layers.furniture.visible)) return { layers, selectedFixtureId: null };
+        return { layers };
       }),
     setDoorPreset: (patch) =>
       set((state) => ({
@@ -582,6 +748,16 @@ export const usePlanStore = create<PlanState>()((set, get) => {
       set((state) => ({
         openingPresets: { ...state.openingPresets, window: { ...state.openingPresets.window, ...patch } },
       })),
+    setFixturePreset: ({ kind, size, rotation }) =>
+      set((state) => {
+        const next = { ...state.fixturePreset, kinds: { ...state.fixturePreset.kinds }, sizes: { ...state.fixturePreset.sizes } };
+        const category = kind && fixtureType(kind).category;
+        if (kind && category && (PLACING_CATEGORIES as string[]).includes(category)) next.kinds[category as PlacingCategory] = kind;
+        if (kind && size) next.sizes[kind] = size;
+        if (rotation !== undefined) next.rotation = rotation;
+        return { fixturePreset: next };
+      }),
+    setCounterPreset: (patch) => set((state) => ({ counterPreset: { ...state.counterPreset, ...patch } })),
     toggleNorthArrow: () => set((state) => ({ showNorthArrow: !state.showNorthArrow })),
     setIssueIgnored: (id, ignored) =>
       set((state) => ({
@@ -606,6 +782,8 @@ export function blankPlan(): PersistedPlan {
     showFloorBelow: true,
     layers: DEFAULT_LAYERS,
     openingPresets: DEFAULT_PRESETS,
+    fixturePreset: DEFAULT_FIXTURE_PRESET,
+    counterPreset: DEFAULT_COUNTER_PRESET,
     showNorthArrow: true,
     ignoredIssues: [],
     showIssueMarkers: true,
@@ -624,6 +802,8 @@ export function toPersisted(state: PlanState): PersistedPlan {
     showFloorBelow: state.showFloorBelow,
     layers: state.layers,
     openingPresets: state.openingPresets,
+    fixturePreset: state.fixturePreset,
+    counterPreset: state.counterPreset,
     showNorthArrow: state.showNorthArrow,
     ignoredIssues: state.ignoredIssues,
     showIssueMarkers: state.showIssueMarkers,
@@ -650,6 +830,8 @@ export function restorePlan(persisted: unknown): PersistedPlan {
       walls: Array.isArray(f.walls) ? f.walls : [],
       rooms: Array.isArray(f.rooms) ? f.rooms : [],
       openings: Array.isArray(f.openings) ? f.openings : [],
+      fixtures: Array.isArray(f.fixtures) ? f.fixtures : [],
+      counters: Array.isArray(f.counters) ? f.counters : [],
     }))
     .map(weldFloor)
     .map(classifyWalls);
@@ -661,6 +843,28 @@ export function restorePlan(persisted: unknown): PersistedPlan {
   const openingPresets = {
     door: { ...DEFAULT_PRESETS.door, ...saved.openingPresets?.door },
     window: { ...DEFAULT_PRESETS.window, ...saved.openingPresets?.window },
+  };
+  const savedFixtures = saved.fixturePreset;
+  // Each tool's next kind, if it's one of that tool's (older plans saved a single kind).
+  const savedKinds = { ...savedFixtures?.kinds } as Partial<Record<PlacingCategory, FixtureKind>>;
+  const legacyKind = (savedFixtures as { kind?: FixtureKind } | undefined)?.kind;
+  if (legacyKind && FIXTURE_KINDS.includes(legacyKind)) {
+    const c = fixtureType(legacyKind).category;
+    if ((PLACING_CATEGORIES as string[]).includes(c) && !savedKinds[c as PlacingCategory]) savedKinds[c as PlacingCategory] = legacyKind;
+  }
+  const kinds = Object.fromEntries(
+    PLACING_CATEGORIES.map((c) => {
+      const k = savedKinds[c];
+      return [c, k && FIXTURE_KINDS.includes(k) && fixtureType(k).category === c ? k : DEFAULT_PLACING_KINDS[c]];
+    })
+  ) as Record<PlacingCategory, FixtureKind>;
+  const fixturePreset: FixturePreset = {
+    kinds,
+    rotation: typeof savedFixtures?.rotation === "number" ? savedFixtures.rotation : 0,
+    sizes: { ...DEFAULT_FIXTURE_SIZES, ...savedFixtures?.sizes },
+  };
+  const counterPreset: CounterPreset = {
+    kind: ["base", "upper", "island"].includes(saved.counterPreset?.kind as string) ? saved.counterPreset!.kind : "base",
   };
   const ignoredIssues = Array.isArray(saved.ignoredIssues) ? saved.ignoredIssues.filter((x) => typeof x === "string") : [];
   const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
@@ -675,6 +879,8 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     showFloorBelow: bool(saved.showFloorBelow, true),
     layers,
     openingPresets,
+    fixturePreset,
+    counterPreset,
     showNorthArrow: bool(saved.showNorthArrow, true),
     ignoredIssues,
     showIssueMarkers: bool(saved.showIssueMarkers, true),

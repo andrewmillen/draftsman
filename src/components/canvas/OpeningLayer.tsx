@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { Group, Layer, Line, Shape } from "react-konva";
+import { Group, Line, Shape } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import { BLOCKED, BLUE_PENCIL, BLUE_PENCIL_FILL, GRAPHITE, INK, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
 import type { Floor, Opening, Point, Tool } from "@/lib/types";
@@ -71,7 +71,7 @@ export default function OpeningLayer({
   const interactive = tool !== "wall" && tool !== "multiselect" && !locked;
   const picked = new Set(selectedOpeningIds ?? []);
   return (
-    <Layer listening={interactive}>
+    <Group listening={interactive}>
       {floor.openings.map((opening) => {
         const wall = floor.walls.find((w) => w.id === opening.wallId);
         if (!wall) return null;
@@ -96,7 +96,7 @@ export default function OpeningLayer({
           />
         );
       })}
-    </Layer>
+    </Group>
   );
 }
 
@@ -235,7 +235,7 @@ export function OpeningGhost({
   const frame = openingFrame(opening, wallStart, wallEnd);
   const tint = blocked ? BLOCKED : undefined;
   return (
-    <Layer listening={false} opacity={floating ? 0.4 : 0.5}>
+    <Group listening={false} opacity={floating ? 0.4 : 0.5}>
       <Shape
         sceneFunc={(context) => {
           const ctx = context._context;
@@ -267,7 +267,7 @@ export function OpeningGhost({
           }
         }}
       />
-    </Layer>
+    </Group>
   );
 }
 

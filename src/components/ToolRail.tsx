@@ -18,18 +18,21 @@ export function RailButton({
   tool,
   active,
   locked,
+  lockedNote = "walls are locked",
   tooltipSide,
   onClick,
 }: {
   tool: RailTool;
   active: boolean;
   locked: boolean;
+  /** Why it's locked, for its tooltip. */
+  lockedNote?: string;
   tooltipSide: "left" | "right";
   onClick: () => void;
 }) {
   const { label, shortcut, tip, Icon } = tool;
   return (
-    <Tooltip label={locked ? `${tip} (walls are locked)` : tip} shortcut={shortcut} side={tooltipSide}>
+    <Tooltip label={locked ? `${tip} (${lockedNote})` : tip} shortcut={shortcut} side={tooltipSide}>
       <button
         onClick={onClick}
         aria-pressed={active}

@@ -4,6 +4,8 @@ import type { Floor, Point } from "@/lib/types";
 import type { MultiSelection } from "@/lib/store";
 import { worldToScreen } from "@/lib/units";
 import { swingReach } from "@/lib/catalog";
+import { fixtureCorners } from "@/lib/fixtures";
+import { counterOutline } from "@/lib/counters";
 import { TrashIcon } from "../ui/Icons";
 import { FLOATING_SURFACE, Tooltip } from "../ui/primitives";
 
@@ -33,7 +35,9 @@ export default function SelectionBar({
 }) {
   const walls = new Set(selection.walls);
   const openings = floor.openings.filter((o) => selection.openings.includes(o.id) || walls.has(o.wallId));
-  if (walls.size + openings.length === 0) return null;
+  const fixtures = floor.fixtures.filter((f) => selection.fixtures.includes(f.id));
+  const counters = floor.counters.filter((c) => selection.counters.includes(c.id));
+  if (walls.size + openings.length + fixtures.length + counters.length === 0) return null;
 
   // Over the top middle of everything picked.
   const points: Point[] = [];
@@ -60,6 +64,8 @@ export default function SelectionBar({
       points.push(worldToScreen({ x: center.x - dir.y * side * reach, y: center.y + dir.x * side * reach }, zoom, pan));
     }
   }
+  for (const f of fixtures) points.push(...fixtureCorners(f).map((p) => worldToScreen(p, zoom, pan)));
+  for (const c of counters) points.push(...counterOutline(c).map((p) => worldToScreen(p, zoom, pan)));
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y);
   const left = (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -71,6 +77,8 @@ export default function SelectionBar({
     walls.size > 0 && plural(walls.size, "wall"),
     doors > 0 && plural(doors, "door"),
     windows > 0 && plural(windows, "window"),
+    fixtures.length > 0 && plural(fixtures.length, "fixture"),
+    counters.length > 0 && plural(counters.length, "counter"),
   ]
     .filter(Boolean)
     .join(" · ");

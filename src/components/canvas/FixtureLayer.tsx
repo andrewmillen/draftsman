@@ -1,0 +1,509 @@
+"use client";
+
+import { useRef } from "react";
+import { Group, Line, Shape } from "react-konva";
+import type { KonvaEventObject } from "konva/lib/Node";
+import { BLUE_PENCIL, GRAPHITE, INK, LETTER_SPACING_EM, PAPER, drawInkLine } from "@/lib/drafting";
+import type { Fixture, Floor, Point } from "@/lib/types";
+import { fixtureCorners, fixturePoint, fixtureType, sinkCount } from "@/lib/fixtures";
+import { PIXELS_PER_FOOT, screenToWorld, worldToScreen } from "@/lib/units";
+
+const IN = 1 / 12;
+
+/**
+ * Every fixture on the floor, drawn. This goes in with the rest of the drawing (under the room
+ * names); clicking and dragging them is FixtureHits, which sits above the walls' hit areas.
+ */
+export function FixtureDrawings({
+  floor,
+  zoom,
+  pan,
+  selectedIds,
+  font,
+}: {
+  floor: Floor;
+  zoom: number;
+  pan: Point;
+  /** Drawn in blue pencil. */
+  selectedIds: Set<string>;
+  /** The lettering's font, for appliance labels. */
+  font: string;
+}) {
+  return (
+    <Shape
+      listening={false}
+      sceneFunc={(context) => {
+        const ctx = context._context;
+        for (const fixture of floor.fixtures) {
+          drawFixture(ctx, fixture, {
+            toScreen: (p) => worldToScreen(p, zoom, pan),
+            pxPerFoot: PIXELS_PER_FOOT * zoom,
+            color: selectedIds.has(fixture.id) ? BLUE_PENCIL : undefined,
+            font,
+          });
+        }
+      }}
+    />
+  );
+}
+
+type FixtureHitsProps = {
+  floor: Floor;
+  zoom: number;
+  pan: Point;
+  onSelect: (id: string) => void;
+  /** Where its center is being dragged to; `free` with ⌥ held, to skip snapping. */
+  onMove: (fixture: Fixture, center: Point, free: boolean) => void;
+  /** Bracket a drag, so it's one undo step. */
+  onMoveStart: () => void;
+  onMoveEnd: () => void;
+};
+
+/** What you click and drag fixtures by: each one's outline. */
+export default function FixtureHits({ floor, zoom, pan, onSelect, onMove, onMoveStart, onMoveEnd }: FixtureHitsProps) {
+  return (
+    <Group>
+      {floor.fixtures.map((fixture) => (
+        <FixtureHit
+          key={fixture.id}
+          fixture={fixture}
+          zoom={zoom}
+          pan={pan}
+          onSelect={() => onSelect(fixture.id)}
+          onMove={(center, free) => onMove(fixture, center, free)}
+          onMoveStart={onMoveStart}
+          onMoveEnd={onMoveEnd}
+        />
+      ))}
+    </Group>
+  );
+}
+
+function FixtureHit({
+  fixture,
+  zoom,
+  pan,
+  onSelect,
+  onMove,
+  onMoveStart,
+  onMoveEnd,
+}: {
+  fixture: Fixture;
+  zoom: number;
+  pan: Point;
+  onSelect: () => void;
+  onMove: (center: Point, free: boolean) => void;
+  onMoveStart: () => void;
+  onMoveEnd: () => void;
+}) {
+  const outline = fixtureCorners(fixture)
+    .map((p) => worldToScreen(p, zoom, pan))
+    .flatMap((p) => [p.x, p.y]);
+  // Between where it was grabbed and its center, so it doesn't jump to the cursor.
+  const grabRef = useRef<Point>({ x: 0, y: 0 });
+
+  function pointerWorld(e: KonvaEventObject<DragEvent>): Point | null {
+    const pointer = e.target.getStage()?.getPointerPosition();
+    return pointer ? screenToWorld(pointer, zoom, pan) : null;
+  }
+
+  function setCursor(e: KonvaEventObject<MouseEvent>, cursor: string) {
+    const container = e.target.getStage()?.container();
+    if (container) container.style.cursor = cursor;
+  }
+
+  return (
+    <Line
+      name="fixture"
+      points={outline}
+      closed
+      fill="#000"
+      opacity={0}
+      draggable
+      onClick={onSelect}
+      onTap={onSelect}
+      onMouseEnter={(e) => setCursor(e, "move")}
+      onMouseLeave={(e) => setCursor(e, "")}
+      onDragStart={(e) => {
+        onSelect();
+        onMoveStart();
+        const at = pointerWorld(e);
+        grabRef.current = at ? { x: fixture.center.x - at.x, y: fixture.center.y - at.y } : { x: 0, y: 0 };
+      }}
+      onDragMove={(e) => {
+        // The shape stays put; the fixture itself moves (snapping as it goes).
+        e.target.position({ x: 0, y: 0 });
+        const at = pointerWorld(e);
+        if (!at) return;
+        onMove({ x: at.x + grabRef.current.x, y: at.y + grabRef.current.y }, e.evt.altKey);
+      }}
+      onDragEnd={(e) => {
+        e.target.position({ x: 0, y: 0 });
+        onMoveEnd();
+      }}
+    />
+  );
+}
+
+/** A see-through preview of the fixture about to be placed. Fainter while it isn't against a wall. */
+export function FixtureGhost({
+  fixture,
+  zoom,
+  pan,
+  floating,
+  font,
+}: {
+  fixture: Omit<Fixture, "id">;
+  zoom: number;
+  pan: Point;
+  floating: boolean;
+  font: string;
+}) {
+  return (
+    <Group listening={false} opacity={floating ? 0.4 : 0.55}>
+      <Shape
+        sceneFunc={(context) => {
+          drawFixture(context._context, { id: "ghost", ...fixture }, {
+            toScreen: (p) => worldToScreen(p, zoom, pan),
+            pxPerFoot: PIXELS_PER_FOOT * zoom,
+            font,
+          });
+        }}
+      />
+    </Group>
+  );
+}
+
+type Local = [number, number];
+
+/** Points around an ellipse in the fixture's own coordinates. */
+function ellipse(cu: number, cv: number, ru: number, rv: number, steps = 40): Local[] {
+  return Array.from({ length: steps }, (_, i) => {
+    const t = (i / steps) * Math.PI * 2;
+    return [cu + Math.cos(t) * ru, cv + Math.sin(t) * rv] as Local;
+  });
+}
+
+/** Points around a rectangle with rounded corners, in the fixture's own coordinates. */
+function roundedRect(u0: number, v0: number, u1: number, v1: number, r: number): Local[] {
+  const rr = Math.min(r, (u1 - u0) / 2, (v1 - v0) / 2);
+  const corners: [number, number, number][] = [
+    [u1 - rr, v0 + rr, -Math.PI / 2],
+    [u1 - rr, v1 - rr, 0],
+    [u0 + rr, v1 - rr, Math.PI / 2],
+    [u0 + rr, v0 + rr, Math.PI],
+  ];
+  const pts: Local[] = [];
+  for (const [cu, cv, a0] of corners) {
+    for (let i = 0; i <= 6; i++) {
+      const t = a0 + (i / 6) * (Math.PI / 2);
+      pts.push([cu + Math.cos(t) * rr, cv + Math.sin(t) * rr]);
+    }
+  }
+  return pts;
+}
+
+type DrawOptions = {
+  toScreen: (p: Point) => Point;
+  pxPerFoot: number;
+  /** Overrides the ink (blue pencil when selected). */
+  color?: string;
+  /** The lettering's font, for labels like REF. */
+  font: string;
+};
+
+/**
+ * A fixture's plan symbol, the way they're drawn on construction documents: the fixture's
+ * outline in ink, filled with paper so the floor's hatching stops at it, and its bowl or basin
+ * and drain in a lighter line inside.
+ */
+export function drawFixture(ctx: CanvasRenderingContext2D, f: Fixture, { toScreen, pxPerFoot, color, font }: DrawOptions) {
+  // Furniture is drawn lighter still, in graphite: it's not built in.
+  const furniture = fixtureType(f.kind).category === "furniture";
+  const ink = color ?? (furniture ? GRAPHITE : INK);
+  const light = color ?? GRAPHITE;
+  // Lighter than walls: fixtures are drawn in a medium line, their details in a fine one.
+  const heavy = Math.max(0.9, Math.min(1.3, pxPerFoot * 0.05)) * (furniture ? 0.85 : 1);
+  const fine = heavy * (furniture ? 0.8 : 0.75);
+  const flip = f.mirrored ? -1 : 1;
+  const at = (u: number, v: number) => toScreen(fixturePoint(f, u * flip, v));
+  const W = f.width / 2;
+  const D = f.depth / 2;
+  const back = -D;
+
+  const path = (pts: Local[], stroke: string, width: number, fill?: string) => {
+    const screen = pts.map(([u, v]) => at(u, v));
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(screen[0].x, screen[0].y);
+    for (const p of screen.slice(1)) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.restore();
+  };
+  const line = (a: Local, b: Local, stroke: string, width: number, seed: string, alpha = 1) =>
+    drawInkLine(ctx, at(...a), at(...b), { color: stroke, width, seed: `${f.id}-${seed}`, wobble: 0.2, alpha });
+  /** The outline as four ruled lines, crossed a hair at the corners like the walls are. */
+  /** Dashed, for what's below the cut, under a counter. */
+  const dashedBox = (u0: number, v0: number, u1: number, v1: number) => {
+    const corners = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
+    ctx.save();
+    ctx.setLineDash([Math.max(3, pxPerFoot * 0.18), Math.max(2, pxPerFoot * 0.12)]);
+    ctx.strokeStyle = light;
+    ctx.lineWidth = fine;
+    ctx.beginPath();
+    corners.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  };
+  /** A lettered label, upright on the sheet whichever way the fixture faces. */
+  const letter = (text: string, u: number, v: number) => {
+    const size = Math.max(7, Math.min(14, pxPerFoot * 0.32));
+    const p = at(u, v);
+    ctx.save();
+    ctx.fillStyle = light;
+    ctx.font = `${size}px ${font}`;
+    ctx.letterSpacing = `${size * LETTER_SPACING_EM}px`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, p.x, p.y);
+    ctx.restore();
+  };
+  const box = (
+    u0: number,
+    v0: number,
+    u1: number,
+    v1: number,
+    seed: string,
+    edges: { front?: number; width?: number; color?: string } = {}
+  ) => {
+    const corners = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)];
+    ctx.save();
+    ctx.fillStyle = PAPER;
+    ctx.beginPath();
+    corners.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    const over = { overshootStart: 2, overshootEnd: 2 };
+    const c = edges.color ?? ink;
+    const w = edges.width ?? heavy;
+    drawInkLine(ctx, corners[0], corners[1], { color: c, width: w, seed: `${f.id}-${seed}0`, wobble: 0.2, ...over });
+    drawInkLine(ctx, corners[1], corners[2], { color: c, width: w, seed: `${f.id}-${seed}1`, wobble: 0.2, ...over });
+    drawInkLine(ctx, corners[2], corners[3], { color: c, width: edges.front ?? w, seed: `${f.id}-${seed}2`, wobble: 0.2, ...over });
+    drawInkLine(ctx, corners[3], corners[0], { color: c, width: w, seed: `${f.id}-${seed}3`, wobble: 0.2, ...over });
+  };
+
+  switch (f.kind) {
+    case "toilet": {
+      // The bowl, then the tank over the back of it.
+      const tankDepth = Math.min(9 * IN, f.depth * 0.3);
+      const bowlStart = back + tankDepth - 1 * IN;
+      const bowlLen = D - bowlStart;
+      const bowlHalf = Math.min(7.25 * IN, W * 0.75);
+      const bowlCenter = bowlStart + bowlLen / 2;
+      path(ellipse(0, bowlCenter, bowlHalf, bowlLen / 2), ink, heavy, PAPER);
+      // The seat's opening, set toward the front.
+      path(ellipse(0, bowlCenter + 1.25 * IN, bowlHalf * 0.62, bowlLen / 2 - 3.25 * IN), light, fine);
+      path(roundedRect(-W, back, W, back + tankDepth, 1.5 * IN), ink, heavy, PAPER);
+      break;
+    }
+    case "vanity": {
+      box(-W, -D, W, D, "v");
+      const sinks = sinkCount(Math.round(f.width * 12));
+      const bay = f.width / sinks;
+      const ru = Math.min(9 * IN, bay / 2 - 3 * IN);
+      const rv = Math.min(6.5 * IN, D - 3 * IN);
+      for (let i = 0; i < sinks; i++) {
+        const cu = -W + bay * (i + 0.5);
+        const cv = 1 * IN;
+        path(ellipse(cu, cv, ru, rv), light, fine);
+        // The faucet behind the basin, and the drain in it.
+        line([cu, back + 1.5 * IN], [cu, cv - rv + 0.5 * IN], light, fine, `faucet${i}`);
+        path(ellipse(cu, cv, 0.85 * IN, 0.85 * IN, 16), light, fine);
+      }
+      break;
+    }
+    case "tub": {
+      box(-W, -D, W, D, "t");
+      // The basin inside the rim: rounder at the head end, the drain at the foot (left unless mirrored).
+      const rim = 2.75 * IN;
+      const foot = 4 * IN;
+      path(roundedRect(-W + foot, -D + rim, W - rim, D - rim, 7 * IN), light, fine);
+      path(ellipse(-W + foot + 4 * IN, 0, 1 * IN, 1 * IN, 16), light, fine);
+      break;
+    }
+    case "freestanding": {
+      // Finished all round: a rounded shell, the basin inside it, the drain in the middle (it's
+      // double-ended, so there's no end to flip).
+      path(roundedRect(-W, -D, W, D, D * 0.9), ink, heavy, PAPER);
+      const wall = 2.5 * IN;
+      path(roundedRect(-W + wall, -D + wall, W - wall, D - wall, D - wall), light, fine);
+      path(ellipse(0, 0, 1 * IN, 1 * IN, 16), light, fine);
+      break;
+    }
+    case "sink": {
+      // Set in the counter: its edge in a fine line, then the bowls, their drains, and the faucet.
+      box(-W, -D, W, D, "k", { width: fine, color: light });
+      const bowls = sinkCount(Math.round(f.width * 12), "sink");
+      const side = 2.5 * IN;
+      const divider = 2 * IN;
+      const v0 = back + 4 * IN;
+      const v1 = D - 2.5 * IN;
+      const bowl = (f.width - 2 * side - (bowls - 1) * divider) / bowls;
+      for (let i = 0; i < bowls; i++) {
+        const u0 = -W + side + i * (bowl + divider);
+        path(roundedRect(u0, v0, u0 + bowl, v1, 2 * IN), ink, fine);
+        path(ellipse(u0 + bowl / 2, (v0 + v1) / 2 + 2 * IN, 1 * IN, 1 * IN, 16), light, fine);
+      }
+      line([0, back + 1 * IN], [0, v0 + 2.5 * IN], light, fine, "faucet");
+      break;
+    }
+    case "range": {
+      box(-W, -D, W, D, "r");
+      // The backguard with its controls, then the burners.
+      line([-W, back + 3 * IN], [W, back + 3 * IN], light, fine, "guard");
+      const cols = f.width >= 36 / 12 ? 3 : 2;
+      const colW = f.width / cols;
+      const rowV = [back + 3 * IN + (f.depth - 3 * IN) * 0.28, back + 3 * IN + (f.depth - 3 * IN) * 0.72];
+      for (let c = 0; c < cols; c++) {
+        for (let r = 0; r < 2; r++) {
+          const big = (c + r) % 2 === 0;
+          const rad = Math.min(colW * 0.32, (big ? 4.5 : 3.5) * IN);
+          path(ellipse(-W + colW * (c + 0.5), rowV[r], rad, rad, 24), light, fine);
+        }
+      }
+      break;
+    }
+    case "fridge": {
+      box(-W, -D, W, D, "f");
+      // The doors across its front.
+      line([-W, D - 2.5 * IN], [W, D - 2.5 * IN], light, fine, "door");
+      letter("REF", 0, -1 * IN);
+      break;
+    }
+    case "dishwasher": {
+      // Under the counter, so dashed.
+      dashedBox(-W, -D, W, D);
+      letter("DW", 0, 0);
+      break;
+    }
+    case "island": {
+      box(-W, -D, W, D, "i");
+      // The cabinets under the top's overhang, dashed.
+      dashedBox(-W + 1.5 * IN, -D + 1.5 * IN, W - 1.5 * IN, D - 1.5 * IN);
+      break;
+    }
+    case "washer":
+    case "dryer": {
+      box(-W, -D, W, D, f.kind);
+      // The control panel along the back, and the door.
+      line([-W, back + 3.5 * IN], [W, back + 3.5 * IN], light, fine, "panel");
+      if (f.kind === "washer") path(ellipse(0, 1.75 * IN, Math.min(W, D) * 0.62, Math.min(W, D) * 0.62, 28), light, fine);
+      letter(f.kind === "washer" ? "W" : "D", 0, 1.75 * IN);
+      break;
+    }
+    case "bed": {
+      box(-W, -D, W, D, "b");
+      // Pillows at the head, then the covers turned down, one corner folded back.
+      const pillows = f.width >= 54 / 12 ? 2 : 1;
+      const gap = 2 * IN;
+      const pw = (f.width - gap * (pillows + 1)) / pillows;
+      for (let i = 0; i < pillows; i++) {
+        const u0 = -W + gap + i * (pw + gap);
+        path(roundedRect(u0, back + 2 * IN, u0 + pw, back + 9.5 * IN, 2.5 * IN), light, fine);
+      }
+      const turn = back + 15 * IN;
+      line([-W, turn], [W, turn], light, fine, "turn");
+      line([W - 14 * IN, turn], [W, turn + 10 * IN], light, fine, "fold");
+      break;
+    }
+    case "nightstand": {
+      box(-W, -D, W, D, "n");
+      // A lamp on it.
+      const r = Math.min(W, D) * 0.55;
+      path(ellipse(0, 0, r, r, 24), light, fine);
+      break;
+    }
+    case "dresser": {
+      box(-W, -D, W, D, "d");
+      // The drawer fronts.
+      line([-W, D - 2 * IN], [W, D - 2 * IN], light, fine, "drawers");
+      break;
+    }
+    case "sofa":
+    case "armchair": {
+      // The frame, its back cushion and arms, then the seat cushions.
+      const arm = Math.min(7 * IN, W * 0.25);
+      const backRest = Math.min(9 * IN, f.depth * 0.3);
+      path(roundedRect(-W, -D, W, D, 2.5 * IN), ink, heavy, PAPER);
+      line([-W + arm, back + backRest], [W - arm, back + backRest], light, fine, "back");
+      line([-W + arm, back + 1.5 * IN], [-W + arm, D - 1 * IN], light, fine, "armL");
+      line([W - arm, back + 1.5 * IN], [W - arm, D - 1 * IN], light, fine, "armR");
+      const seats = f.kind === "armchair" ? 1 : f.width >= 84 / 12 ? 3 : 2;
+      const seatW = (f.width - 2 * arm) / seats;
+      for (let i = 1; i < seats; i++) {
+        const u = -W + arm + seatW * i;
+        line([u, back + backRest], [u, D - 1 * IN], light, fine, `seat${i}`);
+      }
+      break;
+    }
+    case "coffee-table": {
+      box(-W, -D, W, D, "c");
+      break;
+    }
+    case "dining-table": {
+      // Chairs pulled in round it, half under the top: drawn first so the table covers them.
+      const seat = 18 * IN;
+      const tuck = 6 * IN;
+      const perSide = f.width >= 84 / 12 ? 3 : f.width >= 60 / 12 ? 2 : 1;
+      const ends = f.width >= 72 / 12 || f.width === f.depth;
+      const chair = (cu: number, cv: number, out: [number, number], i: string) => {
+        // A seat, with its back rail on the side away from the table.
+        const [ou, ov] = out;
+        box(cu - seat / 2, cv - seat / 2, cu + seat / 2, cv + seat / 2, `ch${i}`, { width: fine, color: light });
+        const ru = cu + ou * (seat / 2 - 2 * IN);
+        const rv = cv + ov * (seat / 2 - 2 * IN);
+        if (ou === 0) line([cu - seat / 2 + 1.5 * IN, rv], [cu + seat / 2 - 1.5 * IN, rv], light, fine, `rail${i}`);
+        else line([ru, cv - seat / 2 + 1.5 * IN], [ru, cv + seat / 2 - 1.5 * IN], light, fine, `rail${i}`);
+      };
+      const off = seat / 2 - tuck;
+      for (let i = 0; i < perSide; i++) {
+        const cu = -W + (f.width / perSide) * (i + 0.5);
+        chair(cu, D + off, [0, 1], `f${i}`);
+        chair(cu, -D - off, [0, -1], `b${i}`);
+      }
+      if (ends) {
+        chair(W + off, 0, [1, 0], "r");
+        chair(-W - off, 0, [-1, 0], "l");
+      }
+      box(-W, -D, W, D, "t");
+      break;
+    }
+    case "desk": {
+      // Its chair, tucked in at the front, then the desk over it.
+      const seat = 19 * IN;
+      box(-seat / 2, D - 7 * IN, seat / 2, D - 7 * IN + seat, "chair", { width: fine, color: light });
+      line([-seat / 2 + 1.5 * IN, D - 7 * IN + seat - 2 * IN], [seat / 2 - 1.5 * IN, D - 7 * IN + seat - 2 * IN], light, fine, "rail");
+      box(-W, -D, W, D, "k");
+      break;
+    }
+    case "shower": {
+      // The open side (the door or curtain) in a finer line than the walled sides.
+      box(-W, -D, W, D, "s", { front: fine });
+      const inset = 1.5 * IN;
+      line([-W + inset, -D + inset], [W - inset, D - inset], light, fine, "x1", 0.6);
+      line([W - inset, -D + inset], [-W + inset, D - inset], light, fine, "x2", 0.6);
+      path(ellipse(0, 0, 1.75 * IN, 1.75 * IN, 20), light, fine, PAPER);
+      break;
+    }
+  }
+}

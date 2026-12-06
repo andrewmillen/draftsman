@@ -12,15 +12,59 @@ import {
   windowWidthOptions,
 } from "@/lib/catalog";
 import { formatFeetInches } from "@/lib/units";
-import { DoorIcon, DoorStyleIcon, WallIcon, WindowIcon } from "./ui/Icons";
-import { FLOATING_SURFACE } from "./ui/primitives";
+import {
+  COUNTER_DEPTH_IN,
+  UPPER_DEPTH_IN,
+  fixtureName,
+  fixtureSizeLabel,
+  fixtureType,
+  kindsIn,
+  type PlacingCategory,
+} from "@/lib/fixtures";
+import { presetFixtureSize } from "@/lib/store";
+import type { Tool } from "@/lib/types";
+import {
+  ApplianceIcon,
+  CounterIcon,
+  FurnitureIcon,
+  CounterKindIcon,
+  DoorIcon,
+  DoorStyleIcon,
+  FixtureIcon,
+  FixtureKindIcon,
+  WallIcon,
+  WindowIcon,
+} from "./ui/Icons";
+import { Chip, FLOATING_SURFACE } from "./ui/primitives";
 import WidthChips from "./ui/WidthChips";
 import { RailButton, type RailTool } from "./ToolRail";
 
-const TOOLS: RailTool[] = [
+/** The building itself: walls and what's set into them. */
+const SHELL_TOOLS: RailTool[] = [
   { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls", Icon: WallIcon },
   { id: "door", label: "Door", shortcut: "D", tip: "Add doors · press D again for the next type", Icon: DoorIcon },
   { id: "window", label: "Window", shortcut: "S", tip: "Add windows · press S again for the next type", Icon: WindowIcon },
+];
+/** What goes in it. */
+const FITTING_TOOLS: RailTool[] = [
+  { id: "bath", label: "Bath", shortcut: "B", tip: "Add toilets, vanities, tubs and showers · press B again for the next type", Icon: FixtureIcon },
+  { id: "counter", label: "Counter", shortcut: "C", tip: "Draw counters and cabinets along walls, or add an island · press C again for the next type", Icon: CounterIcon },
+  { id: "appliance", label: "Appliance", shortcut: "A", tip: "Add the sink, range, fridge, dishwasher, washer and dryer · press A again for the next type", Icon: ApplianceIcon },
+  { id: "furniture", label: "Furniture", shortcut: "F", tip: "Add beds, sofas, tables and chairs · press F again for the next type", Icon: FurnitureIcon },
+];
+
+/** Each placing tool's panel: its title and the key that steps through it. */
+const PLACING: Record<PlacingCategory, { title: string; key: string }> = {
+  bath: { title: "Bath fixture to place", key: "B" },
+  appliance: { title: "Appliance to place", key: "A" },
+  furniture: { title: "Furniture to place", key: "F" },
+};
+
+/** The Counter tool's types. */
+const COUNTER_TYPES: { id: "base" | "upper" | "island"; label: string; description: string }[] = [
+  { id: "base", label: "Base", description: `Base cabinets and countertop, ${COUNTER_DEPTH_IN}" deep` },
+  { id: "upper", label: "Upper", description: `Wall cabinets, ${UPPER_DEPTH_IN}" deep, drawn dashed` },
+  { id: "island", label: "Island", description: "A kitchen island, out in the room" },
 ];
 
 /**
@@ -33,23 +77,40 @@ export default function BuildRail() {
   const setTool = usePlanStore((s) => s.setTool);
   const wallsLocked = usePlanStore((s) => s.layers.walls.locked);
   // A door or window you just placed has its own menu, which also sets the next one: step aside.
-  const editingOne = usePlanStore((s) => s.selectedOpeningId !== null);
+  const editingOne = usePlanStore(
+    (s) => s.selectedOpeningId !== null || s.selectedFixtureId !== null || s.selectedCounterId !== null
+  );
+  const fixturesLocked = usePlanStore((s) => s.layers.fixtures.locked || !s.layers.fixtures.visible);
+  const furnitureLocked = usePlanStore((s) => s.layers.furniture.locked || !s.layers.furniture.visible);
+  const lockedNote = (id: Tool) =>
+    id === "furniture"
+      ? furnitureLocked && "furniture is locked or hidden"
+      : id === "bath" || id === "counter" || id === "appliance"
+        ? fixturesLocked && "fixtures are locked or hidden"
+        : wallsLocked && "walls are locked";
+  const button = (t: RailTool) => (
+    <RailButton
+      key={t.id}
+      tool={t}
+      active={tool === t.id}
+      locked={Boolean(lockedNote(t.id))}
+      lockedNote={lockedNote(t.id) || undefined}
+      tooltipSide="left"
+      onClick={() => setTool(t.id)}
+    />
+  );
 
   return (
     <div className="absolute right-3 top-[72px] z-20 flex items-start gap-2">
       {tool === "door" && !editingOne && !wallsLocked && <DoorPanel />}
       {tool === "window" && !editingOne && !wallsLocked && <WindowPanel />}
+      {(tool === "bath" || tool === "appliance") && !editingOne && !fixturesLocked && <FixturePanel category={tool} />}
+      {tool === "furniture" && !editingOne && !furnitureLocked && <FixturePanel category="furniture" />}
+      {tool === "counter" && !editingOne && !fixturesLocked && <CounterPanel />}
       <nav aria-label="Building tools" className={`flex flex-col gap-0.5 p-1.5 ${FLOATING_SURFACE}`}>
-        {TOOLS.map((t) => (
-          <RailButton
-            key={t.id}
-            tool={t}
-            active={tool === t.id}
-            locked={wallsLocked}
-            tooltipSide="left"
-            onClick={() => setTool(t.id)}
-          />
-        ))}
+        {SHELL_TOOLS.map(button)}
+        <span role="separator" className="mx-2 my-1 h-px bg-slate-200" />
+        {FITTING_TOOLS.map(button)}
       </nav>
     </div>
   );
@@ -80,14 +141,16 @@ function TypeGrid<T extends string>({
   value,
   columns,
   onPick,
+  icon = (id) => <DoorStyleIcon style={id} size={34} />,
 }: {
   types: { id: T; label: string; description: string }[];
   value: T;
-  columns: 2 | 3;
+  columns: 2 | 3 | 4;
   onPick: (id: T) => void;
+  icon?: (id: T) => React.ReactNode;
 }) {
   return (
-    <div className={`grid gap-1 ${columns === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+    <div className={`grid gap-1 ${columns === 4 ? "grid-cols-4" : columns === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
       {types.map((t) => {
         const active = t.id === value;
         return (
@@ -102,7 +165,7 @@ function TypeGrid<T extends string>({
                 : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
             }`}
           >
-            <DoorStyleIcon style={t.id} size={34} />
+            {icon(t.id)}
             {t.label}
           </button>
         );
@@ -112,13 +175,13 @@ function TypeGrid<T extends string>({
 }
 
 /** The "Width" heading, with its Tab shortcut. */
-function WidthLabel() {
+function WidthLabel({ label = "Width" }: { label?: string }) {
   return (
     <div className="mb-1.5 mt-3 flex items-center justify-between text-[11px] font-medium text-slate-400">
-      Width
+      {label}
       <span className="flex items-center gap-1 font-normal">
         <kbd className="rounded bg-slate-100 px-1.5 font-sans text-[10px] font-semibold text-slate-500">Tab</kbd>
-        next width
+        next {label.toLowerCase()}
       </span>
     </div>
   );
@@ -200,4 +263,115 @@ function WindowPanel() {
       </Note>
     </PanelShell>
   );
+}
+
+/** What the Bath, Appliance or Furniture tool places next: its type and size. */
+function FixturePanel({ category }: { category: PlacingCategory }) {
+  const kind = usePlanStore((s) => s.fixturePreset.kinds[category]);
+  const preset = usePlanStore((s) => s.fixturePreset);
+  const setFixturePreset = usePlanStore((s) => s.setFixturePreset);
+  const type = fixtureType(kind);
+  const size = presetFixtureSize(preset, kind);
+
+  return (
+    <PanelShell title={PLACING[category].title} cycleKey={PLACING[category].key}>
+      <TypeGrid
+        types={kindsIn(category)}
+        value={kind}
+        columns={3}
+        onPick={(kind) => setFixturePreset({ kind })}
+        icon={(kind) => <FixtureKindIcon kind={kind} size={30} />}
+      />
+
+      <WidthLabel label="Size" />
+      <div className="flex flex-wrap gap-1">
+        {type.sizes.map((s) => (
+          <Chip
+            key={`${s.widthIn}x${s.depthIn}`}
+            active={s.widthIn === size.widthIn && s.depthIn === size.depthIn}
+            onClick={() => setFixturePreset({ kind, size: s })}
+            title={`${formatFeetInches(s.widthIn / 12)} × ${formatFeetInches(s.depthIn / 12)}`}
+          >
+            {fixtureSizeLabel(kind, s)}
+          </Chip>
+        ))}
+      </div>
+
+      <Note>
+        <span className="font-semibold text-slate-700">
+          {fixtureName({ kind, width: size.widthIn / 12 })}, {formatFeetInches(size.widthIn / 12)} ×{" "}
+          {formatFeetInches(size.depthIn / 12)}.
+        </span>{" "}
+        {type.description}
+        <span className="mt-1.5 block">
+          {type.inCounter
+            ? "It sets into a counter, its back on the wall."
+            : type.freeStanding
+              ? "It stands where you click."
+              : "Its back finds the nearest wall."}{" "}
+          Press <Kbd>R</Kbd> to turn {type.freeStanding ? "it" : "one standing free"}.
+        </span>
+      </Note>
+    </PanelShell>
+  );
+}
+
+function CounterPanel() {
+  const preset = usePlanStore((s) => s.counterPreset);
+  const setCounterPreset = usePlanStore((s) => s.setCounterPreset);
+  const island = usePlanStore((s) => s.fixturePreset.sizes.island);
+  const setFixturePreset = usePlanStore((s) => s.setFixturePreset);
+
+  return (
+    <PanelShell title="Counter to draw" cycleKey="C">
+      <TypeGrid
+        types={COUNTER_TYPES}
+        value={preset.kind}
+        columns={3}
+        onPick={(kind) => setCounterPreset({ kind })}
+        icon={(kind) => <CounterKindIcon kind={kind} size={30} />}
+      />
+
+      {preset.kind === "island" ? (
+        <>
+          <WidthLabel label="Size" />
+          <div className="flex flex-wrap gap-1">
+            {fixtureType("island").sizes.map((s) => (
+              <Chip
+                key={`${s.widthIn}x${s.depthIn}`}
+                active={s.widthIn === island.widthIn && s.depthIn === island.depthIn}
+                onClick={() => setFixturePreset({ kind: "island", size: s })}
+                title={`${formatFeetInches(s.widthIn / 12)} × ${formatFeetInches(s.depthIn / 12)}`}
+              >
+                {fixtureSizeLabel("island", s)}
+              </Chip>
+            ))}
+          </div>
+          <Note>
+            <span className="font-semibold text-slate-700">
+              Island, {formatFeetInches(island.widthIn / 12)} × {formatFeetInches(island.depthIn / 12)}.
+            </span>{" "}
+            {fixtureType("island").description}
+            <span className="mt-1.5 block">
+              Press <Kbd>R</Kbd> to turn it.
+            </span>
+          </Note>
+        </>
+      ) : (
+        <Note>
+          <span className="font-semibold text-slate-700">
+            {preset.kind === "base" ? `Base cabinets, ${COUNTER_DEPTH_IN}" deep.` : `Upper cabinets, ${UPPER_DEPTH_IN}" deep.`}
+          </span>{" "}
+          {preset.kind === "base"
+            ? "Click along a wall to start a run and again to end it; it follows the walls round corners, so an L or a U is one run. Then set a sink, range and dishwasher into it with the Appliance tool (A)."
+            : "Hung on the wall above the counter. They're above where a plan is cut, so they're drawn dashed."}
+          <span className="mt-1.5 block">Its ends catch on corners and on the edges of doors and windows.</span>
+        </Note>
+      )}
+    </PanelShell>
+  );
+}
+
+function Kbd({ children }: { children: React.ReactNode }) {
+  return <kbd className="rounded bg-white px-1 font-sans text-[10px] font-semibold text-slate-500 shadow-sm">{children}</kbd>;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Layer, Shape } from "react-konva";
+import { Group, Shape } from "react-konva";
 import type { Point } from "@/lib/types";
 import type { Issue } from "@/lib/checks";
 import { usePlanStore } from "@/lib/store";
@@ -100,14 +100,14 @@ export default function IssueLayer({ zoom, pan }: { zoom: number; pan: Point }) 
   // The layer stays mounted even with nothing to show: unmounting it can leave the last clouds
   // painted on screen.
   return (
-    <Layer listening={false} visible={shown.length > 0}>
+    <Group listening={false} visible={shown.length > 0}>
       <Shape
         sceneFunc={(context) => {
           const ctx = context._context;
           for (const { issue, number } of shown) drawIssue(ctx, issue, number);
         }}
       />
-    </Layer>
+    </Group>
   );
 
   function drawIssue(ctx: CanvasRenderingContext2D, issue: Issue, number: number) {
