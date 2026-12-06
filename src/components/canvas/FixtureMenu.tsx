@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Fixture, FixtureKind, Point } from "@/lib/types";
-import { fixtureInches, kindsIn, fixtureName, fixtureSizeLabel, fixtureType, type FixtureSize } from "@/lib/fixtures";
+import { fixtureInches, fixtureLayer, kindsIn, fixtureName, fixtureSizeLabel, fixtureType, type FixtureSize } from "@/lib/fixtures";
 import { formatFeetInches } from "@/lib/units";
 import type { Issue } from "@/lib/checks";
 import IssueNotes from "../IssueNotes";
@@ -28,6 +28,9 @@ export default function FixtureMenu({
   onKind,
   onSize,
   onRotate,
+  onAngle,
+  onAngleStart,
+  onAngleEnd,
   onMirror,
   onDelete,
 }: {
@@ -43,6 +46,11 @@ export default function FixtureMenu({
   onKind: (kind: FixtureKind) => void;
   onSize: (size: FixtureSize) => void;
   onRotate: () => void;
+  /** Turns it to an exact angle, in degrees. */
+  onAngle: (degrees: number) => void;
+  /** A slider drag starts and ends: everything between is one undo step. */
+  onAngleStart: () => void;
+  onAngleEnd: () => void;
   onMirror: () => void;
   onDelete: () => void;
 }) {
@@ -61,18 +69,53 @@ export default function FixtureMenu({
     return () => observer.disconnect();
   }, []);
 
+  // While the angle slider is dragged, the panel holds still (it would otherwise chase the
+  // fixture's front round as it turns, out from under the cursor). It stays put afterwards too,
+  // so you can drag again, unless the fixture now reaches under it or has moved.
+  const [held, setHeld] = useState<{ left: number; top: number; anchor: Point } | null>(null);
+  const [sliding, setSliding] = useState(false);
   const side = { x: -facing.y, y: facing.x };
-  const { left, top } = placePanel({
+  // In front, then either side, then behind: each squared up to the screen and set clear of how
+  // far the fixture reaches that way, so one turned at an angle doesn't end up under the panel.
+  const clearOf = (dir: Point) => {
+    const axis = Math.abs(dir.x) >= Math.abs(dir.y) ? { x: Math.sign(dir.x), y: 0 } : { x: 0, y: Math.sign(dir.y) };
+    const reach =
+      Math.abs(axis.x * side.x + axis.y * side.y) * halfWidthPx + Math.abs(axis.x * facing.x + axis.y * facing.y) * halfDepthPx;
+    return { dir: axis, distance: reach + GAP_PX };
+  };
+  const placed = placePanel({
     anchor,
     container,
     size: panelSize,
-    candidates: [
-      { dir: facing, distance: halfDepthPx + GAP_PX },
-      { dir: side, distance: halfWidthPx + GAP_PX },
-      { dir: { x: -side.x, y: -side.y }, distance: halfWidthPx + GAP_PX },
-      { dir: { x: -facing.x, y: -facing.y }, distance: halfDepthPx + GAP_PX },
-    ],
+    candidates: [facing, side, { x: -side.x, y: -side.y }, { x: -facing.x, y: -facing.y }].map(clearOf),
   });
+  const reach = {
+    x: Math.abs(side.x) * halfWidthPx + Math.abs(facing.x) * halfDepthPx,
+    y: Math.abs(side.y) * halfWidthPx + Math.abs(facing.y) * halfDepthPx,
+  };
+  // After a slider drag: the same side of the fixture, pushed out just enough to clear it as
+  // it's now turned. Dropped (back to the usual placement) if it has moved or there's no room.
+  const heldSpot = (() => {
+    if (!held) return null;
+    if (sliding) return held;
+    if (held.anchor.x !== anchor.x || held.anchor.y !== anchor.y) return null;
+    const { width: w, height: h } = panelSize;
+    const gaps = {
+      below: held.top - anchor.y,
+      above: anchor.y - (held.top + h),
+      right: held.left - anchor.x,
+      left: anchor.x - (held.left + w),
+    };
+    const sideOf = (Object.keys(gaps) as (keyof typeof gaps)[]).reduce((a, b) => (gaps[b] > gaps[a] ? b : a));
+    let { left: l, top: t } = held;
+    if (sideOf === "below") t = Math.max(t, anchor.y + reach.y + GAP_PX);
+    if (sideOf === "above") t = Math.min(t, anchor.y - reach.y - GAP_PX - h);
+    if (sideOf === "right") l = Math.max(l, anchor.x + reach.x + GAP_PX);
+    if (sideOf === "left") l = Math.min(l, anchor.x - reach.x - GAP_PX - w);
+    const fits = l >= 8 && t >= 68 && l + w <= container.width - 8 && t + h <= container.height - 8;
+    return fits ? { left: l, top: t } : null;
+  })();
+  const { left, top } = heldSpot ?? placed;
 
   return (
     <div
@@ -119,10 +162,33 @@ export default function FixtureMenu({
         ))}
       </Row>
 
+      {fixtureLayer(fixture.kind) === "furniture" && (
+        <div className="mb-1 flex items-center gap-2">
+          <span className="w-11 shrink-0 text-[11px] font-medium text-slate-400">Angle</span>
+          <AngleSlider
+            degrees={fixture.rotation}
+            onChange={onAngle}
+            onStart={() => {
+              setHeld({ left, top, anchor });
+              setSliding(true);
+              onAngleStart();
+            }}
+            onEnd={() => {
+              setSliding(false);
+              onAngleEnd();
+            }}
+          />
+          <AngleField key={fixture.rotation} degrees={fixture.rotation} onChange={onAngle} />
+        </div>
+      )}
+
       <Row label="Turn">
-        <Chip onClick={onRotate} title="Turn it a quarter turn clockwise (R)">
+        <Chip onClick={onRotate} title="Turn it a quarter turn clockwise (R; ⇧R turns it 15°)">
           <RotateIcon /> Rotate
         </Chip>
+        {fixtureLayer(fixture.kind) !== "furniture" && (
+          <AngleField key={fixture.rotation} degrees={fixture.rotation} onChange={onAngle} />
+        )}
         {fixture.kind === "tub" && (
           <Chip onClick={onMirror} title="Put the drain at the other end (⇧H)">
             <FlipHorizontalIcon size={14} /> Drain end
@@ -134,6 +200,112 @@ export default function FixtureMenu({
 
       <p className="mt-2.5 border-t border-slate-100 pt-2.5 text-[11px] leading-snug text-slate-500">{type.description}</p>
     </div>
+  );
+}
+
+/** How close (degrees) the slider has to come to a multiple of 45° to settle on it. */
+const ANGLE_DETENT = 2;
+
+/**
+ * Turns it through a full circle as you drag, settling on square and 45° turns when close to
+ * them. Tick marks every quarter turn.
+ */
+function AngleSlider({
+  degrees,
+  onChange,
+  onStart,
+  onEnd,
+}: {
+  degrees: number;
+  onChange: (degrees: number) => void;
+  onStart: () => void;
+  onEnd: () => void;
+}) {
+  // Mid-drag the thumb follows the pointer, so dragging to the far end shows 360°, not 0°.
+  const [dragged, setDragged] = useState<number | null>(null);
+  const value = dragged ?? ((degrees % 360) + 360) % 360;
+  const settle = (v: number) => {
+    const nearest = Math.round(v / 45) * 45;
+    return Math.abs(v - nearest) <= ANGLE_DETENT ? nearest : v;
+  };
+  const start = () => {
+    onStart();
+    // The drag ends wherever the pointer is let go, on the slider or off it.
+    const end = () => {
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      setDragged(null);
+      onEnd();
+    };
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+  return (
+    <div className="relative flex min-w-0 flex-1 flex-col justify-center">
+      <input
+        type="range"
+        min={0}
+        max={360}
+        step={1}
+        value={value}
+        aria-label="Angle"
+        onPointerDown={start}
+        onBlur={() => setDragged(null)}
+        onChange={(e) => {
+          const next = settle(Number(e.target.value));
+          if (Math.abs(next - value) < 1e-6) return;
+          setDragged(next);
+          onChange(next % 360);
+        }}
+        className="h-5 w-full cursor-pointer accent-brand-500"
+      />
+      <div className="pointer-events-none flex justify-between px-[7px]" aria-hidden>
+        {[0, 90, 180, 270, 360].map((t) => (
+          <span key={t} className="h-1 w-px bg-slate-300" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The angle it's turned to, which you can type over: any angle, not just quarter turns. */
+function AngleField({ degrees, onChange }: { degrees: number; onChange: (degrees: number) => void }) {
+  const shownValue = String(Math.round(degrees) % 360);
+  const [draft, setDraft] = useState<string | null>(null);
+  // Whole degrees: finer than that doesn't show on a plan.
+  const parsed = draft === null ? degrees : Math.round(Number.parseFloat(draft.replace("°", "")));
+  const invalid = draft !== null && !Number.isFinite(parsed);
+  const apply = () => {
+    if (draft !== null && !invalid && Math.abs(parsed - degrees) > 1e-6) onChange(parsed);
+    setDraft(null);
+  };
+  return (
+    <label
+      className="flex h-8 items-center rounded-full bg-slate-100 pl-2.5 pr-2 text-xs font-medium text-slate-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-brand-200"
+      title="Type any angle, in degrees clockwise"
+    >
+      <input
+        value={draft ?? shownValue}
+        inputMode="numeric"
+        aria-label="Angle in degrees"
+        aria-invalid={invalid}
+        onFocus={(e) => {
+          setDraft(shownValue);
+          requestAnimationFrame(() => e.target.select());
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={apply}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          if (e.key === "Escape") {
+            setDraft(null);
+            requestAnimationFrame(() => (e.target as HTMLInputElement).blur());
+          }
+        }}
+        className="w-9 bg-transparent text-right font-hand text-[15px] text-slate-900 outline-none"
+      />
+      °
+    </label>
   );
 }
 

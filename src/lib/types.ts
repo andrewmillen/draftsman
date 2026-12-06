@@ -14,6 +14,12 @@ export type WallNode = {
 /** Outside walls are built heavier (2x6, sheathed, insulated) than partitions (2x4). */
 export type WallType = "exterior" | "interior";
 
+/**
+ * What a wall is built of. Framed walls take their thickness from being exterior or interior;
+ * the rest have their own (see wallTypes.ts). A half wall is a framed pony wall, 42" high.
+ */
+export type WallBuild = "framed" | "concrete" | "masonry" | "half" | "fence";
+
 export type Wall = {
   id: string;
   startNodeId: string;
@@ -24,6 +30,8 @@ export type Wall = {
   type?: WallType;
   /** The type was picked by hand, so automatic classification leaves it alone. */
   typeLocked?: boolean;
+  /** What it's built of; framed when not set. */
+  build?: WallBuild;
 };
 
 /** An enclosed loop of walls, detected automatically when a drawn chain closes on itself. */
@@ -111,7 +119,11 @@ export type FixtureKind =
   | "armchair"
   | "coffee-table"
   | "dining-table"
-  | "desk";
+  | "desk"
+  | "post"
+  | "steel-column"
+  | "concrete-column"
+  | "round-column";
 
 /**
  * A fixture set on the floor: a rectangle of `width` by `depth` (feet) around `center`, turned by

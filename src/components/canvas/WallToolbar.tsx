@@ -1,39 +1,43 @@
 "use client";
 
 import { useState } from "react";
-import type { Point, WallType } from "@/lib/types";
-import { WALL_TYPES } from "@/lib/wallTypes";
+import type { Point, Wall, WallBuild, WallType } from "@/lib/types";
+import { WALL_BUILDS, WALL_TYPES, wallBuild, wallLabel } from "@/lib/wallTypes";
 import { formatFeetInches, parseFeetInches } from "@/lib/units";
 import { TrashIcon } from "../ui/Icons";
-import { FLOATING_SURFACE, IconButton, Tooltip } from "../ui/primitives";
+import { Chip, FLOATING_SURFACE, IconButton, POPOVER_SURFACE, Row } from "../ui/primitives";
 
 /**
  * The floating toolbar over a selected wall: its length, which you can type over to resize the
- * wall; whether it's an exterior or interior wall; and delete. Sits above the wall so it never
+ * wall; what it's built of (framed exterior or interior, concrete, masonry, a half wall or a
+ * fence), from a menu; and delete. Sits above the wall so it never
  * covers what you're working on.
  */
 export default function WallToolbar({
   anchor,
   length,
-  type,
-  typeLocked,
+  wall,
   container,
   onLength,
-  onType,
+  onBuild,
   onDelete,
 }: {
   /** Screen point just above the wall's midpoint. */
   anchor: Point;
   length: number;
-  type: WallType;
-  /** Picked by hand rather than worked out from the rooms. */
-  typeLocked: boolean;
+  wall: Pick<Wall, "build" | "thickness" | "type" | "typeLocked">;
   container: { width: number; height: number };
   onLength: (feet: number) => void;
-  onType: (type: WallType | "auto") => void;
+  onBuild: (build: WallBuild, opts?: { thicknessIn?: number; type?: WallType | "auto" }) => void;
   onDelete: () => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const build = wallBuild(wall);
+  const pick = (b: WallBuild, opts?: { thicknessIn?: number; type?: WallType | "auto" }) => {
+    onBuild(b, opts);
+    setMenuOpen(false);
+  };
   const shown = draft ?? formatFeetInches(length);
   const parsed = draft === null ? length : parseFeetInches(draft);
   const invalid = draft !== null && (parsed === null || parsed < 0.5);
@@ -46,6 +50,8 @@ export default function WallToolbar({
   const width = 340;
   const left = Math.min(Math.max(anchor.x - width / 2, 8), container.width - width - 8);
   const top = Math.min(Math.max(anchor.y - 48, 68), container.height - 56); // clear of the header
+  // The menu drops below the bar unless that would run off the bottom.
+  const opensUp = top + 56 + 300 > container.height;
 
   return (
     <div
@@ -78,33 +84,69 @@ export default function WallToolbar({
         />
       </label>
       <span className="h-5 w-px bg-slate-200" />
-      <div className="flex shrink-0 items-center gap-0.5 rounded-xl bg-slate-100 p-0.5" role="radiogroup" aria-label="Wall type">
-        {(Object.keys(WALL_TYPES) as WallType[]).map((t) => {
-          const active = type === t;
-          return (
-            <Tooltip
-              key={t}
-              side="top"
-              label={
-                active && !typeLocked
-                  ? `${WALL_TYPES[t].label}: worked out from the rooms around it`
-                  : `${WALL_TYPES[t].label}: ${WALL_TYPES[t].build.split(":")[0]}`
-              }
-            >
-              <button
-                role="radio"
-                aria-checked={active}
-                // Clicking the active, hand-picked type hands the wall back to automatic.
-                onClick={() => onType(active && typeLocked ? "auto" : t)}
-                className={`h-8 rounded-[10px] px-2.5 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 ${
-                  active ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                {WALL_TYPES[t].label}
-              </button>
-            </Tooltip>
-          );
-        })}
+      <div className="relative shrink-0">
+        <button
+          onClick={() => setMenuOpen((o) => !o)}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title="What it's built of (W for the next)"
+          className={`flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 ${
+            menuOpen ? "bg-slate-100 text-slate-900" : "text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          {wallLabel(wall)}
+          <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} aria-hidden>
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+        {menuOpen && (
+          <div
+            role="menu"
+            className={`absolute right-0 z-30 w-[330px] p-3 text-slate-700 ${POPOVER_SURFACE} ${
+              opensUp ? "bottom-full mb-2" : "top-full mt-2"
+            }`}
+          >
+            <Row label="Framed">
+              {(["auto", "exterior", "interior"] as const).map((t) => {
+                const active = build === "framed" && (t === "auto" ? !wall.typeLocked : wall.typeLocked && wall.type === t);
+                return (
+                  <Chip
+                    key={t}
+                    active={active}
+                    onClick={() => pick("framed", { type: t })}
+                    title={t === "auto" ? "Exterior or interior, worked out from the rooms around it" : WALL_TYPES[t].build}
+                  >
+                    {t === "auto" ? "Automatic" : t === "exterior" ? "Exterior 2x6" : "Interior 2x4"}
+                  </Chip>
+                );
+              })}
+            </Row>
+            {(["concrete", "masonry"] as const).map((b) => (
+              <Row key={b} label={WALL_BUILDS[b].label}>
+                {WALL_BUILDS[b].thicknessesIn.map((t) => (
+                  <Chip
+                    key={t}
+                    active={build === b && Math.abs(wall.thickness * 12 - t) < 0.01}
+                    onClick={() => pick(b, { thicknessIn: t })}
+                    title={WALL_BUILDS[b].description}
+                  >
+                    {t}&quot;
+                  </Chip>
+                ))}
+              </Row>
+            ))}
+            <Row label="Other">
+              {(["half", "fence"] as const).map((b) => (
+                <Chip key={b} active={build === b} onClick={() => pick(b)} title={WALL_BUILDS[b].description}>
+                  {WALL_BUILDS[b].name}
+                </Chip>
+              ))}
+            </Row>
+            <p className="mt-1 border-t border-slate-100 pt-2.5 text-[11px] leading-snug text-slate-500">
+              {WALL_BUILDS[build].description}
+            </p>
+          </div>
+        )}
       </div>
       <span className="h-5 w-px bg-slate-200" />
       <IconButton label="Delete wall" shortcut="⌫ / X" onClick={onDelete} tone="danger" tooltipSide="top">

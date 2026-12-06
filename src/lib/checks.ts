@@ -581,7 +581,11 @@ function squareChecks(floor: Floor): Issue[] {
 function entryChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   if (floor.level !== 0 || floor.rooms.length === 0) return [];
   const outside = geos.filter(
-    (g) => g.opening.kind === "door" && g.opening.style !== "opening" && (g.wall.type ?? "exterior") === "exterior"
+    (g) =>
+      g.opening.kind === "door" &&
+      g.opening.style !== "opening" &&
+      (g.wall.type ?? "exterior") === "exterior" &&
+      g.wall.build !== "fence" // a gate isn't a way into the house
   );
   if (outside.some((g) => g.opening.width >= ENTRY_DOOR_WIDTH - EPS)) return [];
   const area = floor.rooms.flatMap((r) => roomPolygon(r, floor));
@@ -686,6 +690,8 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
 
   // Standing in a wall, or in another fixture: it won't fit as drawn.
   for (const f of floor.fixtures) {
+    // Columns belong in walls.
+    if (fixtureType(f.kind).category === "structure") continue;
     const core = fixtureCore(f);
     const blockers = walls.filter((w) => convexOverlap(core, w.poly));
     if (blockers.length === 0) continue;

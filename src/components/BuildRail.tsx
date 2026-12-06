@@ -21,8 +21,9 @@ import {
   kindsIn,
   type PlacingCategory,
 } from "@/lib/fixtures";
-import { presetFixtureSize } from "@/lib/store";
-import type { Tool } from "@/lib/types";
+import { WALL_PRESET_ORDER, presetFixtureSize, presetWallThicknessIn } from "@/lib/store";
+import type { Tool, WallBuild } from "@/lib/types";
+import { WALL_BUILDS } from "@/lib/wallTypes";
 import {
   ApplianceIcon,
   CounterIcon,
@@ -32,6 +33,7 @@ import {
   DoorStyleIcon,
   FixtureIcon,
   FixtureKindIcon,
+  WallBuildIcon,
   WallIcon,
   WindowIcon,
 } from "./ui/Icons";
@@ -41,7 +43,7 @@ import { RailButton, type RailTool } from "./ToolRail";
 
 /** The building itself: walls and what's set into them. */
 const SHELL_TOOLS: RailTool[] = [
-  { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls", Icon: WallIcon },
+  { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls, fences and columns · press W again for the next type", Icon: WallIcon },
   { id: "door", label: "Door", shortcut: "D", tip: "Add doors · press D again for the next type", Icon: DoorIcon },
   { id: "window", label: "Window", shortcut: "S", tip: "Add windows · press S again for the next type", Icon: WindowIcon },
 ];
@@ -102,6 +104,7 @@ export default function BuildRail() {
 
   return (
     <div className="absolute right-3 top-[72px] z-20 flex items-start gap-2">
+      {tool === "wall" && !wallsLocked && <WallPanel />}
       {tool === "door" && !editingOne && !wallsLocked && <DoorPanel />}
       {tool === "window" && !editingOne && !wallsLocked && <WindowPanel />}
       {(tool === "bath" || tool === "appliance") && !editingOne && !fixturesLocked && <FixturePanel category={tool} />}
@@ -174,15 +177,17 @@ function TypeGrid<T extends string>({
   );
 }
 
-/** The "Width" heading, with its Tab shortcut. */
-function WidthLabel({ label = "Width" }: { label?: string }) {
+/** The "Width" heading, with its Tab shortcut (unless `plain`). */
+function WidthLabel({ label = "Width", plain = false }: { label?: string; plain?: boolean }) {
   return (
     <div className="mb-1.5 mt-3 flex items-center justify-between text-[11px] font-medium text-slate-400">
       {label}
-      <span className="flex items-center gap-1 font-normal">
-        <kbd className="rounded bg-slate-100 px-1.5 font-sans text-[10px] font-semibold text-slate-500">Tab</kbd>
-        next {label.toLowerCase()}
-      </span>
+      {!plain && (
+        <span className="flex items-center gap-1 font-normal">
+          <kbd className="rounded bg-slate-100 px-1.5 font-sans text-[10px] font-semibold text-slate-500">Tab</kbd>
+          next {label.toLowerCase()}
+        </span>
+      )}
     </div>
   );
 }
@@ -311,6 +316,90 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
               : "Its back finds the nearest wall."}{" "}
           Press <Kbd>R</Kbd> to turn {type.freeStanding ? "it" : "one standing free"}.
         </span>
+      </Note>
+    </PanelShell>
+  );
+}
+
+/** The Wall tool's types: each material, then columns. */
+const WALL_PRESET_TYPES: { id: WallBuild | "column"; label: string; description: string }[] = WALL_PRESET_ORDER.map((id) =>
+  id === "column"
+    ? { id, label: "Column", description: "Posts and columns: they snap to wall corners and into walls" }
+    : { id, label: id === "framed" ? "Wall" : WALL_BUILDS[id].label, description: WALL_BUILDS[id].description }
+);
+
+/** What the Wall tool draws next: a framed, concrete or masonry wall, a half wall, a fence, or a column. */
+function WallPanel() {
+  const preset = usePlanStore((s) => s.wallPreset);
+  const setWallPreset = usePlanStore((s) => s.setWallPreset);
+  const sizes = usePlanStore((s) => s.fixturePreset);
+  const setFixturePreset = usePlanStore((s) => s.setFixturePreset);
+  const build = preset.build;
+
+  if (build === "column") {
+    const kind = preset.column;
+    const type = fixtureType(kind);
+    const size = presetFixtureSize(sizes, kind);
+    return (
+      <PanelShell title="Wall to draw" cycleKey="W">
+        <TypeGrid types={WALL_PRESET_TYPES} value={build} columns={3} onPick={(id) => setWallPreset({ build: id })} icon={(id) => <WallBuildIcon build={id} />} />
+        <WidthLabel label="Column" plain />
+        <TypeGrid
+          types={kindsIn("structure").map((t) => ({ ...t, label: t.label.replace(/ column$/i, "") }))}
+          value={kind}
+          columns={4}
+          onPick={(column) => setWallPreset({ column })}
+          icon={(k) => <FixtureKindIcon kind={k} size={26} />}
+        />
+        <WidthLabel label="Size" />
+        <div className="flex flex-wrap gap-1">
+          {type.sizes.map((s) => (
+            <Chip
+              key={`${s.widthIn}x${s.depthIn}`}
+              active={s.widthIn === size.widthIn && s.depthIn === size.depthIn}
+              onClick={() => setFixturePreset({ kind, size: s })}
+              title={`${formatFeetInches(s.widthIn / 12)} × ${formatFeetInches(s.depthIn / 12)}`}
+            >
+              {fixtureSizeLabel(kind, s)}
+            </Chip>
+          ))}
+        </div>
+        <Note>
+          <span className="font-semibold text-slate-700">{fixtureName({ kind, width: size.widthIn / 12 })}, {fixtureSizeLabel(kind, size)}.</span>{" "}
+          {type.description}
+          <span className="mt-1.5 block">
+            It snaps onto wall corners and into walls; hold <Kbd>⌥</Kbd> to place it anywhere.
+          </span>
+        </Note>
+      </PanelShell>
+    );
+  }
+
+  const info = WALL_BUILDS[build];
+  const thickness = presetWallThicknessIn(preset, build);
+  return (
+    <PanelShell title="Wall to draw" cycleKey="W">
+      <TypeGrid types={WALL_PRESET_TYPES} value={build} columns={3} onPick={(id) => setWallPreset({ build: id })} icon={(id) => <WallBuildIcon build={id} />} />
+      {(build === "concrete" || build === "masonry") && (
+        <>
+          <WidthLabel label="Thickness" />
+          <div className="flex flex-wrap gap-1">
+            {info.thicknessesIn.map((t) => (
+              <Chip key={t} active={t === thickness} onClick={() => setWallPreset({ thicknessIn: t })}>
+                {t}&quot;
+              </Chip>
+            ))}
+          </div>
+        </>
+      )}
+      <Note>
+        <span className="font-semibold text-slate-700">
+          {build === "framed" ? "Framed wall." : build === "half" || build === "fence" ? `${info.name}.` : `${info.name}, ${thickness}".`}
+        </span>{" "}
+        {info.description}
+        {build === "framed" && (
+          <span className="mt-1.5 block">To change one you&apos;ve drawn, select it and pick from its menu, or press <Kbd>W</Kbd>.</span>
+        )}
       </Note>
     </PanelShell>
   );

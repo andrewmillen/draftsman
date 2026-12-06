@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import type { Floor, Opening, Point, Room, Wall } from "./types";
+import type { Floor, Opening, Point, Room, Wall, WallBuild } from "./types";
 import {
   distance,
   findShortestPath,
@@ -11,6 +11,7 @@ import {
 } from "./geometry";
 import { clampOpeningOffset } from "./openingPlacement";
 
+
 /**
  * Pure edits to a floor's wall graph. Each takes a floor and returns a new one, keeping rooms
  * and openings consistent: splitting a wall keeps its doors where they were, a partition
@@ -19,6 +20,12 @@ import { clampOpeningOffset } from "./openingPlacement";
 
 const ON_WALL_EPSILON = 1e-4;
 const COLLINEAR_EPSILON = 1e-3;
+
+
+/** Fences don't enclose rooms: a fenced yard isn't a room. */
+function isFence(wall: Pick<Wall, "build">): boolean {
+  return wall.build === "fence";
+}
 
 function nodePoint(floor: Floor, nodeId: string): Point {
   return floor.nodes[nodeId].point;
@@ -146,7 +153,8 @@ export function placeWall(
   floor: Floor,
   start: SnapTarget,
   end: SnapTarget,
-  thickness: number
+  thickness: number,
+  build?: WallBuild
 ): { floor: Floor; endNodeId: string; closedRoom: boolean } | null {
   let f = floor;
   const s = ensureNode(f, start);
@@ -162,7 +170,9 @@ export function placeWall(
     return { floor: f, endNodeId: b, closedRoom: false };
   }
 
-  const wall: Wall = { id: nanoid(), startNodeId: a, endNodeId: b, thickness };
+  const wall: Wall = { id: nanoid(), startNodeId: a, endNodeId: b, thickness, ...(build && build !== "framed" ? { build } : {}) };
+  // A fence runs round a yard, not a room: it never closes or splits one.
+  if (isFence(wall)) return { floor: { ...f, walls: [...f.walls, wall] }, endNodeId: b, closedRoom: false };
 
   for (const room of f.rooms) {
     const halves = splitRoom(f, room, a, b, wall.id);
@@ -180,7 +190,7 @@ export function placeWall(
 
   // Was there already a path between these corners before this wall joined them? Then it
   // closes a loop: a new room.
-  const path = findShortestPath(a, b, f.walls);
+  const path = findShortestPath(a, b, f.walls.filter((w) => !isFence(w)));
   const rooms =
     path && path.wallIds.length >= 2
       ? [...f.rooms, { id: nanoid(), nodeIds: path.nodeIds, wallIds: [...path.wallIds, wall.id] }]
@@ -388,7 +398,7 @@ type Face = { nodeIds: string[]; wallIds: string[]; signedArea: number };
  */
 function enclosedFaces(floor: Floor): Face[] {
   // Prune dead ends until only walls that are part of some loop remain.
-  let walls = floor.walls.filter((w) => w.startNodeId !== w.endNodeId);
+  let walls = floor.walls.filter((w) => w.startNodeId !== w.endNodeId && !isFence(w));
   for (;;) {
     const degree = new Map<string, number>();
     for (const w of walls) {

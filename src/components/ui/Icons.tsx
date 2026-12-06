@@ -444,6 +444,92 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <rect x="11.5" y="14.5" width="9" height="9" rx="2" {...thin} />
         </>
       )}
+      {kind === "post" && (
+        <>
+          <rect x="9" y="9" width="14" height="14" rx="0.5" />
+          <path d="M9 9l14 14M23 9L9 23" {...thin} />
+        </>
+      )}
+      {kind === "steel-column" && <circle cx="16" cy="16" r="6" fill="currentColor" />}
+      {kind === "concrete-column" && (
+        <>
+          <rect x="7" y="7" width="18" height="18" rx="0.5" fill="currentColor" fillOpacity={0.12} />
+          <Stipple />
+        </>
+      )}
+      {kind === "round-column" && (
+        <>
+          <circle cx="16" cy="16" r="9.5" fill="currentColor" fillOpacity={0.12} />
+          <Stipple />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** A few dots and a stone: concrete, in an icon. */
+function Stipple() {
+  return (
+    <g fill="currentColor" stroke="none">
+      {[
+        [12, 12],
+        [19, 11.5],
+        [15.5, 16],
+        [11.5, 19.5],
+        [20, 19],
+        [16.5, 21.5],
+        [21, 15],
+      ].map(([x, y]) => (
+        <circle key={`${x}-${y}`} cx={x} cy={y} r={0.9} />
+      ))}
+      <path d="M13 14.5l1.8-.6-.6 1.7z" />
+    </g>
+  );
+}
+
+/** A short run of wall seen from above, drawn in its material: the Wall tool's types. */
+export function WallBuildIcon({ build, size = 30 }: { build: string; size?: number }) {
+  const thin = { strokeWidth: 1 };
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      {build === "framed" && (
+        <>
+          <rect x="3" y="12" width="26" height="8" fill="currentColor" fillOpacity={0.12} />
+          <path d="M6 20l8-8M11 20l8-8M16 20l8-8M21 20l8-8M3 17l5-5" {...thin} opacity={0.6} />
+        </>
+      )}
+      {build === "concrete" && (
+        <>
+          <rect x="3" y="10.5" width="26" height="11" fill="currentColor" fillOpacity={0.12} />
+          <g fill="currentColor" stroke="none">
+            {[[6, 13], [10, 18.5], [14, 14], [18.5, 19], [22, 13.5], [26, 18], [8, 16], [24, 16]].map(([x, y]) => (
+              <circle key={`${x}-${y}`} cx={x} cy={y} r={0.9} />
+            ))}
+            <path d="M16.5 15.5l1.8-.6-.6 1.7z" />
+          </g>
+        </>
+      )}
+      {build === "masonry" && (
+        <>
+          <rect x="3" y="11" width="26" height="10" fill="currentColor" fillOpacity={0.12} />
+          <path d="M4 18l7-7M9 21l10-10M17 21l10-10M25 21l4-4M4 14l7 7M9 11l10 10M17 11l10 10M25 11l4 4" {...thin} opacity={0.55} />
+        </>
+      )}
+      {build === "half" && <rect x="3" y="13" width="26" height="6" {...thin} />}
+      {build === "fence" && (
+        <>
+          <path d="M3 16h26" />
+          {[4, 16, 28].map((x) => (
+            <rect key={x} x={x - 1.6} y="14.4" width="3.2" height="3.2" fill="currentColor" stroke="none" />
+          ))}
+        </>
+      )}
+      {build === "column" && (
+        <>
+          <rect x="9" y="9" width="14" height="14" rx="0.5" />
+          <path d="M9 9l14 14M23 9L9 23" {...thin} />
+        </>
+      )}
     </svg>
   );
 }

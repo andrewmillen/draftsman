@@ -13,16 +13,21 @@ export type FixtureSize = { widthIn: number; depthIn: number };
 
 /**
  * Which set one belongs to, and so which tool places it: Bath (B), Appliances (A) or Furniture
- * (F). Islands are casework, placed with the Counter tool (C).
+ * (F). Islands are casework, placed with the Counter tool (C); columns are structure, placed
+ * with the Wall tool (W).
  */
-export type FixtureCategory = "bath" | "appliance" | "casework" | "furniture";
+export type FixtureCategory = "bath" | "appliance" | "casework" | "furniture" | "structure";
 /** The categories with a tool of their own, each remembering what it places next. */
 export type PlacingCategory = "bath" | "appliance" | "furniture";
 export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "furniture"];
 
-/** Which layer a kind is drawn on: furniture has its own, to hide for a clean plan. */
-export function fixtureLayer(kind: FixtureKind): "fixtures" | "furniture" {
-  return fixtureType(kind).category === "furniture" ? "furniture" : "fixtures";
+/**
+ * Which layer a kind is drawn on: furniture has its own, to hide for a clean plan; columns go
+ * with the walls, as structure.
+ */
+export function fixtureLayer(kind: FixtureKind): "fixtures" | "furniture" | "walls" {
+  const category = fixtureType(kind).category;
+  return category === "furniture" ? "furniture" : category === "structure" ? "walls" : "fixtures";
 }
 
 type FixtureType = {
@@ -278,6 +283,42 @@ export const FIXTURE_TYPES: FixtureType[] = [
       { widthIn: 60, depthIn: 30 },
     ],
   },
+  {
+    id: "post",
+    label: "Wood",
+    name: "Wood post",
+    category: "structure",
+    description: "A timber post, drawn with a cross as wood is in section. 6x6 holds up a beam or a porch roof; 4x4 a deck or a pergola.",
+    sizes: [3.5, 5.5, 7.5].map((s) => ({ widthIn: s, depthIn: s })),
+    sizeNames: { 3.5: "4x4", 5.5: "6x6", 7.5: "8x8" },
+  },
+  {
+    id: "steel-column",
+    label: "Steel",
+    name: "Steel column",
+    category: "structure",
+    description: "A round steel column (a lally column) under a beam: the usual post in a basement. Solid black, as steel is in section.",
+    sizes: [3.5, 4, 5].map((s) => ({ widthIn: s, depthIn: s })),
+    sizeNames: { 3.5: '3 1/2"', 4: '4"', 5: '5"' },
+  },
+  {
+    id: "concrete-column",
+    label: "Concrete",
+    name: "Concrete column",
+    category: "structure",
+    description: "A square poured concrete column or pier, stippled as concrete is in section.",
+    sizes: [12, 16, 24].map((s) => ({ widthIn: s, depthIn: s })),
+    sizeNames: { 12: '12"', 16: '16"', 24: '24"' },
+  },
+  {
+    id: "round-column",
+    label: "Round",
+    name: "Round column",
+    category: "structure",
+    description: "A round concrete column, poured in a cardboard tube: under a deck, or standing free in a room.",
+    sizes: [10, 12, 16].map((s) => ({ widthIn: s, depthIn: s })),
+    sizeNames: { 10: '10"', 12: '12"', 16: '16"' },
+  },
 ];
 
 export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
@@ -301,6 +342,10 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   "coffee-table": { widthIn: 48, depthIn: 24 },
   "dining-table": { widthIn: 72, depthIn: 40 },
   desk: { widthIn: 48, depthIn: 24 },
+  post: { widthIn: 5.5, depthIn: 5.5 },
+  "steel-column": { widthIn: 3.5, depthIn: 3.5 },
+  "concrete-column": { widthIn: 12, depthIn: 12 },
+  "round-column": { widthIn: 12, depthIn: 12 },
 };
 
 /** What each placing tool starts on. */
@@ -439,6 +484,41 @@ export function rotateDegrees(rotation: number, by: number): number {
 /** How near a fixture's end must come to a wall or fixture beside it to be pulled up against it. */
 const CORNER_PULL_FT = 9 / 12;
 
+/**
+ * Where a column goes: on a corner where walls meet, if it's near one; on a wall's centerline,
+ * squared to it, if it's over one; otherwise where it's wanted.
+ */
+function placeColumn(floor: Floor, spec: Spec, desired: Point, tolerance: number): FixturePlacement {
+  const reach = Math.max(tolerance * 1.5, spec.width / 2);
+  const angleOf = (a: Point, b: Point) => normalizeDegrees((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI) % 90;
+  let best: { d: number; at: Point; wallId: string; rotation: number } | null = null;
+  for (const wall of floor.walls) {
+    const a = floor.nodes[wall.startNodeId]?.point;
+    const b = floor.nodes[wall.endNodeId]?.point;
+    if (!a || !b) continue;
+    for (const end of [a, b]) {
+      const d = Math.hypot(desired.x - end.x, desired.y - end.y);
+      if (d <= reach && (!best || d < best.d)) best = { d, at: end, wallId: wall.id, rotation: angleOf(a, b) };
+    }
+  }
+  if (best) return { center: best.at, rotation: best.rotation, wallId: best.wallId };
+  let onWall: { d: number; at: Point; wallId: string; rotation: number } | null = null;
+  for (const wall of floor.walls) {
+    const a = floor.nodes[wall.startNodeId]?.point;
+    const b = floor.nodes[wall.endNodeId]?.point;
+    if (!a || !b) continue;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1e-6) continue;
+    const t = ((desired.x - a.x) * (b.x - a.x) + (desired.y - a.y) * (b.y - a.y)) / (len * len);
+    if (t < 0 || t > 1) continue;
+    const at = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    const d = Math.hypot(desired.x - at.x, desired.y - at.y);
+    if (d <= wall.thickness / 2 + tolerance && (!onWall || d < onWall.d)) onWall = { d, at, wallId: wall.id, rotation: angleOf(a, b) };
+  }
+  if (onWall) return { center: onWall.at, rotation: onWall.rotation, wallId: onWall.wallId };
+  return { center: desired, rotation: spec.rotation, wallId: null };
+}
+
 export type FixturePlacement = {
   center: Point;
   rotation: number;
@@ -477,6 +557,7 @@ export function placeFixture(
 ): FixturePlacement {
   const floating = { center: desired, rotation: spec.rotation, wallId: null };
   const type = fixtureType(spec.kind);
+  if (type.category === "structure") return opts.free ? floating : placeColumn(floor, spec, desired, opts.tolerance);
   if (opts.free || type.freeStanding) return floating;
   const { width, depth } = spec;
   const gap = wallGap(spec.kind);

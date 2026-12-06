@@ -1,18 +1,19 @@
 import { nanoid } from "nanoid";
 import { create } from "zustand";
-import type { Counter, CounterKind, DoorStyle, Fixture, FixtureKind, Floor, FloorFinish, Opening, Point, Tool, WallType, WindowStyle } from "./types";
+import type { Counter, CounterKind, DoorStyle, Fixture, FixtureKind, Floor, FloorFinish, Opening, Point, Tool, WallBuild, WallType, WindowStyle } from "./types";
 import { DEFAULT_LAYERS, type LayerId, type LayerState } from "./layers";
 import type { SnapTarget } from "./geometry";
 import {
   deleteWall as deleteWallOp,
   deleteWalls as deleteWallsOp,
+  detectRooms,
   joinCorner as joinCornerOp,
   moveNodes as moveNodesOp,
   placeWall as placeWallOp,
   stretchPlan as stretchPlanOp,
   weldFloor,
 } from "./planOps";
-import { WALL_TYPES, classifyWalls } from "./wallTypes";
+import { WALL_BUILDS, WALL_BUILD_ORDER, WALL_TYPES, classifyWalls, wallBuild } from "./wallTypes";
 import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN } from "./catalog";
 import { outwardSide } from "./openingPlacement";
 import {
@@ -104,6 +105,8 @@ export type PlanState = {
   fixturePreset: FixturePreset;
   /** What the Counter tool lays next: a run of base or upper cabinets, or an island. */
   counterPreset: CounterPreset;
+  /** What the Wall tool draws next: a wall of some build, or a column. */
+  wallPreset: WallPreset;
   /** A plan was just opened without a saved view: frame it once the canvas knows its size. */
   fitPending: boolean;
 
@@ -142,6 +145,8 @@ export type PlanState = {
   deleteWall: (id: string) => void;
   /** Sets a wall's type by hand (it then stays that way), or hands it back to automatic. */
   setWallType: (id: string, type: WallType | "auto") => void;
+  /** Rebuilds a wall in another material (at a thickness it comes in), or as framing of a set type. */
+  setWallBuild: (id: string, build: WallBuild, opts?: { thicknessIn?: number; type?: WallType | "auto" }) => void;
   /**
    * Joins a corner onto another corner or onto a wall (making a T). Rooms are worked out again.
    * Returns false if it can't join there.
@@ -201,6 +206,7 @@ export type PlanState = {
    * remembered for that kind.
    */
   setFixturePreset: (patch: { kind?: FixtureKind; size?: FixtureSize; rotation?: number }) => void;
+  setWallPreset: (patch: { build?: WallBuild | "column"; thicknessIn?: number; column?: FixtureKind }) => void;
   setCounterPreset: (patch: Partial<CounterPreset>) => void;
   toggleNorthArrow: () => void;
   setIssueIgnored: (id: string, ignored: boolean) => void;
@@ -221,6 +227,7 @@ export type PersistedPlan = Pick<
   | "openingPresets"
   | "fixturePreset"
   | "counterPreset"
+  | "wallPreset"
   | "showNorthArrow"
   | "ignoredIssues"
   | "showIssueMarkers"
@@ -258,6 +265,25 @@ export function presetFixtureSize(preset: FixturePreset, kind: FixtureKind): Fix
   return preset.sizes[kind] ?? DEFAULT_FIXTURE_SIZES[kind];
 }
 
+/**
+ * The Wall tool's next wall: what it's built of (or a column instead), the thickness last used
+ * for each material that comes in more than one, and the kind of column.
+ */
+export type WallPreset = {
+  build: WallBuild | "column";
+  thicknessIn: Partial<Record<WallBuild, number>>;
+  column: FixtureKind;
+};
+export const WALL_PRESET_ORDER: (WallBuild | "column")[] = [...WALL_BUILD_ORDER, "column"];
+const COLUMN_KINDS: FixtureKind[] = FIXTURE_TYPES.filter((t) => t.category === "structure").map((t) => t.id);
+const DEFAULT_WALL_PRESET: WallPreset = { build: "framed", thicknessIn: {}, column: "post" };
+
+/** The thickness (inches) the Wall tool draws a material at. */
+export function presetWallThicknessIn(preset: WallPreset, build: WallBuild): number {
+  const t = preset.thicknessIn[build];
+  return t !== undefined && WALL_BUILDS[build].thicknessesIn.includes(t) ? t : WALL_BUILDS[build].defaultIn;
+}
+
 /** The tool that places a category of fixture, and the other way round. */
 export function toolCategory(tool: Tool): PlacingCategory | null {
   return tool === "bath" || tool === "appliance" || tool === "furniture" ? tool : null;
@@ -267,9 +293,12 @@ export function toolCategory(tool: Tool): PlacingCategory | null {
  * What a click would place right now: the Bath, Appliance or Furniture tool's next kind, or an
  * island with the Counter tool set to islands.
  */
-export function placingFixtureKind(state: Pick<PlanState, "tool" | "fixturePreset" | "counterPreset">): FixtureKind | null {
+export function placingFixtureKind(
+  state: Pick<PlanState, "tool" | "fixturePreset" | "counterPreset" | "wallPreset">
+): FixtureKind | null {
   const category = toolCategory(state.tool);
   if (category) return state.fixturePreset.kinds[category];
+  if (state.tool === "wall" && state.wallPreset.build === "column") return state.wallPreset.column;
   if (state.tool === "counter" && state.counterPreset.kind === "island") return "island";
   return null;
 }
@@ -468,7 +497,8 @@ export const usePlanStore = create<PlanState>()((set, get) => {
       const state = get();
       const floor = state.floors.find((f) => f.id === state.activeFloorId);
       if (!floor) return null;
-      const result = placeWallOp(floor, start, end, DEFAULT_WALL_THICKNESS);
+      const build = state.wallPreset.build === "column" ? "framed" : state.wallPreset.build;
+      const result = placeWallOp(floor, start, end, presetWallThicknessIn(state.wallPreset, build) / 12, build);
       if (!result) return null;
       const placed = classifyWalls(result.floor);
       set((s) => commit(s, s.floors.map((f) => (f.id === floor.id ? placed : f))));
@@ -502,6 +532,26 @@ export const usePlanStore = create<PlanState>()((set, get) => {
           )
         )
       ),
+
+    setWallBuild: (id, build, opts = {}) =>
+      set((state) => {
+        const floors = mapActiveFloor(state.floors, state.activeFloorId, (f) => {
+          const was = f.walls.find((w) => w.id === id);
+          if (!was) return f;
+          const thicknessIn = opts.thicknessIn ?? WALL_BUILDS[build].defaultIn;
+          const { build: _drop, ...rest } = was;
+          void _drop;
+          let wall = { ...rest, ...(build === "framed" ? {} : { build }), thickness: thicknessIn / 12 };
+          if (opts.type === "auto") wall = { ...wall, typeLocked: false };
+          else if (opts.type) wall = { ...wall, type: opts.type, typeLocked: true };
+          const walls = f.walls.map((w) => (w.id === id ? wall : w));
+          const next = { ...f, walls };
+          // Turning a wall into a fence (or back) opens or closes the rooms it bounds.
+          const fenceChanged = (wallBuild(was) === "fence") !== (build === "fence");
+          return classifyWalls(fenceChanged ? { ...next, rooms: detectRooms(next) } : next);
+        });
+        return { ...commit(state, floors), ...validSelection(floors, state.activeFloorId, state) };
+      }),
 
     joinCorner: (nodeId, target) => {
       const state = get();
@@ -758,6 +808,14 @@ export const usePlanStore = create<PlanState>()((set, get) => {
         return { fixturePreset: next };
       }),
     setCounterPreset: (patch) => set((state) => ({ counterPreset: { ...state.counterPreset, ...patch } })),
+    setWallPreset: ({ build, thicknessIn, column }) =>
+      set((state) => {
+        const next = { ...state.wallPreset, thicknessIn: { ...state.wallPreset.thicknessIn } };
+        if (build) next.build = build;
+        if (thicknessIn !== undefined && next.build !== "column") next.thicknessIn[next.build] = thicknessIn;
+        if (column && COLUMN_KINDS.includes(column)) next.column = column;
+        return { wallPreset: next };
+      }),
     toggleNorthArrow: () => set((state) => ({ showNorthArrow: !state.showNorthArrow })),
     setIssueIgnored: (id, ignored) =>
       set((state) => ({
@@ -784,6 +842,7 @@ export function blankPlan(): PersistedPlan {
     openingPresets: DEFAULT_PRESETS,
     fixturePreset: DEFAULT_FIXTURE_PRESET,
     counterPreset: DEFAULT_COUNTER_PRESET,
+    wallPreset: DEFAULT_WALL_PRESET,
     showNorthArrow: true,
     ignoredIssues: [],
     showIssueMarkers: true,
@@ -804,6 +863,7 @@ export function toPersisted(state: PlanState): PersistedPlan {
     openingPresets: state.openingPresets,
     fixturePreset: state.fixturePreset,
     counterPreset: state.counterPreset,
+    wallPreset: state.wallPreset,
     showNorthArrow: state.showNorthArrow,
     ignoredIssues: state.ignoredIssues,
     showIssueMarkers: state.showIssueMarkers,
@@ -827,7 +887,9 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     .map((f) => ({
       ...f,
       nodes: f.nodes && typeof f.nodes === "object" && !Array.isArray(f.nodes) ? f.nodes : {},
-      walls: Array.isArray(f.walls) ? f.walls : [],
+      walls: Array.isArray(f.walls)
+        ? f.walls.map((w) => (w.build && !(w.build in WALL_BUILDS) ? { ...w, build: undefined } : w))
+        : [],
       rooms: Array.isArray(f.rooms) ? f.rooms : [],
       openings: Array.isArray(f.openings) ? f.openings : [],
       fixtures: Array.isArray(f.fixtures) ? f.fixtures : [],
@@ -866,6 +928,19 @@ export function restorePlan(persisted: unknown): PersistedPlan {
   const counterPreset: CounterPreset = {
     kind: ["base", "upper", "island"].includes(saved.counterPreset?.kind as string) ? saved.counterPreset!.kind : "base",
   };
+  const savedWall = saved.wallPreset;
+  const wallPreset: WallPreset = {
+    build: WALL_PRESET_ORDER.includes(savedWall?.build as WallBuild) ? savedWall!.build : "framed",
+    thicknessIn:
+      savedWall?.thicknessIn && typeof savedWall.thicknessIn === "object"
+        ? Object.fromEntries(
+            Object.entries(savedWall.thicknessIn).filter(
+              ([b, t]) => b in WALL_BUILDS && WALL_BUILDS[b as WallBuild].thicknessesIn.includes(t as number)
+            )
+          )
+        : {},
+    column: COLUMN_KINDS.includes(savedWall?.column as FixtureKind) ? savedWall!.column : "post",
+  };
   const ignoredIssues = Array.isArray(saved.ignoredIssues) ? saved.ignoredIssues.filter((x) => typeof x === "string") : [];
   const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
   const zoom = typeof saved.zoom === "number" && Number.isFinite(saved.zoom) ? saved.zoom : blank.zoom;
@@ -881,6 +956,7 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     openingPresets,
     fixturePreset,
     counterPreset,
+    wallPreset,
     showNorthArrow: bool(saved.showNorthArrow, true),
     ignoredIssues,
     showIssueMarkers: bool(saved.showIssueMarkers, true),

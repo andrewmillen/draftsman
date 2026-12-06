@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import { Group, Line, Shape } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
-import { BLUE_PENCIL, GRAPHITE, INK, LETTER_SPACING_EM, PAPER, drawInkLine } from "@/lib/drafting";
+import { BLUE_PENCIL, GRAPHITE, INK, LETTER_SPACING_EM, PAPER, POCHE, drawInkLine, stipplePolygons } from "@/lib/drafting";
 import type { Fixture, Floor, Point } from "@/lib/types";
 import { fixtureCorners, fixturePoint, fixtureType, sinkCount } from "@/lib/fixtures";
 import { PIXELS_PER_FOOT, screenToWorld, worldToScreen } from "@/lib/units";
@@ -494,6 +494,35 @@ export function drawFixture(ctx: CanvasRenderingContext2D, f: Fixture, { toScree
       box(-seat / 2, D - 7 * IN, seat / 2, D - 7 * IN + seat, "chair", { width: fine, color: light });
       line([-seat / 2 + 1.5 * IN, D - 7 * IN + seat - 2 * IN], [seat / 2 - 1.5 * IN, D - 7 * IN + seat - 2 * IN], light, fine, "rail");
       box(-W, -D, W, D, "k");
+      break;
+    }
+    case "post": {
+      // Wood in section: the post's outline with a cross through it.
+      box(-W, -D, W, D, "p");
+      line([-W, -D], [W, D], ink, fine, "x1");
+      line([W, -D], [-W, D], ink, fine, "x2");
+      break;
+    }
+    case "steel-column": {
+      // Steel in section: solid.
+      path(ellipse(0, 0, W, D, 28), ink, fine, color ?? INK);
+      break;
+    }
+    case "concrete-column":
+    case "round-column": {
+      // Concrete in section: toned and stippled, then outlined.
+      const outline: Local[] =
+        f.kind === "round-column" ? ellipse(0, 0, W, D, 40) : [[-W, -D], [W, -D], [W, D], [-W, D]];
+      const screen = outline.map(([u, v]) => at(u, v));
+      ctx.save();
+      ctx.fillStyle = POCHE;
+      ctx.beginPath();
+      screen.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      stipplePolygons(ctx, [screen], at(0, 0), light, 5);
+      path(outline, ink, heavy);
       break;
     }
     case "shower": {

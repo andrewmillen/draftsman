@@ -198,3 +198,67 @@ export function fillPolygon(ctx: CanvasRenderingContext2D, points: Point[], colo
   ctx.fill();
   ctx.restore();
 }
+
+/** A repeatable number in [0, 1) for a grid cell, so stippling comes out the same every frame. */
+function cellNoise(x: number, y: number, salt: number): number {
+  const v = Math.sin(x * 127.1 + y * 311.7 + salt * 74.7) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+/**
+ * Concrete as it's drawn in section: a stipple of dots with the odd little triangle of
+ * aggregate, clipped to the given screen polygons. `anchor` pins the pattern to the drawing so
+ * it doesn't swim as you pan.
+ */
+export function stipplePolygons(ctx: CanvasRenderingContext2D, polygons: Point[][], anchor: Point, color: string, cell = 6) {
+  if (polygons.length === 0) return;
+  ctx.save();
+  ctx.beginPath();
+  for (const poly of polygons) {
+    ctx.moveTo(poly[0].x, poly[0].y);
+    for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+    ctx.closePath();
+  }
+  ctx.clip();
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 0.6;
+  ctx.globalAlpha *= 0.75;
+  const dots = new Path2D();
+  const stones = new Path2D();
+  for (const poly of polygons) {
+    const xs = poly.map((p) => p.x);
+    const ys = poly.map((p) => p.y);
+    const gx0 = Math.floor((Math.min(...xs) - anchor.x) / cell) - 1;
+    const gx1 = Math.ceil((Math.max(...xs) - anchor.x) / cell);
+    const gy0 = Math.floor((Math.min(...ys) - anchor.y) / cell) - 1;
+    const gy1 = Math.ceil((Math.max(...ys) - anchor.y) / cell);
+    if ((gx1 - gx0) * (gy1 - gy0) > 60000) continue; // absurdly large on screen: skip the texture
+    for (let gx = gx0; gx <= gx1; gx++) {
+      for (let gy = gy0; gy <= gy1; gy++) {
+        const kind = cellNoise(gx, gy, 1);
+        const x = anchor.x + (gx + cellNoise(gx, gy, 2)) * cell;
+        const y = anchor.y + (gy + cellNoise(gx, gy, 3)) * cell;
+        if (kind < 0.1) {
+          // A stone: a small triangle at a random turn.
+          const r = 1.6 + cellNoise(gx, gy, 4) * 1.2;
+          const t = cellNoise(gx, gy, 5) * Math.PI * 2;
+          for (let k = 0; k < 3; k++) {
+            const a = t + (k * Math.PI * 2) / 3;
+            const px = x + Math.cos(a) * r;
+            const py = y + Math.sin(a) * r;
+            if (k === 0) stones.moveTo(px, py);
+            else stones.lineTo(px, py);
+          }
+          stones.closePath();
+        } else if (kind < 0.7) {
+          dots.moveTo(x + 0.55, y);
+          dots.arc(x, y, 0.55, 0, Math.PI * 2);
+        }
+      }
+    }
+  }
+  ctx.fill(dots);
+  ctx.stroke(stones);
+  ctx.restore();
+}

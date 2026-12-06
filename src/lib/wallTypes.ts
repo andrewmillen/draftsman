@@ -1,4 +1,4 @@
-import type { Floor, Point, Wall, WallType } from "./types";
+import type { Floor, Point, Wall, WallBuild, WallType } from "./types";
 import { distance, pointInPolygon } from "./geometry";
 
 /**
@@ -17,6 +17,77 @@ export const WALL_TYPES: Record<WallType, { label: string; thickness: number; bu
     build: '2x4 studs with drywall both sides: 4 1/2". Use 2x6 where a wall carries plumbing.',
   },
 };
+
+/**
+ * What a wall can be built of. Framed walls are exterior or interior (worked out from the rooms
+ * around them) and that sets their thickness; the others come in their own thicknesses.
+ */
+export const WALL_BUILDS: Record<
+  WallBuild,
+  { label: string; name: string; description: string; thicknessesIn: number[]; defaultIn: number }
+> = {
+  framed: {
+    label: "Framed",
+    name: "Wall",
+    description: 'Wood studs and drywall: 2x6 outside (6 1/2"), 2x4 inside (4 1/2"), worked out from the rooms around it.',
+    thicknessesIn: [6.5, 4.5],
+    defaultIn: 6.5,
+  },
+  concrete: {
+    label: "Concrete",
+    name: "Concrete wall",
+    description: "Poured concrete: foundation, basement and retaining walls. 8\" is usual for a basement; go thicker where it holds back more earth.",
+    thicknessesIn: [6, 8, 10, 12],
+    defaultIn: 8,
+  },
+  masonry: {
+    label: "Masonry",
+    name: "Masonry wall",
+    description: "Brick or concrete block. A single wythe of brick is 4\"; block is 8\" or 12\".",
+    thicknessesIn: [4, 8, 12],
+    defaultIn: 8,
+  },
+  half: {
+    label: "Half wall",
+    name: "Half wall",
+    description: "A pony wall, about 42\" high: at a stair, or between a kitchen and the room beside it. It stops below where a plan is cut, so it's drawn light and open.",
+    thicknessesIn: [4.5],
+    defaultIn: 4.5,
+  },
+  fence: {
+    label: "Fence",
+    name: "Fence",
+    description: "Boards on 4x4 posts, round a yard or a patio. Drawn as a line with its posts; it never makes a room.",
+    thicknessesIn: [4],
+    defaultIn: 4,
+  },
+};
+
+export const WALL_BUILD_ORDER: WallBuild[] = ["framed", "concrete", "masonry", "half", "fence"];
+
+/** What a wall is built of. */
+export function wallBuild(wall: Pick<Wall, "build">): WallBuild {
+  return wall.build && wall.build in WALL_BUILDS ? wall.build : "framed";
+}
+
+/**
+ * The thickness a wall should have: a framed wall's from its type; any other's as it is, if
+ * that's one its build comes in, else its build's usual one.
+ */
+export function wallThickness(wall: Pick<Wall, "build" | "thickness">, type: WallType): number {
+  const build = wallBuild(wall);
+  if (build === "framed") return WALL_TYPES[type].thickness;
+  const options = WALL_BUILDS[build].thicknessesIn;
+  return options.some((t) => Math.abs(t / 12 - wall.thickness) < 1e-6) ? wall.thickness : WALL_BUILDS[build].defaultIn / 12;
+}
+
+/** A wall's type and build in a few words: "Exterior 2x6", "Concrete 8\"". */
+export function wallLabel(wall: Pick<Wall, "build" | "thickness" | "type">): string {
+  const build = wallBuild(wall);
+  if (build === "framed") return wall.type === "interior" ? "Interior 2x4" : "Exterior 2x6";
+  if (build === "half" || build === "fence") return WALL_BUILDS[build].name;
+  return `${WALL_BUILDS[build].label} ${Math.round(wall.thickness * 12 * 2) / 2}"`;
+}
 
 /** How far past a wall's face to look for a room on each side. */
 const PROBE_FT = 0.25;
@@ -44,13 +115,13 @@ export function classifyWalls(floor: Floor): Floor {
   let changed = false;
   const walls = floor.walls.map((wall) => {
     if (wall.typeLocked && wall.type) {
-      const thickness = WALL_TYPES[wall.type].thickness;
+      const thickness = wallThickness(wall, wall.type);
       if (wall.thickness === thickness) return wall;
       changed = true;
       return { ...wall, thickness };
     }
     const type = classifyWall(wall, floor, roomPolygons);
-    const thickness = WALL_TYPES[type].thickness;
+    const thickness = wallThickness(wall, type);
     if (wall.type === type && wall.thickness === thickness) return wall;
     changed = true;
     return { ...wall, type, thickness };
