@@ -1,0 +1,136 @@
+import type { DoorStyle, Opening, WindowStyle } from "./types";
+
+/**
+ * Standard residential door and window sizes, and how they're written on plans.
+ *
+ * Doors are named by a four-digit code, width then height, each as feet and inches: a "2868"
+ * is 2'-8" wide by 6'-8" tall. That's how they're tagged on construction drawings and ordered
+ * from a supplier.
+ */
+
+export const DOOR_STYLES: { id: DoorStyle; label: string; description: string }[] = [
+  { id: "single", label: "Single", description: "One hinged leaf. The everyday interior door." },
+  { id: "double", label: "Double", description: "Two leaves meeting in the middle, for wide openings and closets." },
+  { id: "french", label: "French", description: "A glazed pair, usually opening onto a patio or between living spaces." },
+  { id: "pocket", label: "Pocket", description: "Slides into the wall. Saves swing space in tight rooms, but needs clear wall beside it." },
+  { id: "opening", label: "Opening", description: "No door: a cased opening or archway, to join rooms while keeping them distinct." },
+];
+
+export const WINDOW_STYLES: { id: WindowStyle; label: string; description: string }[] = [
+  { id: "double-hung", label: "Double-hung", description: "Two sashes that slide up and down past each other. The classic house window." },
+  { id: "sliding", label: "Sliding", description: "Sashes slide sideways past each other. Simple and affordable, and suits wide, low openings." },
+  { id: "casement", label: "Casement", description: "Hinged at the side and cranked outward, like a small door. Opens fully and seals tight, so it makes a good egress window." },
+  { id: "fixed", label: "Fixed", description: "Doesn't open: a picture window. The most glass and view for the money, but no fresh air." },
+  { id: "bay", label: "Bay", description: "Three windows angled out from the wall, widening the room inside and adding a bench or sill seat." },
+];
+
+export function windowStyleLabel(style: WindowStyle | undefined): string {
+  return WINDOW_STYLES.find((s) => s.id === (style ?? "double-hung"))?.label ?? "Double-hung";
+}
+
+/** The next type along, for tapping the tool's key again to cycle through them. */
+function nextOf<T extends string>(list: { id: T }[], current: T | undefined): T {
+  const i = list.findIndex((s) => s.id === current);
+  return list[(i + 1) % list.length].id;
+}
+export const nextDoorStyle = (style: DoorStyle | undefined) => nextOf(DOOR_STYLES, style ?? "single");
+export const nextWindowStyle = (style: WindowStyle | undefined) => nextOf(WINDOW_STYLES, style ?? "double-hung");
+
+/** Casement sashes top out around 3' wide; wider openings get a pair, hinged at each side. */
+export const CASEMENT_PAIR_MIN_IN = 48;
+
+/** Widths (inches) for single-leaf doors. 32" is the usual interior door; 36" for entries and accessibility. */
+export const SINGLE_DOOR_WIDTHS_IN = [24, 28, 30, 32, 36];
+/** Widths (inches) for pairs of doors. */
+export const PAIR_DOOR_WIDTHS_IN = [48, 60, 72];
+/** Widths (inches) for cased openings and archways, which run wider than doors. */
+export const OPENING_WIDTHS_IN = [30, 36, 48, 60, 72, 96];
+/** Standard residential door height: 6'-8". */
+export const DOOR_HEIGHT_IN = 80;
+
+export const WINDOW_WIDTHS_IN = [24, 30, 36, 48, 60, 72];
+/** Bay windows read as cramped below this; standard widths run wider than a flat window's. */
+export const BAY_WINDOW_WIDTHS_IN = [48, 60, 72, 96];
+
+export const DEFAULT_DOOR_WIDTH_IN = 32;
+export const DEFAULT_WINDOW_WIDTH_IN = 36;
+
+export function windowWidthOptions(style: WindowStyle | undefined): number[] {
+  return style === "bay" ? BAY_WINDOW_WIDTHS_IN : WINDOW_WIDTHS_IN;
+}
+
+/** The closest standard width for a window style, e.g. when switching a 36" fixed window to a bay. */
+export function nearestStandardWindowWidth(style: WindowStyle | undefined, currentIn: number): number {
+  const options = windowWidthOptions(style);
+  return options.reduce((best, w) => (Math.abs(w - currentIn) < Math.abs(best - currentIn) ? w : best));
+}
+
+/** Each side wall's length (on its centerline), as a share of the bay's width along the wall. */
+const BAY_SIDE_FRACTION = 0.35;
+/** The side units splay from the wall at 45°, the usual angled bay. */
+export const BAY_SPLAY = Math.PI / 4;
+
+/** The length (feet) of each of a bay's side units, along its face. The center unit takes the rest. */
+export function baySideLength(width: number): number {
+  return width * BAY_SIDE_FRACTION;
+}
+
+/** How far (feet) a bay window's center unit projects beyond the wall's outward face. */
+export function bayDepth(width: number): number {
+  return baySideLength(width) * Math.sin(BAY_SPLAY);
+}
+
+export function isPairStyle(style: DoorStyle | undefined): boolean {
+  return style === "double" || style === "french";
+}
+
+export function doorWidthOptions(style: DoorStyle | undefined): number[] {
+  if (style === "opening") return OPENING_WIDTHS_IN;
+  return isPairStyle(style) ? PAIR_DOOR_WIDTHS_IN : SINGLE_DOOR_WIDTHS_IN;
+}
+
+/** Whether a door style has a leaf that swings out into the room. */
+export function swings(style: DoorStyle | undefined): boolean {
+  return style !== "pocket" && style !== "opening";
+}
+
+/** Whether a door or window has a casement-style pair of leaves, hinged at both jambs. */
+export function isPair(opening: Pick<Opening, "kind" | "style" | "windowStyle" | "width">): boolean {
+  if (opening.kind === "door") return isPairStyle(opening.style);
+  return opening.windowStyle === "casement" && opening.width * 12 >= CASEMENT_PAIR_MIN_IN - 1e-6;
+}
+
+/**
+ * How far (feet) a door's leaf, or a casement window's sash, sweeps out from the wall when it
+ * opens, or a bay window's center lite projects. Zero for anything that doesn't swing or project.
+ */
+export function swingReach(opening: Pick<Opening, "kind" | "style" | "windowStyle" | "width">): number {
+  if (opening.kind === "window" && opening.windowStyle === "bay") return bayDepth(opening.width);
+  const swingsOpen = opening.kind === "door" ? swings(opening.style) : opening.windowStyle === "casement";
+  if (!swingsOpen) return 0;
+  return isPair(opening) ? opening.width / 2 : opening.width;
+}
+
+/** The closest standard width for a style, e.g. when switching a 32" single door to a pair. */
+export function nearestStandardWidth(style: DoorStyle | undefined, currentIn: number): number {
+  const options = doorWidthOptions(style);
+  if (isPairStyle(style) && currentIn < 48) return 60;
+  // A cased opening narrower than a 36" door reads as a missing door, not a passage.
+  if (style === "opening" && currentIn < 36) return 36;
+  return options.reduce((best, w) => (Math.abs(w - currentIn) < Math.abs(best - currentIn) ? w : best));
+}
+
+/** Two-digit feet+inches, as used in trade codes: 32" -> "28", 80" -> "68", 120" -> "100". */
+function tradeDigits(inches: number): string {
+  const rounded = Math.round(inches);
+  return `${Math.floor(rounded / 12)}${rounded % 12}`;
+}
+
+/** The trade code for a door, e.g. 32" x 80" -> "2868". */
+export function doorCode(widthIn: number, heightIn = DOOR_HEIGHT_IN): string {
+  return `${tradeDigits(widthIn)}${tradeDigits(heightIn)}`;
+}
+
+export function openingWidthInches(opening: Opening): number {
+  return Math.round(opening.width * 12);
+}

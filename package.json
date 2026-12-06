@@ -9,9 +9,13 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "konva": "^10.3.1",
+    "nanoid": "^5.1.16",
     "next": "16.3.1",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "react-konva": "^19.2.5",
+    "zustand": "^5.0.15"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",

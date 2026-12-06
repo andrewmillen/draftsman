@@ -1,0 +1,1504 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Layer, Rect, Shape, Stage, Text } from "react-konva";
+import type { KonvaEventObject } from "konva/lib/Node";
+import type Konva from "konva";
+import { usePlanStore, useActiveFloor, useFloorBelow } from "@/lib/store";
+import type { Opening, Point, Tool } from "@/lib/types";
+import { PIXELS_PER_FOOT, formatFeetInches, screenToWorld, worldToScreen } from "@/lib/units";
+import {
+  constrainToAxis,
+  distance,
+  resolveSnap,
+  snapToGrid,
+  wallPolygon,
+  type SnapTarget,
+} from "@/lib/geometry";
+import DimensionLayer, { DimensionHits, dimensionRuns, type DimensionRun } from "./DimensionLayer";
+import DimensionEditor from "./DimensionEditor";
+import GridLayer from "./GridLayer";
+import OpeningLayer from "./OpeningLayer";
+import RoomLayer, { RoomHighlight, roomLabelAnchor } from "./RoomLayer";
+import RoomMenu from "./RoomMenu";
+import { measureRoom, roomAt } from "@/lib/rooms";
+import { WALL_TYPES } from "@/lib/wallTypes";
+import ScaleLegend from "./ScaleLegend";
+import NorthArrow from "./NorthArrow";
+import { useSheetStore } from "@/lib/sheet";
+import FloorLayer from "./FloorLayer";
+import SelectionBar from "./SelectionBar";
+import { boxFrom, combine, itemAt, itemsInBox } from "@/lib/selection";
+import { EMPTY_SELECTION, type OpeningPatch } from "@/lib/store";
+import {
+  doorWidthOptions,
+  nearestStandardWidth,
+  nextDoorStyle,
+  nearestStandardWindowWidth,
+  nextWindowStyle,
+  openingWidthInches,
+  swingReach,
+  windowWidthOptions,
+  swings,
+  windowStyleLabel,
+} from "@/lib/catalog";
+import SpacingGuides from "./SpacingGuides";
+import IssueLayer from "./IssueLayer";
+import { checkFloor, issuesFor } from "@/lib/checks";
+import { NO_GUIDES, evenlySpaced, snapOpeningOffset, type OpeningGuides } from "@/lib/openingSnap";
+import WallToolbar from "./WallToolbar";
+import SmartGuides from "./SmartGuides";
+import { alignOffset, alignPoint, type AlignGuide } from "@/lib/alignment";
+import ZoomControls from "./ZoomControls";
+import { BulbIcon } from "../ui/Icons";
+import WallLayer from "./WallLayer";
+import OpeningMenu, { canFlip, flipPart } from "./OpeningMenu";
+import { OpeningGhost, openingFrame } from "./OpeningLayer";
+import { clampOpeningOffset, isOverOpening, placeOpening, type OpeningPlacement } from "@/lib/openingPlacement";
+import WallShape from "./WallShape";
+import { useHandFont } from "./useHandFont";
+import { BLUE_PENCIL, BLUE_PENCIL_FILL, INK, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
+
+const PAN_DRAG_THRESHOLD_PX = 4;
+const WHEEL_ZOOM_INTENSITY = 0.002;
+/** How close (screen px) the cursor must be to a corner or wall to snap to it, at any zoom. */
+const SNAP_TOLERANCE_PX = 10;
+
+/** One line of guidance for whatever you're doing right now, so shortcuts are discoverable. */
+/** The kind of the selected door or window, if one is selected (read fresh from the store). */
+function selectedOpeningKind(): "door" | "window" | null {
+  const state = usePlanStore.getState();
+  if (!state.selectedOpeningId) return null;
+  const floor = state.floors.find((f) => f.id === state.activeFloorId);
+  return floor?.openings.find((o) => o.id === state.selectedOpeningId)?.kind ?? null;
+}
+
+function contextualHint({
+  tool,
+  drafting,
+  selectedWall,
+  selectedOpening,
+  selectedSwings,
+  selectedRoom,
+  hasWalls,
+  wallsLocked,
+  multiCount,
+  placing,
+  placingSwings,
+  blocked,
+}: {
+  tool: Tool;
+  drafting: boolean;
+  selectedWall: boolean;
+  selectedOpening: "door" | "window" | null;
+  /** Whether the selected door or window swings (and so can be flipped). */
+  selectedSwings: boolean;
+  selectedRoom: boolean;
+  hasWalls: boolean;
+  wallsLocked: boolean;
+  /** How many things the Multi-select tool has picked. */
+  multiCount: number;
+  /** What the Door or Window tool will place, e.g. "2'-8\" single door". */
+  placing: string;
+  /** Whether the door about to be placed has a swing (pocket doors and openings don't). */
+  placingSwings: boolean;
+  /** Why the opening under the cursor can't be placed, with the width it needs. */
+  blocked: { reason: "overlap" | "too-short"; width: number } | null;
+}): string {
+  if (blocked?.reason === "overlap") return `Not enough room here · It would overlap the opening next to it`;
+  if (blocked?.reason === "too-short")
+    return `This wall is too short for a ${formatFeetInches(blocked.width)} ${tool === "door" ? "door" : "window"}`;
+  if (wallsLocked && (tool === "wall" || tool === "door" || tool === "window"))
+    return "Walls are locked · Unlock them under View → Layers to draw";
+  switch (tool) {
+    case "wall":
+      return drafting
+        ? "Click to place the next corner · Hold Shift for 90° · Close a loop to make a room · Esc to stop"
+        : "Click to start a wall · Snaps to corners, along walls, and to 15° angles";
+    case "door":
+      if (selectedOpening === "door")
+        return "D for the next type, Tab for the next width · Drag to slide · Click another wall to add another door";
+      return hasWalls
+        ? `Click a wall to add a ${placing}${placingSwings ? " · Swings toward your cursor's side" : ""} · Snaps to even spacing, ⌥ for free`
+        : "Draw some walls first (W)";
+    case "window":
+      if (selectedOpening === "window")
+        return "S for the next type, Tab for the next width · Drag to slide · Click another wall to add another window";
+      return hasWalls ? `Click a wall to add a ${placing} · Snaps to center and even spacing, ⌥ for free` : "Draw some walls first (W)";
+    case "multiselect":
+      if (wallsLocked) return "Walls are locked · Unlock them under View → Layers to select them";
+      if (multiCount > 0) return "Delete or X removes them · Shift-drag or Shift-click to add more · Esc to clear";
+      return "Drag right to pick what's wholly inside · Drag left to pick anything it touches · ⌘A for everything";
+    case "select":
+      if (selectedOpening === "door")
+        return selectedSwings
+          ? "D for the next type, Tab for the next width · Drag to slide it · ⇧H / ⇧V flip it"
+          : "D for the next type, Tab for the next width · Drag to slide it, ⌥ for free";
+      if (selectedOpening === "window")
+        return selectedSwings
+          ? "S for the next type, Tab for the next width · Drag to slide it · ⇧H / ⇧V flip it"
+          : "S for the next type, Tab for the next width · Drag to slide it, ⌥ for free";
+      if (selectedRoom) return "Name the room and pick its floor · Enter to finish · Click another room to edit it";
+      if (selectedWall) return "Drag to move · Drag an end to reshape · Hold Shift to keep it square · Delete or X removes";
+      if (wallsLocked) return "Walls are locked · Click a room to name it and pick its floor";
+      return "Click a wall, door or window to edit it · Click a room to name it · Click a dimension to type it · Drag the background or hold Space to pan";
+  }
+}
+
+function HintBar({ text }: { text: string }) {
+  return (
+    <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 select-none items-center gap-2 whitespace-nowrap rounded-full bg-white/95 py-1.5 pl-2 pr-3.5 text-xs font-medium text-slate-600 shadow-float">
+      <span className="grid h-5 w-5 place-items-center rounded-full bg-amber-100 text-amber-600">
+        <BulbIcon size={13} strokeWidth={2} />
+      </span>
+      {text}
+    </div>
+  );
+}
+
+function drawCrosshair(ctx: CanvasRenderingContext2D, c: Point) {
+  ctx.save();
+  ctx.strokeStyle = BLUE_PENCIL;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(c.x - 7, c.y);
+  ctx.lineTo(c.x + 7, c.y);
+  ctx.moveTo(c.x, c.y - 7);
+  ctx.lineTo(c.x, c.y + 7);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export default function PlanCanvas() {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+
+  const tool = usePlanStore((s) => s.tool);
+  const setTool = usePlanStore((s) => s.setTool);
+  const showGrid = usePlanStore((s) => s.showGrid);
+  const gridSize = usePlanStore((s) => s.gridSize);
+  const showFloorBelow = usePlanStore((s) => s.showFloorBelow);
+  const layers = usePlanStore((s) => s.layers);
+  const setLayer = usePlanStore((s) => s.setLayer);
+  const setRoomFloor = usePlanStore((s) => s.setRoomFloor);
+  const showDimensions = layers.dimensions.visible;
+  const wallsLocked = layers.walls.locked;
+  // Drawing and editing walls (and their doors and windows) is off while the walls layer is locked.
+  const drawingTool = tool === "wall" || tool === "door" || tool === "window";
+  const canEditWalls = !wallsLocked;
+  const showNorthArrow = usePlanStore((s) => s.showNorthArrow);
+  // The sheet's colors are swapped in place (see sheet.ts); remounting the stage redraws it all.
+  const sheetStyle = useSheetStore((s) => s.style);
+  const zoom = usePlanStore((s) => s.zoom);
+  const pan = usePlanStore((s) => s.pan);
+  const setZoom = usePlanStore((s) => s.setZoom);
+  const setPan = usePlanStore((s) => s.setPan);
+  const moveNode = usePlanStore((s) => s.moveNode);
+  const moveNodes = usePlanStore((s) => s.moveNodes);
+  const placeWall = usePlanStore((s) => s.placeWall);
+  const deleteWall = usePlanStore((s) => s.deleteWall);
+  const setWallType = usePlanStore((s) => s.setWallType);
+  const joinCorner = usePlanStore((s) => s.joinCorner);
+  const stretchPlan = usePlanStore((s) => s.stretchPlan);
+  // True while a wall or one of its corners is being dragged.
+  const [wallGesture, setWallGesture] = useState(false);
+  const addOpening = usePlanStore((s) => s.addOpening);
+  const moveOpening = usePlanStore((s) => s.moveOpening);
+  const deleteOpening = usePlanStore((s) => s.deleteOpening);
+  const flipDoor = usePlanStore((s) => s.flipDoor);
+  const selectedWallId = usePlanStore((s) => s.selectedWallId);
+  const selectedOpeningId = usePlanStore((s) => s.selectedOpeningId);
+  const selectWall = usePlanStore((s) => s.selectWall);
+  const selectOpening = usePlanStore((s) => s.selectOpening);
+  const selectedRoomId = usePlanStore((s) => s.selectedRoomId);
+  const selectRoom = usePlanStore((s) => s.selectRoom);
+  const renameRoom = usePlanStore((s) => s.renameRoom);
+  const undo = usePlanStore((s) => s.undo);
+  const redo = usePlanStore((s) => s.redo);
+  const beginBatch = usePlanStore((s) => s.beginBatch);
+  const endBatch = usePlanStore((s) => s.endBatch);
+  const transact = usePlanStore((s) => s.transact);
+  const multiSelection = usePlanStore((s) => s.multiSelection);
+  const openingPresets = usePlanStore((s) => s.openingPresets);
+  const ignoredIssues = usePlanStore((s) => s.ignoredIssues);
+  const setMultiSelection = usePlanStore((s) => s.setMultiSelection);
+  const deleteSelection = usePlanStore((s) => s.deleteSelection);
+
+  const font = useHandFont();
+  const activeFloor = useActiveFloor();
+  const floorBelow = useFloorBelow();
+
+  // Where the wall being drawn starts, and where the cursor would put its other end (or, before
+  // drawing starts, where the first click would land). Both are fully snapped targets.
+  const [chainStart, setChainStart] = useState<SnapTarget | null>(null);
+  const [hoverTarget, setHoverTarget] = useState<SnapTarget | null>(null);
+  // With the Door or Window tool: where one would go if you clicked now.
+  // Where the cursor is while placing a door or window (screen px), and whether ⌥ is held. The
+  // preview is worked out from this on every render, so it updates the moment anything it
+  // depends on changes (a new type or width from the keyboard, ⌥, an undo), not just on a move.
+  const [placementPointer, setPlacementPointer] = useState<{ pointer: Point; free: boolean } | null>(null);
+  const drafting = chainStart !== null;
+
+  const [isPanning, setIsPanning] = useState(false);
+  // Holding Space pans from any tool, as in most drawing apps.
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  // The Multi-select tool's selection box (screen px), and whether Shift adds to what's picked.
+  const [marquee, setMarquee] = useState<{ start: Point; end: Point; additive: boolean } | null>(null);
+  const isPanningRef = useRef(false);
+  const panStartRef = useRef<Point>({ x: 0, y: 0 });
+  const panOriginRef = useRef<Point>({ x: 0, y: 0 });
+
+  const mouseDownRef = useRef<{ pos: Point; targetIsEmpty: boolean } | null>(null);
+  const draggedRef = useRef(false);
+
+  function beginPan(from: Point) {
+    isPanningRef.current = true;
+    setIsPanning(true);
+    panStartRef.current = from;
+    panOriginRef.current = pan;
+  }
+
+  function endPan() {
+    isPanningRef.current = false;
+    setIsPanning(false);
+  }
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) {
+        setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  /** The opening with its position on its wall, for the menu and flip shortcuts. */
+  const openingWithFrame = useCallback(
+    (id: string) => {
+      const opening = activeFloor.openings.find((o) => o.id === id);
+      const wall = opening && activeFloor.walls.find((w) => w.id === opening.wallId);
+      const start = wall && activeFloor.nodes[wall.startNodeId]?.point;
+      const end = wall && activeFloor.nodes[wall.endNodeId]?.point;
+      if (!opening || !wall || !start || !end) return null;
+      return { opening, wall, frame: openingFrame(opening, start, end) };
+    },
+    [activeFloor]
+  );
+
+  function openingPlacementAt(pointer: Point, kind: "door" | "window", free = false): OpeningPlacement | null {
+    return placeOpening(
+      activeFloor,
+      kind,
+      screenToWorld(pointer, zoom, pan),
+      SNAP_TOLERANCE_PX / (PIXELS_PER_FOOT * zoom),
+      free,
+      kind === "door"
+        ? openingPresets.door
+        : { widthIn: openingPresets.window.widthIn, windowStyle: openingPresets.window.style }
+    );
+  }
+
+  // Spacing guides while a door or window is slid along its wall.
+  const [openingGuides, setOpeningGuides] = useState<OpeningGuides>(NO_GUIDES);
+
+  /** Slides an opening, settling it where the spacing comes out even (unless ⌥ is held). */
+  function slideOpening(id: string, offset: number, free: boolean) {
+    const opening = activeFloor.openings.find((o) => o.id === id);
+    if (!opening) return;
+    const snap = snapOpeningOffset(activeFloor, opening.wallId, opening.width, offset, {
+      tolerance: snapTolerance,
+      excludeId: id,
+      free,
+    });
+    setOpeningGuides(snap.guides);
+    const wall = activeFloor.walls.find((w) => w.id === opening.wallId);
+    const a = wall && activeFloor.nodes[wall.startNodeId]?.point;
+    const b = wall && activeFloor.nodes[wall.endNodeId]?.point;
+    moveOpening(id, a && b ? clampOpeningOffset(snap.offset, opening.width, distance(a, b)) : snap.offset);
+  }
+
+  /** Spaces every door and window on a wall evenly (one alone is centered), as one undo step. */
+  function spaceEvenly(wallId: string) {
+    const offsets = evenlySpaced(activeFloor, wallId);
+    if (!offsets) return;
+    transact(() => {
+      for (const [id, offset] of Object.entries(offsets)) moveOpening(id, offset);
+    });
+  }
+
+  /** Where a dragged corner lands: Shift keeps its wall square to the corner at the other end. */
+  // Smart guides for the corner or wall being dragged.
+  const [dragGuides, setDragGuides] = useState<AlignGuide[]>([]);
+  const snapTolerance = SNAP_TOLERANCE_PX / (PIXELS_PER_FOOT * zoom);
+
+  // Dimensions: the run under the pointer, and the one being edited.
+  const [hoveredRun, setHoveredRun] = useState<string | null>(null);
+  const [editingRun, setEditingRun] = useState<DimensionRun | null>(null);
+
+  /**
+   * Sets a dimension run to `length` by stretching the plan: everything past a cut just inside
+   * the run's far end (right, or down) slides over, so only that run changes.
+   */
+  function applyDimension(run: DimensionRun, length: number) {
+    const axis = run.side === "top" || run.side === "bottom" ? "x" : "y";
+    const maxThickness = Math.max(0, ...activeFloor.walls.map((w) => w.thickness));
+    // Cut just short of the far end's corner (corners sit half a wall in from an outside face),
+    // but never in the near half, so the near end stays put.
+    const cut = Math.max((run.a + run.b) / 2, run.b - maxThickness / 2 - 1 / 24);
+    stretchPlan(axis, cut, length - (run.b - run.a));
+  }
+
+  // What a dragged corner will join when it's let go: another corner, or a wall (making a T).
+  type JoinTarget = { nodeId: string; point: Point } | { wallId: string; point: Point };
+  const [joinTarget, setJoinTarget] = useState<JoinTarget | null>(null);
+  const joinRef = useRef<{ nodeId: string; target: JoinTarget | null } | null>(null);
+
+  /** A corner or wall the dragged corner `nodeId` is close enough to join, if any. */
+  function findJoinTarget(point: Point, nodeId: string, axis: { origin: Point; horizontal: boolean } | null): JoinTarget | null {
+    const attached = activeFloor.walls.filter((w) => w.startNodeId === nodeId || w.endNodeId === nodeId);
+    const neighbors = new Set(attached.flatMap((w) => [w.startNodeId, w.endNodeId]));
+    const onAxis = (p: Point) =>
+      !axis || (axis.horizontal ? Math.abs(p.y - axis.origin.y) < 1e-6 : Math.abs(p.x - axis.origin.x) < 1e-6);
+
+    let bestNode: { nodeId: string; point: Point; d: number } | null = null;
+    for (const node of Object.values(activeFloor.nodes)) {
+      if (neighbors.has(node.id) || !onAxis(node.point)) continue;
+      const d = distance(node.point, point);
+      if (d < snapTolerance && (!bestNode || d < bestNode.d)) bestNode = { nodeId: node.id, point: node.point, d };
+    }
+    if (bestNode) return { nodeId: bestNode.nodeId, point: bestNode.point };
+    if (axis) return null; // with Shift, only corners that are square to the wall
+
+    let bestWall: { wallId: string; point: Point; d: number } | null = null;
+    for (const wall of activeFloor.walls) {
+      if (wall.startNodeId === nodeId || wall.endNodeId === nodeId) continue;
+      const a = activeFloor.nodes[wall.startNodeId]?.point;
+      const b = activeFloor.nodes[wall.endNodeId]?.point;
+      if (!a || !b) continue;
+      const len = distance(a, b);
+      const along = Math.max(0, Math.min(len, ((point.x - a.x) * (b.x - a.x) + (point.y - a.y) * (b.y - a.y)) / (len || 1)));
+      if (along <= snapTolerance || along >= len - snapTolerance) continue;
+      const inOpening = activeFloor.openings.some(
+        (o) => o.wallId === wall.id && Math.abs(along - o.offset) < o.width / 2 + wall.thickness / 2
+      );
+      if (inOpening) continue;
+      const onWall = { x: a.x + ((b.x - a.x) * along) / len, y: a.y + ((b.y - a.y) * along) / len };
+      const d = distance(onWall, point);
+      if (d < Math.max(snapTolerance, wall.thickness / 2) && (!bestWall || d < bestWall.d)) {
+        bestWall = { wallId: wall.id, point: onWall, d };
+      }
+    }
+    return bestWall ? { wallId: bestWall.wallId, point: bestWall.point } : null;
+  }
+
+  /**
+   * Where a dragged corner lands: onto a corner or wall it can join, else square to its wall with
+   * Shift, lined up with other corners.
+   */
+  function placeCorner(point: Point, otherEnd: Point, shift: boolean, nodeId: string): Point {
+    const grid = showGrid ? gridSize : undefined;
+    const exclude = new Set([nodeId]);
+    const locked = shift ? constrainToAxis(otherEnd, point, grid) : null;
+    const target = findJoinTarget(
+      locked ?? point,
+      nodeId,
+      locked ? { origin: otherEnd, horizontal: Math.abs(locked.y - otherEnd.y) < 1e-9 } : null
+    );
+    joinRef.current = { nodeId, target };
+    setJoinTarget(target);
+    if (target) {
+      setDragGuides([]);
+      return target.point;
+    }
+    const aligned = shift
+      ? alignPoint(constrainToAxis(otherEnd, point, grid), activeFloor, {
+          tolerance: snapTolerance,
+          exclude,
+          ray: { origin: otherEnd, through: constrainToAxis(otherEnd, point) },
+        })
+      : alignPoint(grid ? snapToGrid(point, grid) : point, activeFloor, { tolerance: snapTolerance, exclude });
+    setDragGuides(aligned.guides);
+    return aligned.point;
+  }
+
+  // Where a wall's corners were when a whole-wall drag began.
+  const wallDragOriginRef = useRef<{ start: Point; end: Point } | null>(null);
+
+  // The menu hides while an opening is being dragged, so it doesn't chase the cursor.
+  const [draggingOpening, setDraggingOpening] = useState(false);
+  const updateOpening = usePlanStore((s) => s.updateOpening);
+  const setDoorPreset = usePlanStore((s) => s.setDoorPreset);
+  const setWindowPreset = usePlanStore((s) => s.setWindowPreset);
+
+  /**
+   * Changes to a door or window while its tool is out also become what the next click places:
+   * restyle the door you just put in, and the next one matches.
+   */
+  function updateOpeningAndPreset(opening: Opening, patch: OpeningPatch) {
+    updateOpening(opening.id, patch);
+    if (usePlanStore.getState().tool !== opening.kind) return;
+    const widthIn = patch.width !== undefined ? Math.round(patch.width * 12) : undefined;
+    if (opening.kind === "door") {
+      setDoorPreset({ ...(patch.style && { style: patch.style }), ...(widthIn !== undefined && { widthIn }) });
+    } else {
+      setWindowPreset({ ...(patch.windowStyle && { style: patch.windowStyle }), ...(widthIn !== undefined && { widthIn }) });
+    }
+  }
+
+  /**
+   * Tab (Shift+Tab back) steps through the standard widths for the current type, wrapping
+   * around. It resizes the selected door or window, if there is one (skipping widths too wide
+   * for its wall), and while placing it also sets the width of the next one.
+   */
+  function cycleOpeningWidth(kind: "door" | "window", step: 1 | -1) {
+    const state = usePlanStore.getState();
+    const target = state.selectedOpeningId ? openingWithFrame(state.selectedOpeningId) : null;
+    const selected = target && target.opening.kind === kind ? target : null;
+    const placing = state.tool === kind;
+    if (!selected && !placing) return;
+    const preset = kind === "door" ? state.openingPresets.door : state.openingPresets.window;
+    const style = kind === "door" ? (selected ? selected.opening.style : state.openingPresets.door.style) : undefined;
+    const windowStyle = selected ? selected.opening.windowStyle : state.openingPresets.window.style;
+    const maxIn = selected ? Math.floor(selected.frame.wallLength * 12) : Infinity;
+    const options = (kind === "door" ? doorWidthOptions(style) : windowWidthOptions(windowStyle)).filter((w) => w <= maxIn);
+    if (options.length === 0) return;
+    const fromIn = selected ? openingWidthInches(selected.opening) : preset.widthIn;
+    // From a width that isn't on the list, step to the nearest one in that direction.
+    let i = options.indexOf(fromIn);
+    if (i === -1) {
+      const above = options.findIndex((w) => w > fromIn);
+      i = step === 1 ? (above === -1 ? 0 : above) : (above === -1 ? options.length : above) - 1;
+    } else {
+      i += step;
+    }
+    const widthIn = options[(i + options.length) % options.length];
+    if (placing && kind === "door") setDoorPreset({ widthIn, ...(style && { style }) });
+    else if (placing) setWindowPreset({ widthIn });
+    if (selected) {
+      const width = widthIn / 12;
+      updateOpening(selected.opening.id, {
+        width,
+        offset: clampOpeningOffset(selected.opening.offset, width, selected.frame.wallLength),
+      });
+    }
+  }
+
+  /**
+   * D (doors) or S (windows) steps the selected one to the next type. While placing, it also
+   * sets the type of the next one, so tapping the tool's key again cycles what you're placing.
+   */
+  function cycleOpeningType(kind: "door" | "window") {
+    const state = usePlanStore.getState();
+    const target = state.selectedOpeningId ? openingWithFrame(state.selectedOpeningId) : null;
+    const selected = target && target.opening.kind === kind ? target : null;
+    const placing = state.tool === kind;
+    if (!selected && !placing) return;
+    if (kind === "door") {
+      const current = selected ? selected.opening.style : state.openingPresets.door.style;
+      const style = nextDoorStyle(current);
+      const fromIn = selected ? openingWidthInches(selected.opening) : state.openingPresets.door.widthIn;
+      const widthIn = nearestStandardWidth(style, fromIn);
+      if (placing) setDoorPreset({ style, widthIn });
+      if (selected) {
+        const width = widthIn / 12;
+        updateOpening(selected.opening.id, {
+          style,
+          width,
+          offset: clampOpeningOffset(selected.opening.offset, width, selected.frame.wallLength),
+        });
+      }
+    } else {
+      const current = selected ? selected.opening.windowStyle : state.openingPresets.window.style;
+      const style = nextWindowStyle(current);
+      // Bays come in wider sizes than flat windows, so the width follows the type.
+      const fromIn = selected ? openingWidthInches(selected.opening) : state.openingPresets.window.widthIn;
+      const widthIn = nearestStandardWindowWidth(style, fromIn);
+      if (placing) setWindowPreset({ style, widthIn });
+      if (selected) {
+        const width = widthIn / 12;
+        updateOpening(selected.opening.id, {
+          windowStyle: style,
+          width,
+          offset: clampOpeningOffset(selected.opening.offset, width, selected.frame.wallLength),
+        });
+      }
+    }
+  }
+
+
+  const endChain = useCallback(() => {
+    setChainStart(null);
+  }, []);
+
+  function snapAt(pointer: Point, origin: SnapTarget | null, orthogonal = false): SnapTarget {
+    return resolveSnap(screenToWorld(pointer, zoom, pan), activeFloor, {
+      origin,
+      tolerance: SNAP_TOLERANCE_PX / (PIXELS_PER_FOOT * zoom),
+      gridEnabled: showGrid,
+      gridSize,
+      orthogonal,
+    });
+  }
+
+  // Pressing or releasing Shift while drawing re-snaps the preview straight away, without
+  // waiting for the mouse to move.
+  const lastPointerRef = useRef<Point | null>(null);
+  const resnapRef = useRef<(shift: boolean) => void>(() => {});
+  useEffect(() => {
+    resnapRef.current = (shift) => {
+      if (tool !== "wall" || !lastPointerRef.current) return;
+      setHoverTarget(snapAt(lastPointerRef.current, chainStart, shift));
+    };
+  });
+  useEffect(() => {
+    function onShift(e: KeyboardEvent) {
+      if (e.key === "Shift") resnapRef.current(e.type === "keydown");
+      // ⌥ frees a door or window from snapping: show that straight away too.
+      if (e.key === "Alt") setPlacementPointer((p) => p && { ...p, free: e.type === "keydown" });
+    }
+    window.addEventListener("keydown", onShift);
+    window.addEventListener("keyup", onShift);
+    return () => {
+      window.removeEventListener("keydown", onShift);
+      window.removeEventListener("keyup", onShift);
+    };
+  }, []);
+
+  // The keyboard handler is set up once, so it reaches the current zoom helpers through a ref.
+  const zoomActionsRef = useRef({ zoomBy, resetZoom, fitToPlan });
+  const cycleRef = useRef(cycleOpeningType);
+  const widthCycleRef = useRef(cycleOpeningWidth);
+  useEffect(() => {
+    zoomActionsRef.current = { zoomBy, resetZoom, fitToPlan };
+    cycleRef.current = cycleOpeningType;
+    widthCycleRef.current = cycleOpeningWidth;
+  });
+
+  // A plan opened without a saved view (a starter) is framed once the canvas has a size.
+  const fitPending = usePlanStore((s) => s.fitPending);
+  useEffect(() => {
+    if (!fitPending || size.width === 0) return;
+    zoomActionsRef.current.fitToPlan();
+    usePlanStore.getState().clearFitPending();
+  }, [fitPending, size.width]);
+
+  useEffect(() => {
+    const TOOL_SHORTCUTS: Record<string, Tool> = {
+      v: "select",
+      w: "wall",
+      d: "door",
+      s: "window",
+    };
+
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement;
+      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
+
+      const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+      if (mod && (key === "=" || key === "+" || key === "-" || key === "0")) {
+        e.preventDefault();
+        const z = zoomActionsRef.current;
+        if (key === "0") z.resetZoom();
+        else z.zoomBy(key === "-" ? 1 / 1.25 : 1.25);
+        return;
+      }
+      if (e.shiftKey && !mod && e.code === "Digit1") {
+        e.preventDefault();
+        zoomActionsRef.current.fitToPlan();
+        return;
+      }
+      if (mod && (key === "z" || key === "y")) {
+        e.preventDefault();
+        // An in-progress chain may start from a corner the undo/redo removes, so drop it.
+        endChain();
+        if (key === "y" || e.shiftKey) redo();
+        else undo();
+        return;
+      }
+
+      if (mod && key === "a") {
+        // Everything on this floor, ready to delete or (later) move.
+        e.preventDefault();
+        const floor = usePlanStore.getState();
+        const active = floor.floors.find((f) => f.id === floor.activeFloorId);
+        if (!active || floor.layers.walls.locked) return;
+        endChain();
+        setTool("multiselect");
+        setMultiSelection({ walls: active.walls.map((w) => w.id), openings: active.openings.map((o) => o.id) });
+        return;
+      }
+
+      if (e.key === "Tab" && !mod && !e.altKey) {
+        const current = usePlanStore.getState().tool;
+        const picked = selectedOpeningKind();
+        // While placing, or with a door or window selected, Tab steps the width instead of
+        // moving focus. Nothing is lost for keyboard users: the panels' choices are all on D/S/Tab.
+        const kind = current === "door" || current === "window" ? current : picked;
+        if (kind) {
+          e.preventDefault();
+          if (target !== document.body) target.blur?.();
+          widthCycleRef.current(kind, e.shiftKey ? -1 : 1);
+          return;
+        }
+      }
+
+      if (e.key === "Escape") {
+        endChain();
+        selectWall(null);
+      } else if (e.key === "Delete" || e.key === "Backspace" || (key === "x" && !mod && !e.altKey && !e.shiftKey)) {
+        // X too, so deleting stays under the left hand (⌘X is left alone).
+        const multi = usePlanStore.getState().multiSelection;
+        if (multi.walls.length + multi.openings.length > 0) {
+          e.preventDefault();
+          deleteSelection();
+        } else if (selectedWallId) {
+          e.preventDefault();
+          deleteWall(selectedWallId);
+        } else if (selectedOpeningId) {
+          e.preventDefault();
+          deleteOpening(selectedOpeningId);
+        }
+      } else if (e.shiftKey && !mod && (key === "h" || key === "v") && selectedOpeningId) {
+        // Flip horizontally / vertically, as in Figma. Mapped through the wall's direction so it
+        // matches what you see on screen.
+        e.preventDefault();
+        const target = openingWithFrame(selectedOpeningId);
+        if (target) {
+          const part = flipPart(key === "h" ? "horizontal" : "vertical", target.frame);
+          if (canFlip(part, target.opening)) flipDoor(selectedOpeningId, part);
+        }
+      } else if (e.shiftKey && !mod && !e.altKey && key === "v") {
+        // ⇧V: Multi-select (with a door or window selected, ⇧V flips it instead, above).
+        if (e.repeat || usePlanStore.getState().layers.walls.locked) return;
+        endChain();
+        setTool("multiselect");
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const shortcutTool = TOOL_SHORTCUTS[e.key.toLowerCase()];
+        if (shortcutTool) {
+          const current = usePlanStore.getState().tool;
+          // D/S again while placing cycles the type; with a door (D) or window (S) selected, it
+          // restyles that one instead of switching tools. (Esc first to switch.)
+          if (
+            (shortcutTool === "door" || shortcutTool === "window") &&
+            (current === shortcutTool || selectedOpeningKind() === shortcutTool)
+          ) {
+            if (!e.repeat) cycleRef.current(shortcutTool);
+            return;
+          }
+          endChain();
+          setTool(shortcutTool);
+          // Switching by keyboard with the cursor already on the drawing: preview right there.
+          if ((shortcutTool === "door" || shortcutTool === "window") && lastPointerRef.current) {
+            setPlacementPointer({ pointer: lastPointerRef.current, free: false });
+          }
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [endChain, selectWall, selectedWallId, deleteWall, selectedOpeningId, deleteOpening, setTool, undo, redo, flipDoor, openingWithFrame, setMultiSelection, deleteSelection]);
+
+  // Hold Space to pan.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.code !== "Space") return;
+      const target = e.target as HTMLElement;
+      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "BUTTON") return;
+      e.preventDefault();
+      setSpaceHeld(e.type === "keydown");
+    }
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+    };
+  }, []);
+
+  function getPointer(stage: Konva.Stage): Point | null {
+    const pos = stage.getPointerPosition();
+    if (!pos) return null;
+    return pos;
+  }
+
+  /**
+   * Wheel gestures serve double duty, matching Figma's convention:
+   * - Two-finger trackpad scroll (or a plain mouse wheel) pans.
+   * - Pinch-to-zoom on a trackpad is reported by the browser as a wheel event
+   *   with ctrlKey set; Ctrl/Cmd + scroll on a mouse is the deliberate equivalent.
+   */
+  /** Zooms keeping the world point under `anchor` (screen px) fixed. */
+  function zoomAround(anchor: Point, nextZoom: number) {
+    const clamped = Math.min(4, Math.max(0.25, nextZoom));
+    const worldPoint = screenToWorld(anchor, zoom, pan);
+    setZoom(clamped);
+    setPan({
+      x: anchor.x - worldPoint.x * PIXELS_PER_FOOT * clamped,
+      y: anchor.y - worldPoint.y * PIXELS_PER_FOOT * clamped,
+    });
+  }
+
+  function zoomBy(factor: number) {
+    zoomAround({ x: size.width / 2, y: size.height / 2 }, zoom * factor);
+  }
+  function resetZoom() {
+    zoomAround({ x: size.width / 2, y: size.height / 2 }, 1);
+  }
+
+  /** Frames the whole floor in the window, leaving room for the tool rail and dimension strings. */
+  function fitToPlan() {
+    const points = activeFloor.walls.flatMap((w) => [
+      activeFloor.nodes[w.startNodeId]?.point,
+      activeFloor.nodes[w.endNodeId]?.point,
+    ]).filter(Boolean) as Point[];
+    if (points.length === 0 || size.width === 0) return;
+    const margin = showDimensions ? 110 : 60;
+    const railWidth = 84; // a tool rail on each side
+    const xs = points.map((p) => p.x);
+    const ys = points.map((p) => p.y);
+    const bounds = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+    const availW = size.width - railWidth * 2 - margin * 2;
+    const bottomBar = 48; // hint bar and zoom controls
+    const topBar = 60; // the floating header
+    const availH = size.height - margin * 2 - bottomBar - topBar;
+    const next = Math.min(
+      4,
+      Math.max(
+        0.25,
+        Math.min(
+          availW / Math.max(1, (bounds.x1 - bounds.x0) * PIXELS_PER_FOOT),
+          availH / Math.max(1, (bounds.y1 - bounds.y0) * PIXELS_PER_FOOT)
+        )
+      )
+    );
+    const cx = (bounds.x0 + bounds.x1) / 2;
+    const cy = (bounds.y0 + bounds.y1) / 2;
+    setZoom(next);
+    setPan({
+      x: size.width / 2 - cx * PIXELS_PER_FOOT * next,
+      y: topBar + (size.height - bottomBar - topBar) / 2 - cy * PIXELS_PER_FOOT * next,
+    });
+  }
+
+  /** Sets a wall's length by moving its end corner along the wall (walls joined there follow). */
+  function setWallLength(wallId: string, length: number) {
+    const wall = activeFloor.walls.find((w) => w.id === wallId);
+    const start = wall && activeFloor.nodes[wall.startNodeId]?.point;
+    const end = wall && activeFloor.nodes[wall.endNodeId]?.point;
+    if (!wall || !start || !end) return;
+    const current = distance(start, end) || 1;
+    const dir = { x: (end.x - start.x) / current, y: (end.y - start.y) / current };
+    const delta = { x: dir.x * (length - current), y: dir.y * (length - current) };
+    // Walls square to this one at its end slide along with it, so they stay square (a stretch,
+    // as in CAD) instead of skewing. Anything else attached just follows the corner.
+    const carried = new Set<string>([wall.endNodeId]);
+    for (const other of activeFloor.walls) {
+      if (other.id === wall.id) continue;
+      const far =
+        other.startNodeId === wall.endNodeId ? other.endNodeId : other.endNodeId === wall.endNodeId ? other.startNodeId : null;
+      const farPoint = far ? activeFloor.nodes[far]?.point : null;
+      if (!far || !farPoint || far === wall.startNodeId) continue;
+      const len = distance(end, farPoint) || 1;
+      const dot = ((farPoint.x - end.x) * dir.x + (farPoint.y - end.y) * dir.y) / len;
+      if (Math.abs(dot) < 1e-3) carried.add(far);
+    }
+    const moves: Record<string, Point> = {};
+    for (const id of carried) {
+      const p = activeFloor.nodes[id].point;
+      moves[id] = { x: p.x + delta.x, y: p.y + delta.y };
+    }
+    moveNodes(moves);
+  }
+
+  /** What a selection box picks: wholly inside when dragged rightward, touching when leftward. */
+  function marqueeSelection(box: { start: Point; end: Point }) {
+    return itemsInBox(
+      activeFloor,
+      boxFrom(screenToWorld(box.start, zoom, pan), screenToWorld(box.end, zoom, pan)),
+      box.end.x >= box.start.x ? "window" : "crossing"
+    );
+  }
+
+  function handleWheel(e: KonvaEventObject<WheelEvent>) {
+    e.evt.preventDefault();
+    const stage = e.target.getStage();
+    if (!stage) return;
+    const pointer = getPointer(stage);
+    if (!pointer) return;
+
+    if (e.evt.ctrlKey || e.evt.metaKey) {
+      const worldPoint = screenToWorld(pointer, zoom, pan);
+      const nextZoom = zoom * Math.exp(-e.evt.deltaY * WHEEL_ZOOM_INTENSITY);
+      const clamped = Math.min(4, Math.max(0.25, nextZoom));
+
+      setZoom(clamped);
+      setPan({
+        x: pointer.x - worldPoint.x * PIXELS_PER_FOOT * clamped,
+        y: pointer.y - worldPoint.y * PIXELS_PER_FOOT * clamped,
+      });
+      return;
+    }
+
+    setPan({ x: pan.x - e.evt.deltaX, y: pan.y - e.evt.deltaY });
+  }
+
+  function handleMouseDown(e: KonvaEventObject<MouseEvent>) {
+    const stage = e.target.getStage();
+    if (!stage) return;
+    const pointer = getPointer(stage);
+    if (!pointer) return;
+
+    const isMiddleButton = e.evt.button === 1;
+    const targetIsEmpty = e.target === stage;
+
+    mouseDownRef.current = { pos: pointer, targetIsEmpty };
+    draggedRef.current = false;
+
+    // Middle-click or holding Space always pans immediately, even if the drag starts on a wall.
+    if (isMiddleButton || spaceHeld) {
+      beginPan(pointer);
+    }
+  }
+
+  function handleMouseMove(e: KonvaEventObject<MouseEvent>) {
+    const stage = e.target.getStage();
+    if (!stage) return;
+    const pointer = getPointer(stage);
+    if (!pointer) return;
+
+    if (isPanningRef.current) {
+      setPan({
+        x: panOriginRef.current.x + (pointer.x - panStartRef.current.x),
+        y: panOriginRef.current.y + (pointer.y - panStartRef.current.y),
+      });
+      return;
+    }
+
+    const down = mouseDownRef.current;
+    // With Multi-select, a left-button drag anywhere draws a selection box.
+    if (tool === "multiselect" && down && e.evt.buttons & 1) {
+      if (marquee || distance(pointer, down.pos) > PAN_DRAG_THRESHOLD_PX) {
+        draggedRef.current = true;
+        setMarquee({ start: down.pos, end: pointer, additive: marquee?.additive ?? e.evt.shiftKey });
+      }
+      return;
+    }
+
+    // A left-button drag starting on empty canvas becomes a pan once it
+    // moves far enough to not just be click jitter.
+    if (down?.targetIsEmpty && e.evt.buttons & 1) {
+      if (distance(pointer, down.pos) > PAN_DRAG_THRESHOLD_PX) {
+        draggedRef.current = true;
+        beginPan(down.pos);
+        setPan({
+          x: panOriginRef.current.x + (pointer.x - panStartRef.current.x),
+          y: panOriginRef.current.y + (pointer.y - panStartRef.current.y),
+        });
+        return;
+      }
+    }
+
+    lastPointerRef.current = pointer;
+    if (drawingTool && !canEditWalls) return;
+    if (tool === "wall") setHoverTarget(snapAt(pointer, chainStart, e.evt.shiftKey));
+    if (tool === "door" || tool === "window") setPlacementPointer({ pointer, free: e.evt.altKey });
+  }
+
+  function handleMouseUp(e: KonvaEventObject<MouseEvent>) {
+    const wasPanning = isPanningRef.current;
+    endPan();
+
+    const down = mouseDownRef.current;
+    const stage = e.target.getStage();
+    const pointer = stage ? getPointer(stage) : null;
+
+    if (tool === "multiselect" && !wasPanning && down && pointer && canEditWalls) {
+      if (marquee) {
+        const picked = marqueeSelection(marquee);
+        setMultiSelection(marquee.additive ? combine(multiSelection, picked) : picked);
+      } else if (!draggedRef.current) {
+        // A click picks the one thing under it; Shift-click adds or removes it.
+        const hit = itemAt(activeFloor, screenToWorld(pointer, zoom, pan), snapTolerance / 2);
+        const one = hit
+          ? { walls: hit.kind === "wall" ? [hit.id] : [], openings: hit.kind === "opening" ? [hit.id] : [] }
+          : EMPTY_SELECTION;
+        setMultiSelection(e.evt.shiftKey ? combine(multiSelection, one, true) : one);
+      }
+    }
+    setMarquee(null);
+
+    if (tool === "multiselect") {
+      // Handled above.
+    } else if (!wasPanning && !draggedRef.current && down && pointer) {
+      if (drawingTool && !canEditWalls) {
+        // Locked: nothing to draw. The hint says how to unlock.
+      } else if (tool === "wall") {
+        if (!chainStart) {
+          const start = snapAt(pointer, null);
+          setChainStart(start);
+          setHoverTarget(start);
+        } else {
+          const end = snapAt(pointer, chainStart, e.evt.shiftKey);
+          if (distance(end.point, chainStart.point) > 0.1) {
+            const placed = placeWall(chainStart, end);
+            if (placed?.closedRoom) {
+              // Closing a room finishes the outline; the next click starts something new.
+              endChain();
+            } else if (placed) {
+              setChainStart({ point: end.point, nodeId: placed.endNodeId, wallId: null });
+            }
+          }
+        }
+      } else if (tool === "door" || tool === "window") {
+        // Place exactly what the ghost previewed. Clicking an existing opening selects it
+        // instead (handled by the opening itself), and empty canvas clears the selection.
+        const placement = openingPlacementAt(pointer, tool, e.evt.altKey);
+        if (placement && !placement.blocked) {
+          // The real one is there now, under the cursor, so the preview steps aside by itself.
+          selectOpening(addOpening(placement.input).id);
+        } else if (!placement && down.targetIsEmpty) {
+          selectWall(null);
+        }
+      } else if (down.targetIsEmpty) {
+        // In Select, clicking inside a room picks the room (to name it); anywhere else clears.
+        const room = tool === "select" ? roomAt(activeFloor, screenToWorld(pointer, zoom, pan)) : null;
+        if (room) selectRoom(room.id);
+        else selectWall(null);
+      }
+    }
+
+    mouseDownRef.current = null;
+    draggedRef.current = false;
+  }
+
+  function handleDblClick() {
+    if (tool === "wall") endChain();
+  }
+
+  const previewEnd = drafting ? hoverTarget?.point ?? chainStart.point : null;
+  const previewScreenEnd = previewEnd ? worldToScreen(previewEnd, zoom, pan) : null;
+  const previewLength = chainStart && previewEnd ? distance(chainStart.point, previewEnd) : 0;
+  const visibleSelectedWallId = tool === "select" ? selectedWallId : null;
+  const visibleSelectedRoomId = tool === "select" ? selectedRoomId : null;
+  const wallToolbarTarget = (() => {
+    const wall = visibleSelectedWallId ? activeFloor.walls.find((w) => w.id === visibleSelectedWallId) : null;
+    const start = wall && activeFloor.nodes[wall.startNodeId]?.point;
+    const end = wall && activeFloor.nodes[wall.endNodeId]?.point;
+    if (!wall || !start || !end) return null;
+    const a = worldToScreen(start, zoom, pan);
+    const b = worldToScreen(end, zoom, pan);
+    // Float above the wall's highest point near its middle, clear of its thickness.
+    const half = (wall.thickness * PIXELS_PER_FOOT * zoom) / 2;
+    const horizontalish = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
+    const anchor = horizontalish
+      ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 - half - 10 }
+      : { x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) - 14 };
+    return { id: wall.id, anchor, length: distance(start, end), type: wall.type ?? "exterior", typeLocked: Boolean(wall.typeLocked) };
+  })();
+  const roomMenuTarget = (() => {
+    const room = visibleSelectedRoomId ? activeFloor.rooms.find((r) => r.id === visibleSelectedRoomId) : null;
+    const anchor = room ? roomLabelAnchor(activeFloor, room.id, zoom, pan) : null;
+    if (!room || !anchor) return null;
+    return { room, anchor, measurements: measureRoom(room, activeFloor) };
+  })();
+  // The door or window about to be placed: on the wall in reach, snapped; or, with no wall in
+  // reach, floating under the cursor so you can see what you're carrying. Nothing while the cursor
+  // is over one that's already placed (a click there selects it), or while Space-panning.
+  const placingKind = (tool === "door" || tool === "window") && canEditWalls && !spaceHeld ? tool : null;
+  const openingGhost =
+    placingKind && placementPointer ? openingPlacementAt(placementPointer.pointer, placingKind, placementPointer.free) : null;
+  const floatingGhost = (() => {
+    if (!placingKind || !placementPointer || openingGhost) return null;
+    const world = screenToWorld(placementPointer.pointer, zoom, pan);
+    if (isOverOpening(activeFloor, world, snapTolerance)) return null;
+    const width = (placingKind === "door" ? openingPresets.door.widthIn : openingPresets.window.widthIn) / 12;
+    const input: Omit<Opening, "id"> =
+      placingKind === "door"
+        ? { wallId: "", kind: "door", offset: width / 2, width, swing: 1, hingeAtEnd: false, style: openingPresets.door.style }
+        : { wallId: "", kind: "window", offset: width / 2, width, swing: 1, hingeAtEnd: false, windowStyle: openingPresets.window.style };
+    // Lying flat, as if in a short stretch of wall: it turns to match a wall when it snaps on.
+    return {
+      input,
+      wallStart: { x: world.x - width / 2, y: world.y },
+      wallEnd: { x: world.x + width / 2, y: world.y },
+      thickness: WALL_TYPES.exterior.thickness,
+    };
+  })();
+
+  /**
+   * The plan's issues right now, for an open menu: worked out live (the issues list waits for
+   * the plan to settle), so a fix or a drag shows its effect straight away. Same checks, though.
+   */
+  const liveIssues = (floor: typeof activeFloor) => checkFloor(floor).filter((i) => !ignoredIssues.includes(i.id));
+
+  const selectedOpening = activeFloor.openings.find((o) => o.id === selectedOpeningId);
+  const hint = contextualHint({
+    tool,
+    drafting,
+    selectedWall: Boolean(visibleSelectedWallId),
+    selectedOpening: selectedOpening?.kind ?? null,
+    selectedSwings: selectedOpening ? swingReach(selectedOpening) > 0 : false,
+    selectedRoom: tool === "select" && Boolean(selectedRoomId),
+    hasWalls: activeFloor.walls.length > 0,
+    wallsLocked,
+    multiCount: multiSelection.walls.length + multiSelection.openings.length,
+    placing:
+      tool === "door"
+        ? openingPresets.door.style === "opening"
+          ? `${formatFeetInches(openingPresets.door.widthIn / 12)} cased opening`
+          : `${formatFeetInches(openingPresets.door.widthIn / 12)} ${openingPresets.door.style} door`
+        : `${formatFeetInches(openingPresets.window.widthIn / 12)} ${windowStyleLabel(openingPresets.window.style).toLowerCase()} window`,
+    placingSwings: swings(openingPresets.door.style),
+    blocked:
+      (tool === "door" || tool === "window") && openingGhost?.blocked
+        ? { reason: openingGhost.blocked, width: openingGhost.input.width }
+        : null,
+  });
+  const menuTarget = (() => {
+    if (!selectedOpeningId || tool === "wall") return null;
+    const target = openingWithFrame(selectedOpeningId);
+    if (!target) return null;
+    const { opening, wall, frame } = target;
+    // Put the menu on the side the door (or casement) doesn't swing into, clear of the swing arc.
+    const reach = swingReach(opening);
+    const awaySign = reach > 0 ? -(opening.swing ?? 1) : 1;
+    let away = { x: frame.normal.x * awaySign, y: frame.normal.y * awaySign };
+    // Pocket doors and most windows have nothing on either side; prefer below/right for readability.
+    if (reach === 0 && away.x + away.y < 0) {
+      away = { x: -away.x, y: -away.y };
+    }
+    const pxPerFoot = PIXELS_PER_FOOT * zoom;
+    return {
+      opening,
+      frame,
+      away,
+      clearancePx: (wall.thickness / 2) * pxPerFoot,
+      swingReachPx: reach * pxPerFoot,
+    };
+  })();
+  // What's highlighted as picked: the selection, or, mid-drag, what the box would pick.
+  const picked = marquee
+    ? marquee.additive
+      ? combine(multiSelection, marqueeSelection(marquee))
+      : marqueeSelection(marquee)
+    : multiSelection;
+  // Doors and windows in a picked wall go with it, so they light up too.
+  const pickedWalls = new Set(picked.walls);
+  const highlighted = {
+    walls: picked.walls,
+    openings: activeFloor.openings.filter((o) => picked.openings.includes(o.id) || pickedWalls.has(o.wallId)).map((o) => o.id),
+  };
+
+  const snapIndicator =
+    tool === "wall" && hoverTarget && (hoverTarget.nodeId || hoverTarget.wallId) ? hoverTarget : null;
+
+  const cursorClass = isPanning
+    ? "cursor-grabbing"
+    : spaceHeld
+      ? "cursor-grab"
+      : tool === "wall" || tool === "door" || tool === "window"
+        ? "cursor-crosshair"
+        : "cursor-default";
+
+
+  return (
+    <div ref={containerRef} className={`relative h-full w-full overflow-hidden ${cursorClass}`} style={{ background: PAPER }}>
+      {/* The legend, as on a drawing sheet: north arrow over the scale bar. */}
+      <div className="pointer-events-none absolute bottom-16 left-4 z-10 flex flex-col items-start gap-1">
+        {showNorthArrow && <NorthArrow />}
+        <ScaleLegend zoom={zoom} />
+      </div>
+      {editingRun && (
+        <DimensionEditor
+          key={editingRun.key}
+          anchor={editingRun.mid}
+          length={editingRun.b - editingRun.a}
+          vertical={editingRun.side === "left" || editingRun.side === "right"}
+          onApply={(feet) => applyDimension(editingRun, feet)}
+          onClose={() => setEditingRun(null)}
+        />
+      )}
+      <ZoomControls zoom={zoom} onZoomBy={zoomBy} onReset={resetZoom} onFit={fitToPlan} />
+      {wallToolbarTarget && !wallGesture && (
+        <WallToolbar
+          key={wallToolbarTarget.id}
+          anchor={wallToolbarTarget.anchor}
+          length={wallToolbarTarget.length}
+          type={wallToolbarTarget.type}
+          typeLocked={wallToolbarTarget.typeLocked}
+          container={size}
+          onLength={(feet) => setWallLength(wallToolbarTarget.id, feet)}
+          onType={(type) => setWallType(wallToolbarTarget.id, type)}
+          onDelete={() => deleteWall(wallToolbarTarget.id)}
+        />
+      )}
+      {menuTarget && !draggingOpening && (
+        <OpeningMenu
+          key={menuTarget.opening.id}
+          opening={menuTarget.opening}
+          frame={menuTarget.frame}
+          anchor={worldToScreen(menuTarget.frame.center, zoom, pan)}
+          away={menuTarget.away}
+          clearancePx={menuTarget.clearancePx}
+          swingReachPx={menuTarget.swingReachPx}
+          issues={issuesFor(liveIssues(activeFloor), { opening: menuTarget.opening.id })}
+          container={size}
+          wallOpeningCount={activeFloor.openings.filter((o) => o.wallId === menuTarget.opening.wallId).length}
+          onSpaceEvenly={() => spaceEvenly(menuTarget.opening.wallId)}
+          onUpdate={(patch) => updateOpeningAndPreset(menuTarget.opening, patch)}
+          onFlip={(part) => flipDoor(menuTarget.opening.id, part)}
+          onDelete={() => deleteOpening(menuTarget.opening.id)}
+        />
+      )}
+      {roomMenuTarget && (
+        <RoomMenu
+          key={roomMenuTarget.room.id}
+          room={roomMenuTarget.room}
+          measurements={roomMenuTarget.measurements}
+          anchor={roomMenuTarget.anchor}
+          container={size}
+          onRename={(name) => renameRoom(roomMenuTarget.room.id, name)}
+          floorsLayer={layers.floors}
+          onFloor={(finish) => setRoomFloor(roomMenuTarget.room.id, finish)}
+          onFloorsLayer={(patch) => setLayer("floors", patch)}
+          onClose={() => selectRoom(null)}
+          issuesFor={(name) => {
+            const id = roomMenuTarget.room.id;
+            const named = { ...activeFloor, rooms: activeFloor.rooms.map((r) => (r.id === id ? { ...r, name } : r)) };
+            return issuesFor(liveIssues(named), { room: id });
+          }}
+        />
+      )}
+      <HintBar text={hint} />
+      {tool === "multiselect" && !marquee && (
+        <SelectionBar floor={activeFloor} selection={multiSelection} zoom={zoom} pan={pan} onDelete={deleteSelection} />
+      )}
+      {size.width > 0 && size.height > 0 && (
+        <Stage
+          key={sheetStyle}
+          width={size.width}
+          height={size.height}
+          onWheel={handleWheel}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onDblClick={handleDblClick}
+          onMouseLeave={() => {
+            setHoverTarget(null);
+            setPlacementPointer(null);
+            lastPointerRef.current = null;
+          }}
+        >
+          {showGrid && (
+            <GridLayer width={size.width} height={size.height} zoom={zoom} pan={pan} minorSpacingFt={gridSize} />
+          )}
+
+          {/* The drawing itself: the floor below as if through tracing paper, this floor's walls, then room lettering. */}
+          <Layer listening={false}>
+            {showFloorBelow && floorBelow && <WallLayer floor={floorBelow} zoom={zoom} pan={pan} ghost />}
+            {layers.floors.visible && <FloorLayer floor={activeFloor} zoom={zoom} pan={pan} />}
+            <RoomHighlight floor={activeFloor} zoom={zoom} pan={pan} roomId={visibleSelectedRoomId} />
+            <WallLayer
+              floor={activeFloor}
+              zoom={zoom}
+              pan={pan}
+              selectedWallId={visibleSelectedWallId}
+              selectedWallIds={highlighted.walls}
+            />
+            <RoomLayer
+              floor={activeFloor}
+              zoom={zoom}
+              pan={pan}
+              font={font}
+              selectedRoomId={visibleSelectedRoomId}
+              floorsShown={layers.floors.visible}
+            />
+            {showDimensions && (
+              <DimensionLayer
+                floor={activeFloor}
+                zoom={zoom}
+                pan={pan}
+                font={font}
+                highlight={editingRun?.key ?? (tool === "select" ? hoveredRun : null)}
+              />
+            )}
+          </Layer>
+
+          {/* Interaction: hit areas and handles for walls (and, beneath them, dimensions to click). */}
+          <Layer>
+            {showDimensions && !layers.dimensions.locked && canEditWalls && tool === "select" && !editingRun && (
+              <DimensionHits
+                runs={dimensionRuns(activeFloor, zoom, pan)}
+                onHover={setHoveredRun}
+                onPick={(run) => {
+                  setHoveredRun(null);
+                  selectWall(null);
+                  setEditingRun(run);
+                }}
+              />
+            )}
+            {/* The selected wall goes last so its corner handles sit above neighbouring walls'
+                hit areas (a corner is shared, so the next wall would otherwise cover it). */}
+            {canEditWalls && tool !== "multiselect" && [...activeFloor.walls]
+              .sort((a, b) => Number(a.id === visibleSelectedWallId) - Number(b.id === visibleSelectedWallId))
+              .map((wall) => {
+              const start = activeFloor.nodes[wall.startNodeId]?.point;
+              const end = activeFloor.nodes[wall.endNodeId]?.point;
+              if (!start || !end) return null;
+              return (
+                <WallShape
+                  key={wall.id}
+                  start={start}
+                  end={end}
+                  thickness={wall.thickness}
+                  zoom={zoom}
+                  pan={pan}
+                  selected={wall.id === visibleSelectedWallId}
+                  canDrag={tool === "select"}
+                  showLength={wallGesture}
+                  font={font}
+                  onWallClick={() => {
+                    if (tool === "select") selectWall(wall.id);
+                  }}
+                  onWallDragStart={() => {
+                    // Remember where the wall started, so every move is relative to that and
+                    // the whole drag is one undo step.
+                    // Pressing on a wall and dragging selects and moves it in one go.
+                    selectWall(wall.id);
+                    wallDragOriginRef.current = { start, end };
+                    setWallGesture(true);
+                    beginBatch();
+                  }}
+                  onWallDragMove={(delta, shift) => {
+                    const origin = wallDragOriginRef.current;
+                    if (!origin) return;
+                    // Shift locks the move to whichever axis it's mostly along.
+                    const locked = shift ? constrainToAxis({ x: 0, y: 0 }, delta) : delta;
+                    // Snap the offset, not the corners, so the wall keeps its exact length and angle.
+                    const gridded = showGrid ? snapToGrid(locked, gridSize) : locked;
+                    // Line either end up with other corners; Shift keeps the locked axis locked.
+                    const { delta: d, guides } = alignOffset([origin.start, origin.end], gridded, activeFloor, {
+                      tolerance: snapTolerance,
+                      exclude: new Set([wall.startNodeId, wall.endNodeId]),
+                      lockX: shift && locked.x === 0,
+                      lockY: shift && locked.y === 0,
+                    });
+                    setDragGuides(guides);
+                    moveNodes({
+                      [wall.startNodeId]: { x: origin.start.x + d.x, y: origin.start.y + d.y },
+                      [wall.endNodeId]: { x: origin.end.x + d.x, y: origin.end.y + d.y },
+                    });
+                  }}
+                  onWallDragEnd={() => {
+                    wallDragOriginRef.current = null;
+                    setWallGesture(false);
+                    setDragGuides([]);
+                    endBatch();
+                  }}
+                  onNodeDragStart={() => {
+                    setWallGesture(true);
+                    beginBatch();
+                  }}
+                  onNodeDragEnd={() => {
+                    setWallGesture(false);
+                    setDragGuides([]);
+                    // Dropped on a corner or a wall: join them (inside the drag's undo step).
+                    const join = joinRef.current;
+                    joinRef.current = null;
+                    setJoinTarget(null);
+                    if (join?.target) {
+                      joinCorner(
+                        join.nodeId,
+                        "nodeId" in join.target ? { nodeId: join.target.nodeId } : join.target
+                      );
+                    }
+                    endBatch();
+                  }}
+                  onMoveStartNode={(point, shift) =>
+                    moveNode(wall.startNodeId, placeCorner(point, end, shift, wall.startNodeId))
+                  }
+                  onMoveEndNode={(point, shift) =>
+                    moveNode(wall.endNodeId, placeCorner(point, start, shift, wall.endNodeId))
+                  }
+                />
+              );
+            })}
+          </Layer>
+
+          <OpeningLayer
+            floor={activeFloor}
+            zoom={zoom}
+            pan={pan}
+            tool={tool}
+            locked={wallsLocked}
+            selectedOpeningId={selectedOpeningId}
+            selectedOpeningIds={highlighted.openings}
+            onSelect={selectOpening}
+            onMove={slideOpening}
+            onMoveStart={() => {
+              setDraggingOpening(true);
+              beginBatch();
+            }}
+            onMoveEnd={() => {
+              setDraggingOpening(false);
+              setOpeningGuides(NO_GUIDES);
+              endBatch();
+            }}
+          />
+
+          <IssueLayer zoom={zoom} pan={pan} />
+
+          <Layer listening={false}>
+            {draggingOpening && <SpacingGuides guides={openingGuides} zoom={zoom} pan={pan} />}
+            {openingGhost && !openingGhost.blocked && (
+              <SpacingGuides guides={openingGhost.guides} zoom={zoom} pan={pan} />
+            )}
+          </Layer>
+
+          {openingGhost && (
+            <OpeningGhost
+              opening={{ id: "ghost", ...openingGhost.input }}
+              wallStart={openingGhost.wallStart}
+              wallEnd={openingGhost.wallEnd}
+              thickness={openingGhost.wall.thickness}
+              zoom={zoom}
+              pan={pan}
+              blocked={Boolean(openingGhost.blocked)}
+            />
+          )}
+          {floatingGhost && (
+            <OpeningGhost
+              opening={{ id: "ghost", ...floatingGhost.input }}
+              wallStart={floatingGhost.wallStart}
+              wallEnd={floatingGhost.wallEnd}
+              thickness={floatingGhost.thickness}
+              zoom={zoom}
+              pan={pan}
+              blocked={false}
+              floating
+            />
+          )}
+
+          {tool === "wall" && canEditWalls && (drafting || hoverTarget) && (
+            <Layer listening={false}>
+              <SmartGuides guides={hoverTarget?.guides ?? []} zoom={zoom} pan={pan} />
+              {/* The wall you're about to draw, exactly as it will look, at half strength. Before
+                  the first click, a square of wall marks where it will start. */}
+              <Shape
+                opacity={0.5}
+                sceneFunc={(context) => {
+                  const ctx = context._context;
+                  const toScreen = (p: Point) => worldToScreen(p, zoom, pan);
+                  // Preview at the thickness it'll get: a wall inside a room is a partition.
+                  const probe =
+                    chainStart && previewEnd
+                      ? { x: (chainStart.point.x + previewEnd.x) / 2, y: (chainStart.point.y + previewEnd.y) / 2 }
+                      : (chainStart?.point ?? hoverTarget?.point);
+                  const t = WALL_TYPES[probe && roomAt(activeFloor, probe) ? "interior" : "exterior"].thickness;
+
+                  let corners: Point[];
+                  if (chainStart && previewEnd && previewLength >= 0.05) {
+                    corners = wallPolygon(chainStart.point, previewEnd, t).map(toScreen);
+                  } else {
+                    const c = chainStart?.point ?? hoverTarget?.point;
+                    if (!c) return;
+                    corners = [
+                      { x: c.x - t / 2, y: c.y - t / 2 },
+                      { x: c.x + t / 2, y: c.y - t / 2 },
+                      { x: c.x + t / 2, y: c.y + t / 2 },
+                      { x: c.x - t / 2, y: c.y + t / 2 },
+                    ].map(toScreen);
+                  }
+                  fillPolygon(ctx, corners, POCHE);
+                  const face = { color: INK, width: 1.35, wobble: 0, overshootStart: 4, overshootEnd: 4 };
+                  drawInkLine(ctx, corners[0], corners[1], { ...face, seed: "ghost-a" });
+                  drawInkLine(ctx, corners[3], corners[2], { ...face, seed: "ghost-b" });
+                  const cap = { color: INK, width: 1.35, wobble: 0 };
+                  drawInkLine(ctx, corners[1], corners[2], { ...cap, seed: "ghost-c" });
+                  drawInkLine(ctx, corners[0], corners[3], { ...cap, seed: "ghost-d" });
+                }}
+              />
+              <Shape
+                sceneFunc={(context) => {
+                  const ctx = context._context;
+                  // What the cursor will connect to: a circle on an existing corner, a square
+                  // on a wall where it'll form a junction.
+                  if (!snapIndicator) {
+                    if (hoverTarget) drawCrosshair(ctx, worldToScreen(hoverTarget.point, zoom, pan));
+                    return;
+                  }
+                  const c = worldToScreen(snapIndicator.point, zoom, pan);
+                  ctx.save();
+                  ctx.strokeStyle = BLUE_PENCIL;
+                  ctx.fillStyle = PAPER;
+                  ctx.lineWidth = 1.5;
+                  ctx.beginPath();
+                  if (snapIndicator.nodeId) ctx.arc(c.x, c.y, 6, 0, Math.PI * 2);
+                  else ctx.rect(c.x - 4.5, c.y - 4.5, 9, 9);
+                  ctx.fill();
+                  ctx.stroke();
+                  ctx.restore();
+                }}
+              />
+              {drafting && previewScreenEnd && previewLength >= 0.05 && (
+                <Text
+                  x={previewScreenEnd.x + 12}
+                  y={previewScreenEnd.y - 24}
+                  text={formatFeetInches(previewLength)}
+                  fontSize={15}
+                  fill={BLUE_PENCIL}
+                  fontFamily={font}
+                />
+              )}
+            </Layer>
+          )}
+          {marquee && (
+            <Layer listening={false}>
+              {/* Rightward (wholly inside) is a solid box; leftward (touching) is dashed, as in CAD. */}
+              <Rect
+                x={Math.min(marquee.start.x, marquee.end.x)}
+                y={Math.min(marquee.start.y, marquee.end.y)}
+                width={Math.abs(marquee.end.x - marquee.start.x)}
+                height={Math.abs(marquee.end.y - marquee.start.y)}
+                stroke={BLUE_PENCIL}
+                strokeWidth={1}
+                dash={marquee.end.x >= marquee.start.x ? undefined : [5, 4]}
+                fill={BLUE_PENCIL_FILL}
+                opacity={marquee.end.x >= marquee.start.x ? 0.55 : 0.4}
+              />
+            </Layer>
+          )}
+
+          {(dragGuides.length > 0 || joinTarget) && (
+            <Layer listening={false}>
+              <SmartGuides guides={dragGuides} zoom={zoom} pan={pan} />
+              {joinTarget && (
+                <Shape
+                  sceneFunc={(context) => {
+                    // Same marks as when drawing: a circle joins a corner, a square makes a T.
+                    const ctx = context._context;
+                    const c = worldToScreen(joinTarget.point, zoom, pan);
+                    ctx.save();
+                    ctx.strokeStyle = BLUE_PENCIL;
+                    ctx.fillStyle = PAPER;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    if ("nodeId" in joinTarget) ctx.arc(c.x, c.y, 8, 0, Math.PI * 2);
+                    else ctx.rect(c.x - 6.5, c.y - 6.5, 13, 13);
+                    ctx.stroke();
+                    ctx.restore();
+                  }}
+                />
+              )}
+            </Layer>
+          )}
+        </Stage>
+      )}
+    </div>
+  );
+}

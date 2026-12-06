@@ -1,0 +1,97 @@
+"use client";
+
+import type { Floor, Point } from "@/lib/types";
+import type { MultiSelection } from "@/lib/store";
+import { worldToScreen } from "@/lib/units";
+import { swingReach } from "@/lib/catalog";
+import { TrashIcon } from "../ui/Icons";
+import { FLOATING_SURFACE, Tooltip } from "../ui/primitives";
+
+/** Keeps the bar below the header islands. */
+const MIN_TOP_PX = 68;
+
+function plural(n: number, one: string, many = `${one}s`) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * The floating bar over a multi-selection: what's picked, and a button to delete it all. Doors
+ * and windows in a picked wall are counted, since they go with it.
+ */
+export default function SelectionBar({
+  floor,
+  selection,
+  zoom,
+  pan,
+  onDelete,
+}: {
+  floor: Floor;
+  selection: MultiSelection;
+  zoom: number;
+  pan: Point;
+  onDelete: () => void;
+}) {
+  const walls = new Set(selection.walls);
+  const openings = floor.openings.filter((o) => selection.openings.includes(o.id) || walls.has(o.wallId));
+  if (walls.size + openings.length === 0) return null;
+
+  // Over the top middle of everything picked.
+  const points: Point[] = [];
+  for (const w of floor.walls) {
+    if (!walls.has(w.id)) continue;
+    for (const id of [w.startNodeId, w.endNodeId]) {
+      const p = floor.nodes[id]?.point;
+      if (p) points.push(worldToScreen(p, zoom, pan));
+    }
+  }
+  for (const o of openings) {
+    const w = floor.walls.find((x) => x.id === o.wallId);
+    const a = w && floor.nodes[w.startNodeId]?.point;
+    const b = w && floor.nodes[w.endNodeId]?.point;
+    if (!a || !b) continue;
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const dir = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+    const center = { x: a.x + dir.x * o.offset, y: a.y + dir.y * o.offset };
+    points.push(worldToScreen(center, zoom, pan));
+    // Keep clear of a door's (or casement's) swing, so the bar doesn't hide what's being deleted.
+    const reach = swingReach(o);
+    if (reach > 0) {
+      const side = o.swing ?? 1;
+      points.push(worldToScreen({ x: center.x - dir.y * side * reach, y: center.y + dir.x * side * reach }, zoom, pan));
+    }
+  }
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const left = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const top = Math.max(MIN_TOP_PX + 44, Math.min(...ys) - 18);
+
+  const doors = openings.filter((o) => o.kind === "door").length;
+  const windows = openings.length - doors;
+  const summary = [
+    walls.size > 0 && plural(walls.size, "wall"),
+    doors > 0 && plural(doors, "door"),
+    windows > 0 && plural(windows, "window"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <div
+      className={`absolute z-20 flex -translate-x-1/2 -translate-y-full items-center gap-1 py-1 pl-3 pr-1 animate-pop-in ${FLOATING_SURFACE}`}
+      style={{ left, top }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <span className="whitespace-nowrap text-xs font-semibold text-slate-700">{summary}</span>
+      <span className="mx-1.5 h-5 w-px bg-slate-200" />
+      <Tooltip label="Delete" shortcut="⌫ / X">
+        <button
+          onClick={onDelete}
+          className="flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-red-50 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200"
+        >
+          <TrashIcon size={16} />
+          Delete
+        </button>
+      </Tooltip>
+    </div>
+  );
+}
