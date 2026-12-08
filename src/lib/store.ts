@@ -9,6 +9,8 @@ import {
   detectRooms,
   joinCorner as joinCornerOp,
   moveNodes as moveNodesOp,
+  extrudeWall as extrudeWallOp,
+  type ExtrudeIds,
   placeWall as placeWallOp,
   stretchPlan as stretchPlanOp,
   weldFloor,
@@ -141,6 +143,11 @@ export type PlanState = {
   moveNode: (nodeId: string, point: Point) => void;
   /** Moves several corners at once (e.g. both ends of a dragged wall). Openings stay put. */
   moveNodes: (moves: Record<string, Point>) => void;
+  /**
+   * Pushes one stretch of a run of walls out sideways, with new walls joining it to the rest
+   * (see planOps). `base` is the floor as it was when the drag began; call it again as it goes.
+   */
+  extrudeWall: (base: Floor, wallId: string, offset: Point, ids: ExtrudeIds) => void;
 
   // Wall actions
   /**
@@ -515,6 +522,15 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         // Inside a gesture, joining waits for endBatch.
         const settle = batchDepth > 0 ? (f: Floor) => f : settleFloor;
         const floors = mapActiveFloor(state.floors, state.activeFloorId, (f) => settle(moveNodesOp(f, moves)));
+        return { ...commit(state, floors), ...validSelection(floors, state.activeFloorId, state) };
+      }),
+
+    extrudeWall: (base, wallId, offset, ids) =>
+      set((state) => {
+        if (base.id !== state.activeFloorId) return {};
+        const floors = mapActiveFloor(state.floors, state.activeFloorId, () =>
+          classifyWalls(extrudeWallOp(base, wallId, offset, ids))
+        );
         return { ...commit(state, floors), ...validSelection(floors, state.activeFloorId, state) };
       }),
 

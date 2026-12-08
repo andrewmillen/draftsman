@@ -29,7 +29,9 @@ import {
   fixturePoint,
   fixtureStack,
   fixtureType,
+  sharedChimneys,
   sinkCount,
+  type SharedChimney,
 } from "@/lib/fixtures";
 import { PIXELS_PER_FOOT, screenToWorld, worldToScreen } from "@/lib/units";
 
@@ -62,6 +64,8 @@ export function FixtureDrawings({
       listening={false}
       sceneFunc={(context) => {
         const ctx = context._context;
+        // Masonry fireplaces back to back are drawn as one mass, through the wall between them.
+        const chimneys = part === "hearth" ? null : sharedChimneys(floor.fixtures);
         for (const fixture of fixtureStack(floor.fixtures)) {
           drawFixture(ctx, fixture, {
             toScreen: (p) => worldToScreen(p, zoom, pan),
@@ -69,6 +73,7 @@ export function FixtureDrawings({
             color: selectedIds.has(fixture.id) ? BLUE_PENCIL : undefined,
             font,
             part,
+            chimney: chimneys?.get(fixture.id),
           });
         }
       }}
@@ -240,6 +245,8 @@ type DrawOptions = {
   /** The lettering's font, for labels like REF. */
   font: string;
   part?: DrawPart;
+  /** A masonry fireplace's partner behind it, if it's back to back with one. */
+  chimney?: SharedChimney;
 };
 
 /**
@@ -256,7 +263,7 @@ type DrawPart = "all" | "hearth" | "body";
 export function drawFixture(
   ctx: CanvasRenderingContext2D,
   f: Fixture,
-  { toScreen, pxPerFoot, color, font, part = "all" }: DrawOptions
+  { toScreen, pxPerFoot, color, font, part = "all", chimney }: DrawOptions
 ) {
   const hearthed = f.kind === "fireplace" || f.kind === "corner-fireplace" || f.kind === "wood-stove";
   if (part === "hearth" && !hearthed) return;
@@ -576,11 +583,57 @@ export function drawFixture(
       // The masonry, crosshatched as brick is in section, with the firebox cut into it: wide at
       // the opening, its sides splayed in to throw heat out into the room.
       const mass: Local[] = [[-W, -D], [W, -D], [W, D], [-W, D]];
-      path(mass, ink, heavy, color ? undefined : POCHE);
+      // Back to back with another, the two are one mass: its back is open where they overlap,
+      // the wall between them is masonry too, and the hatching runs through all three.
+      const raw = (u: number, v: number) => toScreen(fixturePoint(f, u, v));
+      const outline = () => {
+        if (!chimney) return path(mass, ink, heavy);
+        const pts = [raw(chimney.to, -D), raw(W, -D), raw(W, D), raw(-W, D), raw(-W, -D), raw(chimney.from, -D)];
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = heavy;
+        ctx.stroke();
+        ctx.restore();
+      };
       const massScreen = mass.map(([u, v]) => at(u, v));
-      const anchor = at(0, 0);
-      hatchPolygons(ctx, [massScreen], anchor, light);
-      hatchPolygons(ctx, [massScreen], anchor, light, -1);
+      const pieces = [massScreen];
+      const sides: [Point, Point][] = [];
+      if (chimney?.leads) {
+        const far = -D - chimney.through;
+        pieces.push([raw(chimney.from, -D), raw(chimney.to, -D), raw(chimney.to, far), raw(chimney.from, far)]);
+        sides.push([raw(chimney.from, -D), raw(chimney.from, far)], [raw(chimney.to, -D), raw(chimney.to, far)]);
+      }
+      ctx.save();
+      ctx.fillStyle = POCHE;
+      pieces.forEach((piece, i) => {
+        // Selected, its own mass is left clear for the blue pencil; the wall between still fills.
+        if (i === 0 && color) return;
+        ctx.beginPath();
+        ctx.moveTo(piece[0].x, piece[0].y);
+        for (const p of piece.slice(1)) ctx.lineTo(p.x, p.y);
+        ctx.closePath();
+        ctx.fill();
+      });
+      ctx.restore();
+      const anchor = chimney ? toScreen(chimney.leads ? f.center : chimney.partner.center) : at(0, 0);
+      hatchPolygons(ctx, pieces, anchor, light);
+      hatchPolygons(ctx, pieces, anchor, light, -1);
+      for (const [a, b] of sides) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.lineCap = "round";
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = heavy;
+        ctx.stroke();
+        ctx.restore();
+      }
       const fireDepth = Math.min(f.depth - 8 * IN, 20 * IN);
       const firebox: Local[] = [
         [-opening / 2, D],
@@ -589,7 +642,7 @@ export function drawFixture(
         [opening / 2, D],
       ];
       path(firebox, ink, heavy, PAPER);
-      path(mass, ink, heavy);
+      outline();
       break;
     }
     case "corner-fireplace": {

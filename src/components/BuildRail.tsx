@@ -19,6 +19,7 @@ import {
   fixtureSizeLabel,
   fixtureType,
   kindsIn,
+  sharesChimney,
   type PlacingCategory,
 } from "@/lib/fixtures";
 import { WALL_PRESET_ORDER, presetFixtureSize, presetWallThicknessIn } from "@/lib/store";
@@ -322,7 +323,9 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
                 ? "It fits into the nearest corner of the wall you click by."
                 : type.wallGapIn
                   ? `It stands ${type.wallGapIn}" off the nearest wall.`
-                  : "Its back finds the nearest wall."}{" "}
+                  : sharesChimney(kind)
+                    ? "Its back finds the nearest wall, and it lines up with a fireplace on the other side to share a chimney."
+                    : "Its back finds the nearest wall."}{" "}
           Press <Kbd>R</Kbd> to turn {type.freeStanding ? "it" : "one standing free"}.
         </span>
       </Note>

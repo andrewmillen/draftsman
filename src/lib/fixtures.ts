@@ -683,6 +683,60 @@ export function canFlipFixture(floor: Floor, f: Fixture, axis: FlipAxis): boolea
   return Math.abs(axis === "horizontal" ? facing.x : facing.y) < 0.5;
 }
 
+/** Fires built against a wall, which line up with one behind it to share a chimney or a chase. */
+export function sharesChimney(kind: FixtureKind): boolean {
+  return kind === "fireplace" || kind === "gas-fireplace";
+}
+
+/**
+ * A masonry fireplace back to back with another: the two are one mass of masonry, through the
+ * wall between them, around a shared chimney.
+ */
+export type SharedChimney = {
+  partner: Fixture;
+  /** Where their backs overlap, across this one (feet from its middle, before any mirroring). */
+  from: number;
+  to: number;
+  /** How far apart their backs are: the wall between them. */
+  through: number;
+  /** One of each pair leads: it draws the masonry between them, and both hatch from its middle. */
+  leads: boolean;
+};
+
+/** The widest wall two fireplaces can share a chimney through (feet), with a little to spare. */
+const CHIMNEY_WALL_MAX_FT = 13 / 12;
+
+/** Each masonry fireplace that's back to back with another, by id. */
+export function sharedChimneys(fixtures: Fixture[]): Map<string, SharedChimney> {
+  const fires = fixtures.filter((f) => f.kind === "fireplace");
+  const candidates: { a: Fixture; b: Fixture; overlap: number; through: number }[] = [];
+  for (let i = 0; i < fires.length; i++) {
+    for (let j = i + 1; j < fires.length; j++) {
+      const a = fires[i];
+      const b = fires[j];
+      const mine = fixtureAxes(a.rotation);
+      const theirs = fixtureAxes(b.rotation).facing;
+      if (mine.facing.x * theirs.x + mine.facing.y * theirs.y > -0.999) continue;
+      const { u, v } = toFixtureLocal(a, fixturePoint(b, 0, -b.depth / 2));
+      const through = -a.depth / 2 - v;
+      if (through < -0.01 || through > CHIMNEY_WALL_MAX_FT) continue;
+      const overlap = Math.min(a.width / 2, u + b.width / 2) - Math.max(-a.width / 2, u - b.width / 2);
+      if (overlap >= 1) candidates.push({ a, b, overlap, through: Math.max(0, through) });
+    }
+  }
+  const shared = new Map<string, SharedChimney>();
+  for (const { a, b, through } of candidates.sort((x, y) => y.overlap - x.overlap)) {
+    if (shared.has(a.id) || shared.has(b.id)) continue;
+    const span = (f: Fixture, other: Fixture) => {
+      const u = toFixtureLocal(f, other.center).u;
+      return { from: Math.max(-f.width / 2, u - other.width / 2), to: Math.min(f.width / 2, u + other.width / 2) };
+    };
+    shared.set(a.id, { partner: b, ...span(a, b), through, leads: true });
+    shared.set(b.id, { partner: a, ...span(b, a), through, leads: false });
+  }
+  return shared;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Placement
 
@@ -873,6 +927,26 @@ export function placeFixture(
     const toHi = hi - (c + reach);
     if (toLo < pull && toLo <= toHi) c = lo + reach;
     else if (toHi < pull) c = hi - reach;
+  }
+
+  // A fireplace lines up with one backed onto the other side of the wall, to share its chimney,
+  // when it's put down near enough opposite it and there's room for it there.
+  if (sharesChimney(spec.kind)) {
+    const wanted = Math.min(Math.max(best.along, 0), len);
+    let nearest = pull;
+    for (const other of floor.fixtures) {
+      if (other.id === opts.excludeId || !sharesChimney(other.kind)) continue;
+      const theirs = fixtureAxes(other.rotation).facing;
+      if (theirs.x * facing.x + theirs.y * facing.y > -0.999) continue;
+      const back = fixturePoint(other, 0, -other.depth / 2);
+      const behind = (back.x - origin.x) * facing.x + (back.y - origin.y) * facing.y;
+      if (Math.abs(behind + 2 * half) > 1.5 / 12) continue;
+      const at = (back.x - origin.x) * dir.x + (back.y - origin.y) * dir.y;
+      const off = Math.abs(at - wanted);
+      if (off >= nearest || at < 0 || at > len || at - reach < lo - 1e-6 || at + reach > hi + 1e-6) continue;
+      nearest = off;
+      c = at;
+    }
   }
 
   // What's built into a corner goes to the nearer one along this wall, however far, and turns

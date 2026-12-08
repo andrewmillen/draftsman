@@ -113,6 +113,8 @@ function splitRoom(floor: Floor, room: Room, a: string, b: string, newWallId: st
   const ia = room.nodeIds.indexOf(a);
   const ib = room.nodeIds.indexOf(b);
   if (ia === -1 || ib === -1) return null;
+  // A room that's lost a corner is out of date; rooms are worked out again after the wall's in.
+  if (room.nodeIds.some((id) => !floor.nodes[id])) return null;
 
   const polygon = room.nodeIds.map((id) => nodePoint(floor, id));
   const pa = nodePoint(floor, a);
@@ -150,6 +152,20 @@ function splitRoom(floor: Floor, room: Room, a: string, b: string, newWallId: st
  * divides an existing room, the room is split; if it closes a new loop, a room is created.
  */
 export function placeWall(
+  floor: Floor,
+  start: SnapTarget,
+  end: SnapTarget,
+  thickness: number,
+  build?: WallBuild
+): { floor: Floor; endNodeId: string; closedRoom: boolean } | null {
+  const placed = placeWallOnly(floor, start, end, thickness, build);
+  // The bookkeeping above follows simple loops. A room can also wrap a wall that stands in it
+  // (walked up one side and back down the other), which it doesn't, so the rooms are worked out
+  // from the walls once more: each keeps its id, name and floor.
+  return placed && { ...placed, floor: { ...placed.floor, rooms: detectRooms(placed.floor) } };
+}
+
+function placeWallOnly(
   floor: Floor,
   start: SnapTarget,
   end: SnapTarget,
@@ -293,9 +309,12 @@ export function deleteWall(floor: Floor, wallId: string, heal = true): Floor {
   const wall = floor.walls.find((w) => w.id === wallId);
   if (!wall) return floor;
 
+  // Two rooms sharing the wall become one, which keeps a name and floor from either. Any other
+  // room that had it is settled when the rooms are worked out again, below.
   const touching = floor.rooms.filter((r) => r.wallIds.includes(wallId));
-  let rooms = floor.rooms.filter((r) => !r.wallIds.includes(wallId));
-  if (touching.length === 2) {
+  let rooms = floor.rooms;
+  if (touching.length === 2 && touching.every((r) => r.wallIds.filter((id) => id === wallId).length === 1)) {
+    rooms = floor.rooms.filter((r) => !r.wallIds.includes(wallId));
     const [r1, r2] = touching;
     const p1 = loopWithout(r1, wallId); // from one end of the wall around to the other
     const p2 = loopWithout(r2, wallId);
@@ -330,7 +349,7 @@ export function deleteWall(floor: Floor, wallId: string, heal = true): Floor {
   if (!heal) return next;
   next = healNode(next, wall.startNodeId);
   next = healNode(next, wall.endNodeId);
-  return next;
+  return { ...next, rooms: detectRooms(next) };
 }
 
 /**
@@ -349,7 +368,7 @@ export function deleteWalls(floor: Floor, wallIds: string[]): Floor {
     next = deleteWall(next, id, false);
   }
   for (const nodeId of ends) next = healNode(next, nodeId);
-  return next;
+  return next === floor ? floor : { ...next, rooms: detectRooms(next) };
 }
 
 /**
@@ -386,6 +405,102 @@ export function moveNodes(floor: Floor, moves: Record<string, Point>): Floor {
   });
 
   return { ...floor, nodes, openings };
+}
+
+/** The other wall at one end of `wall` that carries straight on from it, if there is one. */
+function seriesWallAt(floor: Floor, wall: Wall, nodeId: string): Wall | null {
+  const here = floor.nodes[nodeId]?.point;
+  const far = floor.nodes[wall.startNodeId === nodeId ? wall.endNodeId : wall.startNodeId]?.point;
+  if (!here || !far) return null;
+  const len = distance(here, far);
+  if (len < ON_WALL_EPSILON) return null;
+  for (const other of floor.walls) {
+    if (other.id === wall.id || (other.startNodeId !== nodeId && other.endNodeId !== nodeId)) continue;
+    const to = floor.nodes[other.startNodeId === nodeId ? other.endNodeId : other.startNodeId]?.point;
+    if (!to) continue;
+    const otherLen = distance(here, to);
+    if (otherLen < ON_WALL_EPSILON) continue;
+    const dot = ((far.x - here.x) * (to.x - here.x) + (far.y - here.y) * (to.y - here.y)) / (len * otherLen);
+    if (dot < -0.999) return other;
+  }
+  return null;
+}
+
+/** Whether a wall is one stretch of a longer run: another wall carries straight on from an end of it. */
+export function wallInSeries(floor: Floor, wallId: string): boolean {
+  const wall = floor.walls.find((w) => w.id === wallId);
+  return !!wall && (seriesWallAt(floor, wall, wall.startNodeId) !== null || seriesWallAt(floor, wall, wall.endNodeId) !== null);
+}
+
+/** Ids for the corners and walls an extrusion makes, the same all through a drag. */
+export type ExtrudeIds = { startNodeId: string; endNodeId: string; startWallId: string; endWallId: string };
+
+/**
+ * Pushes one stretch of a run of walls out sideways by `offset` (a bump-out, or a recess): at
+ * each end where another wall carries straight on, that wall stays where it is and a new short
+ * wall joins the two; an end at a corner just moves, as when a wall is dragged. Always worked
+ * out from the floor as it was before the drag, so it can be called again as the drag goes on.
+ */
+export function extrudeWall(floor: Floor, wallId: string, offset: Point, ids: ExtrudeIds): Floor {
+  const wall = floor.walls.find((w) => w.id === wallId);
+  const out = Math.hypot(offset.x, offset.y);
+  if (!wall || out < ON_WALL_EPSILON) return floor;
+
+  let f = floor;
+  let moved: Wall = wall;
+  const moves: Record<string, Point> = {};
+  const ends = [
+    { key: "startNodeId" as const, nodeId: wall.startNodeId, newNodeId: ids.startNodeId, newWallId: ids.startWallId },
+    { key: "endNodeId" as const, nodeId: wall.endNodeId, newNodeId: ids.endNodeId, newWallId: ids.endWallId },
+  ];
+  for (const end of ends) {
+    const here = floor.nodes[end.nodeId]?.point;
+    if (!here) return floor;
+    const target = { x: here.x + offset.x, y: here.y + offset.y };
+    if (!seriesWallAt(floor, wall, end.nodeId)) {
+      moves[end.nodeId] = target;
+      continue;
+    }
+    // A wall already running out that way from this corner (a partition on the side it's pushed
+    // to) is the return wall, as far as it goes: this one slides along it, onto its far end, or
+    // past it with a new wall carrying on from there.
+    let from = end.nodeId;
+    const along = floor.walls
+      .filter((other) => other.id !== wall.id && (other.startNodeId === end.nodeId || other.endNodeId === end.nodeId))
+      .map((other) => {
+        const farId = other.startNodeId === end.nodeId ? other.endNodeId : other.startNodeId;
+        const to = floor.nodes[farId]?.point;
+        const len = to ? distance(here, to) : 0;
+        const runsOut = to && len > ON_WALL_EPSILON && ((to.x - here.x) * offset.x + (to.y - here.y) * offset.y) / (len * out) > 0.999;
+        return runsOut ? { other, farId, len } : null;
+      })
+      .find((x) => x !== null);
+    if (along) {
+      if (Math.abs(along.len - out) < ON_WALL_EPSILON * 10) {
+        moved = { ...moved, [end.key]: along.farId };
+        continue;
+      }
+      const split = along.len > out ? splitWall(f, along.other.id, target) : null;
+      if (split) {
+        f = split.floor;
+        moved = { ...moved, [end.key]: split.nodeId };
+        continue;
+      }
+      from = along.farId;
+    }
+    f = {
+      ...f,
+      nodes: { ...f.nodes, [end.newNodeId]: { id: end.newNodeId, point: target } },
+      walls: [...f.walls, { ...wall, id: end.newWallId, startNodeId: from, endNodeId: end.newNodeId }],
+    };
+    moved = { ...moved, [end.key]: end.newNodeId };
+  }
+
+  f = moveNodes({ ...f, walls: f.walls.map((w) => (w.id === wall.id ? moved : w)) }, moves);
+  // The wall itself is as long as it was, so its own doors and windows stay where they were on it.
+  const kept = new Map(floor.openings.filter((o) => o.wallId === wall.id).map((o) => [o.id, o]));
+  f = { ...f, openings: f.openings.map((o) => kept.get(o.id) ?? o) };
+  return { ...f, rooms: detectRooms(f) };
 }
 
 type Face = { nodeIds: string[]; wallIds: string[]; signedArea: number };

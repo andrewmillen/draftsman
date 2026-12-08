@@ -22,11 +22,13 @@ type WallShapeProps = {
   showLength?: boolean;
   font: string;
   onWallClick?: (e: KonvaEventObject<MouseEvent | TouchEvent>) => void;
-  /** Whole-wall drag: called at the start, then with the total offset (feet) on every move. */
-  onWallDragStart?: () => void;
-  /** `shift` locks the move to one axis. */
-  /** `free` with ⌘ held: no grid, no lining up. */
-  onWallDragMove?: (delta: Point, shift: boolean, free: boolean) => void;
+  /**
+   * Whole-wall drag: called at the start (`extrude` with ⌘ held as it begins), then with the
+   * total offset (feet) on every move.
+   */
+  onWallDragStart?: (extrude: boolean) => void;
+  /** `shift` locks the move to one axis; `free` with ⌘ or ⌥ held (`alt` for ⌥ alone): no grid, no lining up. */
+  onWallDragMove?: (delta: Point, shift: boolean, free: boolean, alt: boolean) => void;
   onWallDragEnd?: () => void;
   /** `shift` keeps the wall square (horizontal or vertical). */
   onMoveStartNode?: (point: Point, shift: boolean, free: boolean) => void;
@@ -75,7 +77,7 @@ export default function WallShape({
 
   function handleWallDragStart(e: KonvaEventObject<DragEvent>) {
     dragOriginRef.current = e.target.getStage()?.getPointerPosition() ?? null;
-    onWallDragStart?.();
+    onWallDragStart?.(e.evt.metaKey);
   }
 
   function handleWallDragMove(e: KonvaEventObject<DragEvent>) {
@@ -89,7 +91,8 @@ export default function WallShape({
         y: (pointer.y - origin.y) / (zoom * PIXELS_PER_FOOT),
       },
       e.evt.shiftKey,
-      snapOff(e.evt)
+      snapOff(e.evt),
+      e.evt.altKey
     );
   }
 

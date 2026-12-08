@@ -5,7 +5,9 @@ import { Group, Layer, Rect, Shape, Stage, Text } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import type Konva from "konva";
 import { usePlanStore, useActiveFloor, useFloorBelow } from "@/lib/store";
-import type { Counter, CounterKind, Fixture, FixtureKind, Opening, Point, Tool } from "@/lib/types";
+import { nanoid } from "nanoid";
+import type { Counter, CounterKind, Fixture, FixtureKind, Floor, Opening, Point, Tool } from "@/lib/types";
+import { wallInSeries, type ExtrudeIds } from "@/lib/planOps";
 import { PIXELS_PER_FOOT, formatFeetInches, screenToWorld, worldToScreen } from "@/lib/units";
 import { snapOff } from "@/lib/keys";
 import {
@@ -84,6 +86,7 @@ import {
   nextFixtureKind,
   placeFixture,
   reshapeFixture,
+  sharesChimney,
   rotateDegrees,
   setInto,
   stepFixtureSize,
@@ -144,6 +147,7 @@ function contextualHint({
   tool,
   drafting,
   selectedWall,
+  selectedWallInSeries,
   selectedOpening,
   selectedSwings,
   selectedRoom,
@@ -158,6 +162,7 @@ function contextualHint({
   placingFixture,
   placingFreeStanding,
   placingInCorner,
+  placingLinesUp,
   selectedCounter,
   counterTool,
   wallTool,
@@ -165,6 +170,8 @@ function contextualHint({
   tool: Tool;
   drafting: boolean;
   selectedWall: boolean;
+  /** Whether it's one stretch of a longer run of walls, so ⌘-drag pulls it out of the run. */
+  selectedWallInSeries: boolean;
   selectedOpening: "door" | "window" | null;
   /** Whether the selected door or window swings (and so can be flipped). */
   selectedSwings: boolean;
@@ -189,6 +196,8 @@ function contextualHint({
   placingFreeStanding: boolean;
   /** Whether it's built into a corner (a corner fireplace). */
   placingInCorner: boolean;
+  /** Whether it lines up with one backed onto the other side of the wall (a fireplace). */
+  placingLinesUp: boolean;
   /** What the selected counter run is ("counter", "upper cabinets"), if one is selected. */
   selectedCounter: string | null;
   /** With the Counter tool: what it lays, and whether a run is being drawn. */
@@ -218,7 +227,11 @@ function contextualHint({
       if (selectedFixture)
         return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Arrow keys nudge · Click elsewhere to add another`;
       return `Click to add a ${placingFixture} · ${
-        placingFreeStanding ? "It stands where you click" : placingInCorner ? "It fits into the nearest corner" : "It backs onto the nearest wall"
+        placingFreeStanding ? "It stands where you click" : placingInCorner
+          ? "It fits into the nearest corner"
+          : placingLinesUp
+            ? "It backs onto the nearest wall, in line with a fireplace behind it"
+            : "It backs onto the nearest wall"
       } · R turns it, ⌘ for free`;
     case "wall":
       if (wallTool.column)
@@ -230,13 +243,13 @@ function contextualHint({
           }W for ${wallTool.next}`;
     case "door":
       if (selectedOpening === "door")
-        return "D for the next type, Tab for the next width · Drag to slide · Click another wall to add another door";
+        return "D for the next type, Tab for the next width · Drag or arrow keys slide it · Click another wall to add another door";
       return hasWalls
         ? `Click a wall to add a ${placing}${placingSwings ? " · Swings toward your cursor's side" : ""} · Snaps to even spacing, ⌘ for free`
         : "Draw some walls first (W)";
     case "window":
       if (selectedOpening === "window")
-        return "S for the next type, Tab for the next width · Drag to slide · Click another wall to add another window";
+        return "S for the next type, Tab for the next width · Drag or arrow keys slide it · Click another wall to add another window";
       return hasWalls ? `Click a wall to add a ${placing} · Snaps to center and even spacing, ⌘ for free` : "Draw some walls first (W)";
     case "multiselect":
       if (wallsLocked) return "Walls are locked · Unlock them under View → Layers to select them";
@@ -245,17 +258,19 @@ function contextualHint({
     case "select":
       if (selectedOpening === "door")
         return selectedSwings
-          ? "D for the next type, Tab for the next width · Drag to slide it · ⇧H / ⇧V flip it"
-          : "D for the next type, Tab for the next width · Drag to slide it, ⌘ for free";
+          ? "D for the next type, Tab for the next width · Drag or arrow keys slide it · ⇧H / ⇧V flip it"
+          : "D for the next type, Tab for the next width · Drag or arrow keys slide it, ⌘ for free";
       if (selectedOpening === "window")
         return selectedSwings
-          ? "S for the next type, Tab for the next width · Drag to slide it · ⇧H / ⇧V flip it"
-          : "S for the next type, Tab for the next width · Drag to slide it, ⌘ for free";
+          ? "S for the next type, Tab for the next width · Drag or arrow keys slide it · ⇧H / ⇧V flip it"
+          : "S for the next type, Tab for the next width · Drag or arrow keys slide it, ⌘ for free";
       if (selectedFixture)
         return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Drag (⌘ for free) or arrow keys to move · X removes`;
       if (selectedCounter) return "C switches base and upper cabinets · Delete or X removes";
       if (selectedRoom) return "Name the room and pick its floor · Enter to finish · Click another room to edit it";
-      if (selectedWall) return "W for the next material · Drag to move or drag an end to reshape, ⌘ for free · X removes";
+      if (selectedWall && selectedWallInSeries)
+        return "W for the next material · Drag or arrow keys move it, ⌘-drag pulls it out of its run (⌥ for free) · X removes";
+      if (selectedWall) return "W for the next material · Drag or arrow keys move it, drag an end to reshape, ⌘ for free · X removes";
       if (wallsLocked) return "Walls are locked · Click a room to name it and pick its floor";
       return "Click anything to edit it · Click a dimension to type it · Drag the background to pan";
   }
@@ -311,6 +326,7 @@ export default function PlanCanvas() {
   const setPan = usePlanStore((s) => s.setPan);
   const moveNode = usePlanStore((s) => s.moveNode);
   const moveNodes = usePlanStore((s) => s.moveNodes);
+  const extrudeWall = usePlanStore((s) => s.extrudeWall);
   const placeWall = usePlanStore((s) => s.placeWall);
   const deleteWall = usePlanStore((s) => s.deleteWall);
   const setWallBuild = usePlanStore((s) => s.setWallBuild);
@@ -582,6 +598,9 @@ export default function PlanCanvas() {
 
   // Where a wall's corners were when a whole-wall drag began.
   const wallDragOriginRef = useRef<{ start: Point; end: Point } | null>(null);
+  // Set while a wall is being pulled out of its run (⌘-drag): the floor as it was, and the ids
+  // of what the pull makes.
+  const extrudeRef = useRef<{ base: Floor; ends: Set<string>; ids: ExtrudeIds } | null>(null);
 
   // The menu hides while an opening is being dragged, so it doesn't chase the cursor.
   const [draggingOpening, setDraggingOpening] = useState(false);
@@ -782,6 +801,78 @@ export default function PlanCanvas() {
       for (const f of moving) updateFixture(f.id, { center: { x: f.center.x + dx, y: f.center.y + dy } });
     });
     return true;
+  }
+
+  /**
+   * Arrow keys also slide the selected door or window (or, with Multi-select, the picked ones)
+   * along its wall, an inch or a foot: an arrow pointing more along the wall than across it
+   * moves it that way, and it stops at the wall's ends.
+   */
+  function nudgeOpenings(dx: number, dy: number): boolean {
+    const state = usePlanStore.getState();
+    const floor = state.floors.find((f) => f.id === state.activeFloorId);
+    if (!floor || wallsLocked) return false;
+    const ids =
+      state.tool === "multiselect" ? state.multiSelection.openings : state.selectedOpeningId ? [state.selectedOpeningId] : [];
+    const step = Math.hypot(dx, dy);
+    let handled = false;
+    transact(() => {
+      for (const o of floor.openings) {
+        if (!ids.includes(o.id)) continue;
+        // One on a wall that's being nudged too rides along with its wall instead.
+        if (state.tool === "multiselect" && state.multiSelection.walls.includes(o.wallId)) continue;
+        const wall = floor.walls.find((w) => w.id === o.wallId);
+        const [a, b] = wall ? wallEnds(floor, wall) : [];
+        if (!a || !b) continue;
+        const len = distance(a, b);
+        if (len < 1e-9) continue;
+        const along = (dx * (b.x - a.x) + dy * (b.y - a.y)) / len;
+        if (Math.abs(along) < step * 0.5) continue;
+        handled = true;
+        const offset = clampOpeningOffset(o.offset + Math.sign(along) * step, o.width, len);
+        if (offset !== o.offset) moveOpening(o.id, offset);
+      }
+    });
+    return handled;
+  }
+
+  /**
+   * Arrow keys also move the selected wall (or, with Multi-select, the picked ones) an inch or a
+   * foot, as dragging it does: its corners go with it, and so do the walls joined to them.
+   */
+  function nudgeWalls(dx: number, dy: number): boolean {
+    const state = usePlanStore.getState();
+    const floor = state.floors.find((f) => f.id === state.activeFloorId);
+    if (!floor || !canEditWalls) return false;
+    // A wall only shows as selected with the Select tool out.
+    const ids =
+      state.tool === "multiselect"
+        ? state.multiSelection.walls
+        : state.tool === "select" && state.selectedWallId
+          ? [state.selectedWallId]
+          : [];
+    const moves: Record<string, Point> = {};
+    for (const wall of floor.walls) {
+      if (!ids.includes(wall.id)) continue;
+      for (const nodeId of [wall.startNodeId, wall.endNodeId]) {
+        const p = floor.nodes[nodeId]?.point;
+        if (p) moves[nodeId] = { x: p.x + dx, y: p.y + dy };
+      }
+    }
+    if (Object.keys(moves).length === 0) return false;
+    transact(() => moveNodes(moves));
+    return true;
+  }
+
+  /** Arrow keys: whatever's selected that can be nudged, as one undo step. */
+  function nudgeSelection(dx: number, dy: number): boolean {
+    let handled = false;
+    transact(() => {
+      handled = nudgeFixtures(dx, dy);
+      handled = nudgeOpenings(dx, dy) || handled;
+      handled = nudgeWalls(dx, dy) || handled;
+    });
+    return handled;
   }
 
   /**
@@ -1027,7 +1118,7 @@ export default function PlanCanvas() {
     rotate: rotateFixture,
     flip: flipFixtureOn,
     counter: cycleCounterKind,
-    nudge: nudgeFixtures,
+    nudge: nudgeSelection,
     wall: cycleWallMaterial,
     thickness: stepWallThickness,
   });
@@ -1041,7 +1132,7 @@ export default function PlanCanvas() {
       rotate: rotateFixture,
       flip: flipFixtureOn,
       counter: cycleCounterKind,
-      nudge: nudgeFixtures,
+      nudge: nudgeSelection,
       wall: cycleWallMaterial,
       thickness: stepWallThickness,
     };
@@ -1687,6 +1778,7 @@ export default function PlanCanvas() {
     tool,
     drafting,
     selectedWall: Boolean(visibleSelectedWallId),
+    selectedWallInSeries: Boolean(visibleSelectedWallId && wallInSeries(activeFloor, visibleSelectedWallId)),
     selectedOpening: selectedOpening?.kind ?? null,
     selectedSwings: selectedOpening ? swingReach(selectedOpening) > 0 : false,
     selectedRoom: tool === "select" && Boolean(selectedRoomId),
@@ -1714,6 +1806,7 @@ export default function PlanCanvas() {
       : null,
     placingFreeStanding: Boolean(placingFixture && fixtureType(placingFixture).freeStanding),
     placingInCorner: Boolean(placingFixture && fixtureType(placingFixture).corner),
+    placingLinesUp: Boolean(placingFixture && sharesChimney(placingFixture)),
     placingFixture: `${formatFeetInches(presetSize.widthIn / 12)} × ${formatFeetInches(presetSize.depthIn / 12)} ${fixtureName({
       kind: placingFixture ?? "toilet",
       width: presetSize.widthIn / 12,
@@ -2022,18 +2115,53 @@ export default function PlanCanvas() {
                   onWallClick={() => {
                     if (tool === "select") selectWall(wall.id);
                   }}
-                  onWallDragStart={() => {
+                  onWallDragStart={(extrude) => {
                     // Remember where the wall started, so every move is relative to that and
                     // the whole drag is one undo step.
                     // Pressing on a wall and dragging selects and moves it in one go.
                     selectWall(wall.id);
                     wallDragOriginRef.current = { start, end };
+                    // ⌘ on a stretch of a longer run pulls just that stretch out of it.
+                    extrudeRef.current =
+                      extrude && wallInSeries(activeFloor, wall.id)
+                        ? {
+                            base: activeFloor,
+                            ends: new Set([wall.startNodeId, wall.endNodeId]),
+                            ids: { startNodeId: nanoid(), endNodeId: nanoid(), startWallId: nanoid(), endWallId: nanoid() },
+                          }
+                        : null;
                     setWallGesture(true);
                     beginBatch();
                   }}
-                  onWallDragMove={(delta, shift, free) => {
+                  onWallDragMove={(delta, shift, free, alt) => {
                     const origin = wallDragOriginRef.current;
                     if (!origin) return;
+                    const extruding = extrudeRef.current;
+                    if (extruding) {
+                      // Straight out from the wall, either way. ⌘ is what started it, so here
+                      // it's ⌥ that turns the grid and lining up off.
+                      const len = distance(origin.start, origin.end) || 1;
+                      const normal = { x: -(origin.end.y - origin.start.y) / len, y: (origin.end.x - origin.start.x) / len };
+                      let out = delta.x * normal.x + delta.y * normal.y;
+                      if (!alt && showGrid) out = Math.round(out / gridSize) * gridSize;
+                      let offset = { x: normal.x * out, y: normal.y * out };
+                      const lockX = Math.abs(normal.x) < 1e-6;
+                      const lockY = Math.abs(normal.y) < 1e-6;
+                      if (!alt && (lockX || lockY)) {
+                        const aligned = alignOffset([origin.start, origin.end], offset, extruding.base, {
+                          tolerance: snapTolerance,
+                          exclude: extruding.ends,
+                          lockX,
+                          lockY,
+                        });
+                        offset = aligned.delta;
+                        setDragGuides(aligned.guides);
+                      } else {
+                        setDragGuides([]);
+                      }
+                      extrudeWall(extruding.base, wall.id, offset, extruding.ids);
+                      return;
+                    }
                     // Shift locks the move to whichever axis it's mostly along.
                     const locked = shift ? constrainToAxis({ x: 0, y: 0 }, delta) : delta;
                     // ⌘: exactly where it's dragged, no grid and no lining up.
@@ -2062,6 +2190,7 @@ export default function PlanCanvas() {
                   }}
                   onWallDragEnd={() => {
                     wallDragOriginRef.current = null;
+                    extrudeRef.current = null;
                     setWallGesture(false);
                     setDragGuides([]);
                     endBatch();
