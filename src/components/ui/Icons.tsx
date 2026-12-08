@@ -469,6 +469,14 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <path d="M6 16v10h20V16" {...thin} />
         </>
       )}
+      {kind === "corner-fireplace" && (
+        <>
+          <path d="M4 4h22L4 26z" fill="currentColor" fillOpacity={0.12} />
+          <path d="M4 4h22L4 26z" />
+          <path d="M19 11l-5-1-4 4 1 5z" {...thin} fill="white" />
+          <path d="M22.5 7.5l5.5 5.5L13 28l-5.5-5.5" {...thin} />
+        </>
+      )}
       {kind === "wood-stove" && (
         <>
           <rect x="5" y="3" width="22" height="26" {...thin} strokeDasharray="2 2" />

@@ -125,6 +125,7 @@ export type FixtureKind =
   | "concrete-column"
   | "round-column"
   | "fireplace"
+  | "corner-fireplace"
   | "wood-stove"
   | "gas-fireplace";
 

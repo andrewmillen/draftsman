@@ -44,6 +44,8 @@ type FixtureType = {
   inCounter?: boolean;
   /** Stands out in the room (an island, a dining table): it doesn't back onto walls. */
   freeStanding?: boolean;
+  /** Built into a corner, its face across it (a corner fireplace): a triangle, not a box. */
+  corner?: boolean;
   /** Size chips' names, matched by width, where the size alone isn't what people call it. */
   sizeNames?: Record<number, string>;
 };
@@ -309,6 +311,17 @@ export const FIXTURE_TYPES: FixtureType[] = [
     sizeNames: { 60: '36" opening', 72: '42" opening', 84: '48" opening' },
   },
   {
+    id: "corner-fireplace",
+    label: "Corner",
+    name: "Corner fireplace",
+    category: "fireplace",
+    description: `A masonry fireplace built across a corner, facing the room on the diagonal: it warms two seating areas and takes no wall. It runs the same distance down each wall, and wants the same hearth, ${HEARTH_FRONT_IN}" out in front of the opening.`,
+    // A 30", 36" or 42" opening across the corner; the size is how far it runs down each wall.
+    sizes: [48, 54, 60].map((leg) => ({ widthIn: leg, depthIn: leg })),
+    sizeNames: { 48: '30" opening', 54: '36" opening', 60: '42" opening' },
+    corner: true,
+  },
+  {
     id: "wood-stove",
     label: "Wood stove",
     category: "fireplace",
@@ -369,6 +382,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
 
 export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   fireplace: { widthIn: 60, depthIn: 24 },
+  "corner-fireplace": { widthIn: 54, depthIn: 54 },
   "wood-stove": { widthIn: 24, depthIn: 28 },
   "gas-fireplace": { widthIn: 48, depthIn: 20 },
   toilet: { widthIn: 20, depthIn: 30 },
@@ -490,11 +504,22 @@ export function fixturePoint(f: Pick<Fixture, "center" | "rotation">, u: number,
   return { x: f.center.x + across.x * u + facing.x * v, y: f.center.y + across.y * u + facing.y * v };
 }
 
-/** Its outline: back left, back right, front right, front left. */
+/** Its bounding box: back left, back right, front right, front left. */
 export function fixtureCorners(f: Pick<Fixture, "center" | "rotation" | "width" | "depth">): Point[] {
   const w = f.width / 2;
   const d = f.depth / 2;
   return [fixturePoint(f, -w, -d), fixturePoint(f, w, -d), fixturePoint(f, w, d), fixturePoint(f, -w, d)];
+}
+
+/**
+ * Its outline as built. A box, but for what's built into a corner: a triangle, its square corner
+ * at the back left (back right when mirrored) and its face running across from wall to wall.
+ */
+export function fixtureOutline(f: Pick<Fixture, "kind" | "center" | "rotation" | "width" | "depth" | "mirrored">): Point[] {
+  if (!fixtureType(f.kind).corner) return fixtureCorners(f);
+  const w = (f.width / 2) * (f.mirrored ? -1 : 1);
+  const d = f.depth / 2;
+  return [fixturePoint(f, -w, -d), fixturePoint(f, w, -d), fixturePoint(f, -w, d)];
 }
 
 /** A point in the fixture's own coordinates. */
@@ -567,6 +592,31 @@ export function fireplaceOpening(width: number): number {
   return Math.max(width - 2, width * 0.5);
 }
 
+/** A corner fireplace's opening (feet), across its face: 18" less than it runs down each wall. */
+export function cornerFireplaceOpening(leg: number): number {
+  return Math.max(leg - 1.5, leg * 0.5);
+}
+
+/**
+ * A corner fireplace's hearth, in its own coordinates (before any mirroring): a strip along its
+ * diagonal face, as wide as the opening and its margins, reaching out into the room.
+ */
+export function cornerHearthLocal(f: Pick<Fixture, "width" | "depth">): [number, number][] {
+  const IN = 1 / 12;
+  const face = Math.hypot(f.width, f.depth);
+  const half = Math.min(cornerFireplaceOpening(f.width) / 2 + HEARTH_SIDE_IN * IN, face / 2);
+  // Along the face (from the back wall's end of it toward the side wall's), and out of it.
+  const t = { u: -f.width / face, v: f.depth / face };
+  const n = { u: f.depth / face, v: f.width / face };
+  const out = HEARTH_FRONT_IN * IN;
+  return [
+    [-t.u * half, -t.v * half],
+    [t.u * half, t.v * half],
+    [t.u * half + n.u * out, t.v * half + n.v * out],
+    [-t.u * half + n.u * out, -t.v * half + n.v * out],
+  ];
+}
+
 /**
  * The floor in front of a fire that has to be kept clear: a masonry fireplace's hearth, or the
  * pad a wood stove stands on (from the wall behind it). Null for anything else.
@@ -579,6 +629,10 @@ export function fixtureHearth(f: Fixture): Point[] | null {
   if (f.kind === "fireplace") {
     const half = fireplaceOpening(f.width) / 2 + HEARTH_SIDE_IN * IN;
     return rect(-half, D, half, D + HEARTH_FRONT_IN * IN);
+  }
+  if (f.kind === "corner-fireplace") {
+    const flip = f.mirrored ? -1 : 1;
+    return cornerHearthLocal(f).map(([u, v]) => fixturePoint(f, u * flip, v));
   }
   if (f.kind === "wood-stove") {
     const half = f.width / 2 + STOVE_PAD_SIDE_IN * IN;
@@ -622,7 +676,8 @@ export function backAgainstWall(floor: Floor, f: Fixture): boolean {
  * onto a wall round to face it.
  */
 export function canFlipFixture(floor: Floor, f: Fixture, axis: FlipAxis): boolean {
-  if (fixtureType(f.kind).category === "structure") return false;
+  // A corner fireplace fits its corner one way only.
+  if (fixtureType(f.kind).category === "structure" || fixtureType(f.kind).corner) return false;
   if (!backAgainstWall(floor, f)) return true;
   const { facing } = fixtureAxes(f.rotation);
   return Math.abs(axis === "horizontal" ? facing.x : facing.y) < 0.5;
@@ -759,6 +814,7 @@ export function placeFixture(
   // it stands on.
   const reach = sideReach(spec.kind, width);
   const spans: { lo: number; hi: number }[] = [];
+  const wallSpans: { lo: number; hi: number }[] = [];
   const project = (pts: Point[]) => {
     const us = pts.map((p) => (p.x - origin.x) * dir.x + (p.y - origin.y) * dir.y);
     const vs = pts.map((p) => (p.x - origin.x) * facing.x + (p.y - origin.y) * facing.y);
@@ -772,6 +828,7 @@ export function placeFixture(
     if (!a || !b) continue;
     const span = project(wallPolygon(a, b, wall.thickness));
     if (span) spans.push(span);
+    if (span) wallSpans.push(span);
   }
   // Counter runs, for what stands beside them (a fridge at the end of one). What's set into a
   // run (a sink, a range) goes right in, but still not into the corner of an L, where the other
@@ -821,12 +878,35 @@ export function placeFixture(
     else if (toHi < pull) c = hi - reach;
   }
 
+  // What's built into a corner goes to the nearer one along this wall, however far, and turns
+  // to put its square corner there (its own left: so a quarter turn on if the corner's to its
+  // right).
+  let turned = rotation;
+  if (type.corner) {
+    let wallLo = -Infinity;
+    let wallHi = Infinity;
+    for (const s of wallSpans) {
+      if (s.lo < c && s.hi > c && s.hi - s.lo > 2 * reach) continue;
+      if ((s.lo + s.hi) / 2 < c) wallLo = Math.max(wallLo, s.hi);
+      else wallHi = Math.min(wallHi, s.lo);
+    }
+    const toLo = c - reach - wallLo;
+    const toHi = wallHi - (c + reach);
+    if (Number.isFinite(toLo) || Number.isFinite(toHi)) {
+      const atLo = toLo <= toHi;
+      c = atLo ? wallLo + reach : wallHi - reach;
+      // Its own left runs with the wall when it faces the wall's +normal side, against it otherwise.
+      const leftIsLo = facing.y * dir.x - facing.x * dir.y > 0;
+      if (atLo !== leftIsLo) turned = rotateDegrees(rotation, 90);
+    }
+  }
+
   return {
     center: {
       x: origin.x + dir.x * c + facing.x * (gap + depth / 2),
       y: origin.y + dir.y * c + facing.y * (gap + depth / 2),
     },
-    rotation,
+    rotation: turned,
     wallId: best.wallId,
   };
 }

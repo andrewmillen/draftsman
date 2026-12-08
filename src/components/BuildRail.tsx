@@ -318,9 +318,11 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
             ? "It sets into a counter, its back on the wall."
             : type.freeStanding
               ? "It stands where you click."
-              : type.wallGapIn
-                ? `It stands ${type.wallGapIn}" off the nearest wall.`
-                : "Its back finds the nearest wall."}{" "}
+              : type.corner
+                ? "It fits into the nearest corner of the wall you click by."
+                : type.wallGapIn
+                  ? `It stands ${type.wallGapIn}" off the nearest wall.`
+                  : "Its back finds the nearest wall."}{" "}
           Press <Kbd>R</Kbd> to turn {type.freeStanding ? "it" : "one standing free"}.
         </span>
       </Note>

@@ -1,7 +1,7 @@
 import type { Floor, Point } from "./types";
 import type { MultiSelection } from "./store";
 import { distance, pointInPolygon, projectOntoSegment, wallPolygon } from "./geometry";
-import { fixtureCorners } from "./fixtures";
+import { fixtureOutline } from "./fixtures";
 import { counterPieces } from "./counters";
 
 /**
@@ -72,7 +72,7 @@ export function itemsInBox(floor: Floor, box: Box, mode: BoxMode): MultiSelectio
   return {
     walls: walls.filter((w) => hit(w.poly)).map((w) => w.id),
     openings: openings.filter((o) => hit(o.poly)).map((o) => o.id),
-    fixtures: floor.fixtures.filter((f) => hit(fixtureCorners(f))).map((f) => f.id),
+    fixtures: floor.fixtures.filter((f) => hit(fixtureOutline(f))).map((f) => f.id),
     counters: floor.counters
       .filter((c) => {
         const pieces = counterPieces(c);
@@ -92,7 +92,7 @@ export function itemAt(
   for (const o of openings) if (pointInPolygon(point, o.poly)) return { kind: "opening", id: o.id };
   for (let i = floor.fixtures.length - 1; i >= 0; i--) {
     const f = floor.fixtures[i];
-    if (pointInPolygon(point, fixtureCorners(f))) return { kind: "fixture", id: f.id };
+    if (pointInPolygon(point, fixtureOutline(f))) return { kind: "fixture", id: f.id };
   }
   for (const c of floor.counters) {
     if (counterPieces(c).some((piece) => pointInPolygon(point, piece))) return { kind: "counter", id: c.id };

@@ -16,6 +16,7 @@ import {
   fixtureCorners,
   fixtureHearth,
   fixtureName,
+  fixtureOutline,
   fixturePoint,
   fixtureType,
   setInto,
@@ -660,6 +661,12 @@ const counterNoun = (c: Counter) => (c.kind === "base" ? "counter" : "upper cabi
 
 /** A fixture's outline pulled in a hair, so one standing flush against a wall doesn't count as in it. */
 function fixtureCore(f: Fixture): Point[] {
+  if (fixtureType(f.kind).corner) {
+    // A triangle in its corner: drawn in a little toward its middle.
+    const pts = fixtureOutline(f);
+    const mid = { x: (pts[0].x + pts[1].x + pts[2].x) / 3, y: (pts[0].y + pts[1].y + pts[2].y) / 3 };
+    return pts.map((p) => ({ x: mid.x + (p.x - mid.x) * 0.96, y: mid.y + (p.y - mid.y) * 0.96 }));
+  }
   const inset = 0.5 / 12;
   return fixtureCorners({ ...f, width: Math.max(0.01, f.width - 2 * inset), depth: Math.max(0.01, f.depth - 2 * inset) });
 }

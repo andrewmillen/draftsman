@@ -21,7 +21,10 @@ import {
   HEARTH_SIDE_IN,
   STOVE_PAD_FRONT_IN,
   STOVE_PAD_SIDE_IN,
+  cornerFireplaceOpening,
+  cornerHearthLocal,
   fireplaceOpening,
+  fixtureOutline,
   fixtureCorners,
   fixturePoint,
   fixtureStack,
@@ -122,7 +125,7 @@ function FixtureHit({
   onMoveStart: () => void;
   onMoveEnd: () => void;
 }) {
-  const outline = fixtureCorners(fixture)
+  const outline = fixtureOutline(fixture)
     .map((p) => worldToScreen(p, zoom, pan))
     .flatMap((p) => [p.x, p.y]);
   // Between where it was grabbed and its center, so it doesn't jump to the cursor.
@@ -255,7 +258,7 @@ export function drawFixture(
   f: Fixture,
   { toScreen, pxPerFoot, color, font, part = "all" }: DrawOptions
 ) {
-  const hearthed = f.kind === "fireplace" || f.kind === "wood-stove";
+  const hearthed = f.kind === "fireplace" || f.kind === "corner-fireplace" || f.kind === "wood-stove";
   if (part === "hearth" && !hearthed) return;
   // Furniture is drawn lighter still, in graphite: it's not built in.
   const furniture = fixtureType(f.kind).category === "furniture";
@@ -584,6 +587,35 @@ export function drawFixture(
         [-opening * 0.3, D - fireDepth],
         [opening * 0.3, D - fireDepth],
         [opening / 2, D],
+      ];
+      path(firebox, ink, heavy, PAPER);
+      path(mass, ink, heavy);
+      break;
+    }
+    case "corner-fireplace": {
+      // Built across a corner: its hearth out in front of the diagonal face first.
+      if (part !== "body") path(cornerHearthLocal(f), light, fine, PAPER);
+      if (part === "hearth") break;
+      // The masonry fills the corner, crosshatched, with the firebox cut into its face.
+      const mass: Local[] = [[-W, -D], [W, -D], [-W, D]];
+      path(mass, ink, heavy, color ? undefined : POCHE);
+      const massScreen = mass.map(([u, v]) => at(u, v));
+      const anchor = at(0, 0);
+      hatchPolygons(ctx, [massScreen], anchor, light);
+      hatchPolygons(ctx, [massScreen], anchor, light, -1);
+      // Along the face (t) and back into the corner (-n), from the middle of the face.
+      const face = Math.hypot(f.width, f.depth);
+      const t = [-f.width / face, f.depth / face];
+      const n = [f.depth / face, f.width / face];
+      const opening = cornerFireplaceOpening(f.width);
+      // Shallow and well splayed, to leave a good thickness of masonry between it and the walls.
+      const fireDepth = 14 * IN;
+      const backHalf = opening / 2 - 8 * IN;
+      const firebox: Local[] = [
+        [-t[0] * (opening / 2), -t[1] * (opening / 2)],
+        [-t[0] * backHalf - n[0] * fireDepth, -t[1] * backHalf - n[1] * fireDepth],
+        [t[0] * backHalf - n[0] * fireDepth, t[1] * backHalf - n[1] * fireDepth],
+        [t[0] * (opening / 2), t[1] * (opening / 2)],
       ];
       path(firebox, ink, heavy, PAPER);
       path(mass, ink, heavy);

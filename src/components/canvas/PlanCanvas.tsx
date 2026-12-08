@@ -156,6 +156,7 @@ function contextualHint({
   selectedFixture,
   placingFixture,
   placingFreeStanding,
+  placingInCorner,
   selectedCounter,
   counterTool,
   wallTool,
@@ -185,6 +186,8 @@ function contextualHint({
   placingFixture: string;
   /** Whether what's placed stands out in the room rather than against a wall (a dining table). */
   placingFreeStanding: boolean;
+  /** Whether it's built into a corner (a corner fireplace). */
+  placingInCorner: boolean;
   /** What the selected counter run is ("counter", "upper cabinets"), if one is selected. */
   selectedCounter: string | null;
   /** With the Counter tool: what it lays, and whether a run is being drawn. */
@@ -214,7 +217,7 @@ function contextualHint({
       if (selectedFixture)
         return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Arrow keys nudge · Click elsewhere to add another`;
       return `Click to add a ${placingFixture} · ${
-        placingFreeStanding ? "It stands where you click" : "It backs onto the nearest wall"
+        placingFreeStanding ? "It stands where you click" : placingInCorner ? "It fits into the nearest corner" : "It backs onto the nearest wall"
       } · R turns it, ⌘ for free`;
     case "wall":
       if (wallTool.column)
@@ -1711,6 +1714,7 @@ export default function PlanCanvas() {
         }
       : null,
     placingFreeStanding: Boolean(placingFixture && fixtureType(placingFixture).freeStanding),
+    placingInCorner: Boolean(placingFixture && fixtureType(placingFixture).corner),
     placingFixture: `${formatFeetInches(presetSize.widthIn / 12)} × ${formatFeetInches(presetSize.depthIn / 12)} ${fixtureName({
       kind: placingFixture ?? "toilet",
       width: presetSize.widthIn / 12,
