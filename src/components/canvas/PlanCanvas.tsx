@@ -95,6 +95,7 @@ import {
   type PlacingCategory,
 } from "@/lib/fixtures";
 import { useHandFont } from "./useHandFont";
+import { wallEnds } from "@/lib/wallAxis";
 import { BLUE_PENCIL, BLUE_PENCIL_FILL, INK, LETTER_SPACING_EM, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
 
 const PAN_DRAG_THRESHOLD_PX = 4;
@@ -429,8 +430,7 @@ export default function PlanCanvas() {
     (id: string) => {
       const opening = activeFloor.openings.find((o) => o.id === id);
       const wall = opening && activeFloor.walls.find((w) => w.id === opening.wallId);
-      const start = wall && activeFloor.nodes[wall.startNodeId]?.point;
-      const end = wall && activeFloor.nodes[wall.endNodeId]?.point;
+      const [start, end] = wall ? wallEnds(activeFloor, wall) : [];
       if (!opening || !wall || !start || !end) return null;
       return { opening, wall, frame: openingFrame(opening, start, end) };
     },
@@ -902,8 +902,7 @@ export default function PlanCanvas() {
     }
     for (const o of activeFloor.openings) {
       const wall = activeFloor.walls.find((w) => w.id === o.wallId);
-      const a = wall && activeFloor.nodes[wall.startNodeId]?.point;
-      const b = wall && activeFloor.nodes[wall.endNodeId]?.point;
+      const [a, b] = wall ? wallEnds(activeFloor, wall) : [];
       if (!wall || !a || !b) continue;
       const len = distance(a, b) || 1;
       for (const along of [o.offset - o.width / 2, o.offset + o.width / 2]) {

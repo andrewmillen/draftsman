@@ -2,6 +2,7 @@ import type { Fixture, FixtureKind, Floor, Point } from "./types";
 import { wallPolygon } from "./geometry";
 import { roomAt } from "./rooms";
 import { counterPieces } from "./counters";
+import { wallEnds } from "./wallAxis";
 
 /**
  * Fixtures, appliances and furniture: what they are, the sizes they're sold in, and how one finds
@@ -660,8 +661,7 @@ export function backAgainstWall(floor: Floor, f: Fixture): boolean {
   const back = fixturePoint(f, 0, -f.depth / 2);
   const reach = wallGap(f.kind) + 1 / 12;
   return floor.walls.some((wall) => {
-    const a = floor.nodes[wall.startNodeId]?.point;
-    const b = floor.nodes[wall.endNodeId]?.point;
+    const [a, b] = wallEnds(floor, wall);
     if (!a || !b) return false;
     const len2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
     if (len2 < 1e-9) return false;
@@ -709,8 +709,7 @@ function placeColumn(floor: Floor, spec: Spec, desired: Point, tolerance: number
   if (best) return { center: best.at, rotation: best.rotation, wallId: best.wallId };
   let onWall: { d: number; at: Point; wallId: string; rotation: number } | null = null;
   for (const wall of floor.walls) {
-    const a = floor.nodes[wall.startNodeId]?.point;
-    const b = floor.nodes[wall.endNodeId]?.point;
+    const [a, b] = wallEnds(floor, wall);
     if (!a || !b) continue;
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     if (len < 1e-6) continue;
@@ -737,13 +736,13 @@ type Spec = Pick<Fixture, "kind" | "width" | "depth" | "rotation">;
  * How far a fixture keeps its center from things beside it: half its width, but a toilet needs
  * its code clearance either side.
  */
-function sideReach(kind: FixtureKind, width: number): number {
+export function sideReach(kind: FixtureKind, width: number): number {
   if (kind === "toilet") return Math.max(width / 2, TOILET_SIDE_CLEARANCE_IN / 12);
   return width / 2 + wallGap(kind);
 }
 
 /** Feet a fixture stands off the wall behind it (and beside it): only a freestanding tub does. */
-function wallGap(kind: FixtureKind): number {
+export function wallGap(kind: FixtureKind): number {
   return (fixtureType(kind).wallGapIn ?? 0) / 12;
 }
 
@@ -777,8 +776,7 @@ export function placeFixture(
   type Candidate = { wallId: string; start: Point; dir: Point; facing: Point; len: number; half: number; along: number; score: number };
   let best: Candidate | null = null;
   for (const wall of floor.walls) {
-    const start = floor.nodes[wall.startNodeId]?.point;
-    const end = floor.nodes[wall.endNodeId]?.point;
+    const [start, end] = wallEnds(floor, wall);
     if (!start || !end) continue;
     const len = Math.hypot(end.x - start.x, end.y - start.y);
     if (len < 1e-6) continue;
@@ -823,8 +821,7 @@ export function placeFixture(
   };
   for (const wall of floor.walls) {
     if (wall.id === best.wallId) continue;
-    const a = floor.nodes[wall.startNodeId]?.point;
-    const b = floor.nodes[wall.endNodeId]?.point;
+    const [a, b] = wallEnds(floor, wall);
     if (!a || !b) continue;
     const span = project(wallPolygon(a, b, wall.thickness));
     if (span) spans.push(span);

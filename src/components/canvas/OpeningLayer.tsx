@@ -11,6 +11,7 @@ import { bayGeometry, bayWallParts, type Local } from "@/lib/bay";
 import { clampOpeningOffset } from "@/lib/openingPlacement";
 import { snapOff } from "@/lib/keys";
 import { PIXELS_PER_FOOT, worldToScreen, screenToWorld } from "@/lib/units";
+import { wallEnds } from "@/lib/wallAxis";
 
 type OpeningLayerProps = {
   floor: Floor;
@@ -76,8 +77,7 @@ export default function OpeningLayer({
       {floor.openings.map((opening) => {
         const wall = floor.walls.find((w) => w.id === opening.wallId);
         if (!wall) return null;
-        const start = floor.nodes[wall.startNodeId]?.point;
-        const end = floor.nodes[wall.endNodeId]?.point;
+        const [start, end] = wallEnds(floor, wall);
         if (!start || !end) return null;
 
         return (

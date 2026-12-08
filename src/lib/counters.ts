@@ -1,5 +1,6 @@
 import type { Counter, Floor, Point, Room } from "./types";
 import { roomAt } from "./rooms";
+import { wallShift } from "./wallAxis";
 
 /**
  * Counter runs. A run is traced along the inside faces of a room's walls, so it turns their
@@ -38,25 +39,28 @@ function signedArea(points: Point[]): number {
 
 /**
  * The inside faces of a room's walls, as a closed loop, ordered so the room is on the +normal
- * side ((-dy, dx)) of each stretch. Each wall is set in by half its own thickness.
+ * side ((-dy, dx)) of each stretch. Each wall is set in by half its own thickness from where its body sits.
  */
 export function roomInterior(floor: Floor, room: Room): Point[] {
   const n = room.nodeIds.length;
   const pts = room.nodeIds.map((id) => floor.nodes[id]?.point);
   if (n < 3 || pts.some((p) => !p)) return [];
   const thickness = room.wallIds.map((id) => floor.walls.find((w) => w.id === id)?.thickness ?? 0.5);
+  const shifts = room.wallIds.map((id) => wallShift(floor, id));
   // Room on the left of each edge.
   const reversed = signedArea(pts as Point[]) < 0;
   const order = reversed ? [...Array(n).keys()].reverse() : [...Array(n).keys()];
   const centers = order.map((i) => (pts as Point[])[i]);
   // Edge i runs centers[i] -> centers[i + 1]. room.wallIds[k] joins nodeIds[k] -> nodeIds[k + 1],
   // so going the other way round, the edge leaving node a for node b is wall b.
-  const edgeThickness = centers.map((_, i) => thickness[reversed ? order[(i + 1) % n] : order[i]]);
+  const edgeWall = centers.map((_, i) => (reversed ? order[(i + 1) % n] : order[i]));
   const lines = centers.map((a, i) => {
     const b = centers[(i + 1) % n];
     const nrm = unitNormal(a, b);
-    const h = edgeThickness[i] / 2;
-    return { p: { x: a.x + nrm.x * h, y: a.y + nrm.y * h }, d: sub(b, a), q: { x: b.x + nrm.x * h, y: b.y + nrm.y * h } };
+    const h = thickness[edgeWall[i]] / 2;
+    // The wall's face: half its thickness in from its line, and over with it if it sits off its line.
+    const off = { x: nrm.x * h + shifts[edgeWall[i]].x, y: nrm.y * h + shifts[edgeWall[i]].y };
+    return { p: { x: a.x + off.x, y: a.y + off.y }, d: sub(b, a), q: { x: b.x + off.x, y: b.y + off.y } };
   });
   const loop: Point[] = [];
   for (let i = 0; i < n; i++) {

@@ -1,6 +1,7 @@
 import type { Floor, Point } from "./types";
 import { pointAlongSegment } from "./geometry";
 import { bayGeometry, bayMiter, bayWallParts, type Local } from "./bay";
+import { wallShifts } from "./wallAxis";
 
 /**
  * The four outline corners of a wall after mitering against its neighbours.
@@ -8,7 +9,7 @@ import { bayGeometry, bayMiter, bayWallParts, type Local } from "./bay";
  */
 export type WallOutline = {
   wallId: string;
-  start: Point; // centerline
+  start: Point; // the middle line of the wall's body
   end: Point;
   thickness: number;
   normal: Point;
@@ -39,6 +40,8 @@ function intersectLines(p: Point, d: Point, q: Point, e: Point): Point | null {
 
 type Incident = {
   wallId: string;
+  /** The node, moved over with the wall's body when it sits off its line (see wallAxis). */
+  origin: Point;
   /** Unit direction pointing away from the node along the wall. */
   dir: Point;
   /** dir rotated +90deg: toward the next wall in increasing-angle order. */
@@ -74,10 +77,14 @@ export function computeWallOutlines(floor: Floor): {
   const incidentByNode = new Map<string, Incident[]>();
   const base = new Map<string, Omit<WallOutline, "startLeft" | "startRight" | "endLeft" | "endRight" | "startFree" | "endFree">>();
 
+  const shifts = wallShifts(floor);
   for (const wall of floor.walls) {
-    const start = floor.nodes[wall.startNodeId]?.point;
-    const end = floor.nodes[wall.endNodeId]?.point;
-    if (!start || !end) continue;
+    const from = floor.nodes[wall.startNodeId]?.point;
+    const to = floor.nodes[wall.endNodeId]?.point;
+    if (!from || !to) continue;
+    const shift = shifts.get(wall.id);
+    const start = shift ? add(from, shift) : from;
+    const end = shift ? add(to, shift) : to;
     const len = Math.hypot(end.x - start.x, end.y - start.y);
     if (len < 1e-9) continue;
     const dir = { x: (end.x - start.x) / len, y: (end.y - start.y) / len };
@@ -85,9 +92,9 @@ export function computeWallOutlines(floor: Floor): {
     const half = wall.thickness / 2;
     base.set(wall.id, { wallId: wall.id, start, end, thickness: wall.thickness, normal });
 
-    const fromStart: Incident = { wallId: wall.id, dir, normal, half, angle: Math.atan2(dir.y, dir.x), atStart: true };
+    const fromStart: Incident = { wallId: wall.id, origin: start, dir, normal, half, angle: Math.atan2(dir.y, dir.x), atStart: true };
     const rev = { x: -dir.x, y: -dir.y };
-    const fromEnd: Incident = { wallId: wall.id, dir: rev, normal: { x: -rev.y, y: rev.x }, half, angle: Math.atan2(rev.y, rev.x), atStart: false };
+    const fromEnd: Incident = { wallId: wall.id, origin: end, dir: rev, normal: { x: -rev.y, y: rev.x }, half, angle: Math.atan2(rev.y, rev.x), atStart: false };
 
     if (!incidentByNode.has(wall.startNodeId)) incidentByNode.set(wall.startNodeId, []);
     if (!incidentByNode.has(wall.endNodeId)) incidentByNode.set(wall.endNodeId, []);
@@ -111,8 +118,8 @@ export function computeWallOutlines(floor: Floor): {
     if (n === 1) {
       const only = incidents[0];
       corners.set(key(only.wallId, only.atStart), {
-        plus: add(node, only.normal, only.half),
-        minus: add(node, only.normal, -only.half),
+        plus: add(only.origin, only.normal, only.half),
+        minus: add(only.origin, only.normal, -only.half),
         free: true,
       });
       continue;
@@ -124,8 +131,8 @@ export function computeWallOutlines(floor: Floor): {
     type Seam = { plus: Point; minus: Point; straight: boolean };
     const seams: Seam[] = incidents.map((cur, i) => {
       const next = incidents[(i + 1) % n];
-      const curFace = add(node, cur.normal, cur.half);
-      const nextFace = add(node, next.normal, -next.half);
+      const curFace = add(cur.origin, cur.normal, cur.half);
+      const nextFace = add(next.origin, next.normal, -next.half);
       const limit = MITER_LIMIT * Math.max(cur.half, next.half);
       const hit = intersectLines(curFace, cur.dir, nextFace, next.dir);
       if (hit && Math.hypot(hit.x - node.x, hit.y - node.y) <= limit) return { plus: hit, minus: hit, straight: false };
@@ -149,7 +156,8 @@ export function computeWallOutlines(floor: Floor): {
       }
       seam.plus = add(seam.plus, thin.dir, reach);
       seam.minus = add(seam.minus, thin.dir, reach);
-      steps.push({ a: seam.plus, b: seam.minus });
+      // No return line on the side the two walls keep flush.
+      if (Math.hypot(seam.plus.x - seam.minus.x, seam.plus.y - seam.minus.y) > 1e-6) steps.push({ a: seam.plus, b: seam.minus });
     });
 
     incidents.forEach((cur, i) => {

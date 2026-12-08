@@ -1,5 +1,6 @@
 import type { Floor, Opening, Point, Wall } from "./types";
 import { distance } from "./geometry";
+import { wallEnds } from "./wallAxis";
 
 /**
  * Smart spacing for doors and windows, as in Figma: while one is placed or slid along its wall,
@@ -35,8 +36,7 @@ const SAME = 1e-4;
 type WallGeo = { wall: Wall; start: Point; end: Point; length: number; dir: Point };
 
 function wallGeo(floor: Floor, wall: Wall): WallGeo | null {
-  const start = floor.nodes[wall.startNodeId]?.point;
-  const end = floor.nodes[wall.endNodeId]?.point;
+  const [start, end] = wallEnds(floor, wall);
   if (!start || !end) return null;
   const length = distance(start, end);
   if (length < 1e-9) return null;

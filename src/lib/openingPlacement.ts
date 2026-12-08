@@ -2,6 +2,7 @@ import type { DoorStyle, Floor, Opening, Point, Wall, WindowStyle } from "./type
 import { distance, pointAlongSegment, pointInPolygon, projectOntoSegment } from "./geometry";
 import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN } from "./catalog";
 import { snapOpeningOffset, type OpeningGuides } from "./openingSnap";
+import { wallEnds } from "./wallAxis";
 
 /** Keeps an opening wholly on its wall. */
 export function clampOpeningOffset(offset: number, width: number, wallLength: number): number {
@@ -39,8 +40,7 @@ type WallHit = { wall: Wall; start: Point; end: Point; along: number; dist: numb
 function nearestWallAt(floor: Floor, world: Point, tolerance: number): WallHit | null {
   let best: WallHit | null = null;
   for (const wall of floor.walls) {
-    const start = floor.nodes[wall.startNodeId]?.point;
-    const end = floor.nodes[wall.endNodeId]?.point;
+    const [start, end] = wallEnds(floor, wall);
     if (!start || !end) continue;
     const along = projectOntoSegment(world, start, end);
     const dist = distance(world, pointAlongSegment(start, end, along));

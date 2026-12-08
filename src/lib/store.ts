@@ -14,6 +14,7 @@ import {
   weldFloor,
 } from "./planOps";
 import { WALL_BUILDS, WALL_BUILD_ORDER, WALL_TYPES, classifyWalls, wallBuild } from "./wallTypes";
+import { reseatOnMovedWalls } from "./reseat";
 import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN } from "./catalog";
 import { outwardSide } from "./openingPlacement";
 import {
@@ -76,6 +77,8 @@ export type PlanState = {
    * the whole house: every floor shares the same site.
    */
   northAngle: number;
+  /** The save format the open plan was brought up to when it was loaded (see FORMAT_VERSION). */
+  format: number;
 
   past: Snapshot[];
   future: Snapshot[];
@@ -236,7 +239,14 @@ export type PersistedPlan = Pick<
   | "showIssueMarkers"
   | "zoom"
   | "pan"
+  | "format"
 >;
+
+/**
+ * The format plans are saved in. 2: a wall carrying straight on from a thicker one sits flush
+ * with it (see wallAxis), and what stands against such a wall was placed against it there.
+ */
+const FORMAT_VERSION = 2;
 
 function pushCapped(stack: Snapshot[], snapshot: Snapshot): Snapshot[] {
   const next = [...stack, snapshot];
@@ -394,6 +404,8 @@ const planStore: StateCreator<PlanState> = (set, get) => {
 
   return {
     ...initial,
+    // No plan is open yet: loading one says what format its data is in.
+    format: 0,
     past: [],
     future: [],
     tool: "wall",
@@ -897,6 +909,7 @@ export function blankPlan(): PersistedPlan {
     showIssueMarkers: true,
     zoom: 1,
     pan: { x: 0, y: 0 },
+    format: FORMAT_VERSION,
   };
 }
 
@@ -918,6 +931,7 @@ export function toPersisted(state: PlanState): PersistedPlan {
     showIssueMarkers: state.showIssueMarkers,
     zoom: state.zoom,
     pan: state.pan,
+    format: state.format,
   };
 }
 
@@ -948,7 +962,10 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     // Rooms are worked out afresh, so plans saved before a fix to finding them get it too
     // (rooms keep their names and floors).
     .map((f) => ({ ...f, rooms: detectRooms(f) }))
-    .map(classifyWalls);
+    .map(classifyWalls)
+    // Plans saved when every wall sat centered on its line: what stood against a wall that now
+    // sits flush with its neighbour moves over with it.
+    .map((f) => (typeof saved.format === "number" && saved.format >= 2 ? f : reseatOnMovedWalls(f)));
   const northAngle = typeof saved.northAngle === "number" ? normalizeDegrees(saved.northAngle) : 0;
   // Layers added since the plan was saved start out shown; the old dimensions switch carries over.
   const legacy = saved as { showDimensions?: boolean };
@@ -1014,6 +1031,7 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     showIssueMarkers: bool(saved.showIssueMarkers, true),
     zoom,
     pan,
+    format: FORMAT_VERSION,
   };
 }
 

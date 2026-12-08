@@ -3,6 +3,7 @@ import type { MultiSelection } from "./store";
 import { distance, pointInPolygon, projectOntoSegment, wallPolygon } from "./geometry";
 import { fixtureOutline } from "./fixtures";
 import { counterPieces } from "./counters";
+import { wallEnds } from "./wallAxis";
 
 /**
  * Picking with a selection box, the way CAD programs do it:
@@ -49,8 +50,7 @@ function shapes(floor: Floor) {
   const walls: { id: string; poly: Point[]; start: Point; end: Point; half: number }[] = [];
   const openings: { id: string; poly: Point[] }[] = [];
   for (const wall of floor.walls) {
-    const start = floor.nodes[wall.startNodeId]?.point;
-    const end = floor.nodes[wall.endNodeId]?.point;
+    const [start, end] = wallEnds(floor, wall);
     if (!start || !end || distance(start, end) < 1e-9) continue;
     walls.push({ id: wall.id, poly: wallPolygon(start, end, wall.thickness), start, end, half: wall.thickness / 2 });
     const len = distance(start, end);

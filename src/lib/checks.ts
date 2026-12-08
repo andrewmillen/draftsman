@@ -22,6 +22,7 @@ import {
   setInto,
 } from "./fixtures";
 import { counterOutline, counterPieces } from "./counters";
+import { wallEnds } from "./wallAxis";
 
 /** Clear floor all round a kitchen island (NKBA: 42" for one cook, 48" for two). */
 const ISLAND_AISLE_IN = 42;
@@ -87,8 +88,7 @@ type OpeningGeo = {
 
 function openingGeo(floor: Floor, opening: Opening): OpeningGeo | null {
   const wall = floor.walls.find((w) => w.id === opening.wallId);
-  const start = wall && floor.nodes[wall.startNodeId]?.point;
-  const end = wall && floor.nodes[wall.endNodeId]?.point;
+  const [start, end] = wall ? wallEnds(floor, wall) : [];
   if (!wall || !start || !end) return null;
   const length = distance(start, end);
   if (length < EPS) return null;
@@ -164,8 +164,7 @@ function swingSectors(g: OpeningGeo, flip: { hinge?: boolean; swing?: boolean } 
 }
 
 function wallPoly(floor: Floor, wall: Wall): Point[] | null {
-  const a = floor.nodes[wall.startNodeId]?.point;
-  const b = floor.nodes[wall.endNodeId]?.point;
+  const [a, b] = wallEnds(floor, wall);
   if (!a || !b || distance(a, b) < EPS) return null;
   return wallPolygon(a, b, wall.thickness);
 }

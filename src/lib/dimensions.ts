@@ -1,6 +1,7 @@
 import type { Floor, Wall } from "./types";
 import { pointAlongSegment, wallPolygon } from "./geometry";
 import { bayDepth } from "./catalog";
+import { wallEnds } from "./wallAxis";
 
 /**
  * Exterior dimension strings, laid out the way a residential plan is dimensioned for the
@@ -37,8 +38,7 @@ const MERGE = 1 / 48;
 export function computeDimensionStrings(floor: Floor): DimensionString[] {
   const walls = floor.walls
     .map((wall) => {
-      const start = floor.nodes[wall.startNodeId]?.point;
-      const end = floor.nodes[wall.endNodeId]?.point;
+      const [start, end] = wallEnds(floor, wall);
       return start && end ? { wall, start, end } : null;
     })
     .filter((w): w is { wall: Wall; start: { x: number; y: number }; end: { x: number; y: number } } => w !== null);
