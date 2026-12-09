@@ -18,6 +18,8 @@ export type DesignMeta = {
   updatedAt: number;
   openedAt: number;
   starred: boolean;
+  /** When it was put in the archive; null while it's among your plans. Only an archived plan can be deleted. */
+  archivedAt: number | null;
 };
 
 const INDEX_KEY = "draftsman:designs";
@@ -59,6 +61,7 @@ function loadIndex(): DesignMeta[] {
       createdAt: typeof m.createdAt === "number" ? m.createdAt : m.updatedAt,
       openedAt: typeof m.openedAt === "number" ? m.openedAt : m.updatedAt,
       starred: !!m.starred,
+      archivedAt: typeof m.archivedAt === "number" ? m.archivedAt : null,
     }));
   }
   const designs: DesignMeta[] = [];
@@ -68,7 +71,7 @@ function loadIndex(): DesignMeta[] {
     const now = Date.now();
     const id = nanoid(10);
     writeJSON(dataKey(id), plan);
-    designs.push({ id, name: "My first plan", createdAt: now, updatedAt: now, openedAt: now, starred: false });
+    designs.push({ id, name: "My first plan", createdAt: now, updatedAt: now, openedAt: now, starred: false, archivedAt: null });
     // The old copy stays put, untouched, in case it's ever needed.
   }
   writeJSON(INDEX_KEY, designs);
@@ -88,18 +91,19 @@ type DesignState = {
   revision: number;
   /** Re-reads the index (another tab may have changed it). */
   reload: () => void;
-  /** Makes a plan and returns its id. Without a starting plan it's blank. */
+  /** Makes a plan and returns its id. Without a starting plan it's blank; one started from a plan is framed to fit when first opened. */
   create: (options?: { name?: string; plan?: PersistedPlan }) => string;
   rename: (id: string, name: string) => void;
   duplicate: (id: string) => string | null;
   toggleStar: (id: string) => void;
-  /** Removes a plan, returning what's needed to put it back. */
-  remove: (id: string) => DeletedDesign | null;
-  restore: (deleted: DeletedDesign) => void;
+  /** Puts a plan away in the archive, out of the list but kept. */
+  archive: (id: string) => void;
+  /** Brings a plan back from the archive. */
+  unarchive: (id: string) => void;
+  /** Deletes a plan for good. Only one in the archive: anything else is left alone. Returns whether it went. */
+  remove: (id: string) => boolean;
   touch: (id: string, patch: Partial<Pick<DesignMeta, "openedAt" | "updatedAt">>) => void;
 };
-
-export type DeletedDesign = { meta: DesignMeta; data: unknown; index: number };
 
 export const useDesignStore = create<DesignState>()((set, get) => {
   const commit = (designs: DesignMeta[]) => {
@@ -118,8 +122,9 @@ export const useDesignStore = create<DesignState>()((set, get) => {
       const id = nanoid(10);
       const designs = get().designs;
       const name = options?.name?.trim() ? freeName(options.name.trim(), designs) : freeName(UNTITLED, designs);
-      writeJSON(dataKey(id), options?.plan ?? blankPlan());
-      commit([{ id, name, createdAt: now, updatedAt: now, openedAt: now, starred: false }, ...designs]);
+      // A starting plan has no view of its own yet (undefined keys aren't saved).
+      writeJSON(dataKey(id), options?.plan ? { ...options.plan, zoom: undefined, pan: undefined } : blankPlan());
+      commit([{ id, name, createdAt: now, updatedAt: now, openedAt: now, starred: false, archivedAt: null }, ...designs]);
       return id;
     },
 
@@ -141,6 +146,7 @@ export const useDesignStore = create<DesignState>()((set, get) => {
         updatedAt: now,
         openedAt: now,
         starred: false,
+        archivedAt: null,
       };
       writeJSON(dataKey(copy.id), data ?? blankPlan());
       const designs = get().designs;
@@ -151,20 +157,17 @@ export const useDesignStore = create<DesignState>()((set, get) => {
 
     toggleStar: (id) => commit(get().designs.map((d) => (d.id === id ? { ...d, starred: !d.starred } : d))),
 
+    archive: (id) => commit(get().designs.map((d) => (d.id === id && d.archivedAt === null ? { ...d, archivedAt: Date.now() } : d))),
+
+    unarchive: (id) => commit(get().designs.map((d) => (d.id === id ? { ...d, archivedAt: null } : d))),
+
     remove: (id) => {
       const designs = get().designs;
-      const index = designs.findIndex((d) => d.id === id);
-      if (index === -1) return null;
-      const deleted = { meta: designs[index], data: readJSON(dataKey(id)), index };
+      const design = designs.find((d) => d.id === id);
+      if (!design || design.archivedAt === null) return false;
       window.localStorage.removeItem(dataKey(id));
       commit(designs.filter((d) => d.id !== id));
-      return deleted;
-    },
-
-    restore: ({ meta, data, index }) => {
-      writeJSON(dataKey(meta.id), data ?? blankPlan());
-      const designs = get().designs.filter((d) => d.id !== meta.id);
-      commit([...designs.slice(0, index), meta, ...designs.slice(index)]);
+      return true;
     },
 
     touch: (id, patch) => {

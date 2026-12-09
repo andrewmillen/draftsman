@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { create, type StateCreator } from "zustand";
+import { create, type StateCreator, type StoreApi } from "zustand";
 import type { Counter, CounterKind, DoorStyle, Fixture, FixtureKind, Floor, FloorFinish, Opening, Point, Tool, WallBuild, WallType, WindowStyle } from "./types";
 import { DEFAULT_LAYERS, type LayerId, type LayerState } from "./layers";
 import type { SnapTarget } from "./geometry";
@@ -930,6 +930,16 @@ if (hot.__draftsmanPlanStore) {
   );
 }
 if (process.env.NODE_ENV === "development") hot.__draftsmanPlanStore = usePlanStore;
+
+/**
+ * A plan put together in code, by running the editor's own actions on a store of its own (so
+ * it's built just as a drawn one is, and nothing touches the plan that's open).
+ */
+export function buildPlan(build: (plan: StoreApi<PlanState>) => void): PersistedPlan {
+  const plan = makePlanStore();
+  build(plan);
+  return toPersisted(plan.getState());
+}
 
 /** A new, empty plan: one floor, everything shown. */
 export function blankPlan(): PersistedPlan {

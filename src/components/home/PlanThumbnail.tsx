@@ -25,7 +25,16 @@ function previewFloor(plan: PersistedPlan): Floor | null {
  * A small drawing of a plan for the home page: walls in solid ink, door swings and windows in
  * fine line, and room names lettered by hand, on gridded paper.
  */
-export default function PlanThumbnail({ plan, className = "" }: { plan: PersistedPlan | null; className?: string }) {
+export default function PlanThumbnail({
+  plan,
+  className = "",
+  bare = false,
+}: {
+  plan: PersistedPlan | null;
+  className?: string;
+  /** With no plan, just the gridded paper, unlettered. */
+  bare?: boolean;
+}) {
   const gridId = useId();
   const floor = plan ? previewFloor(plan) : null;
 
@@ -33,9 +42,11 @@ export default function PlanThumbnail({ plan, className = "" }: { plan: Persiste
     return (
       <svg className={className} viewBox="0 0 40 30" preserveAspectRatio="xMidYMid slice" aria-hidden>
         <Grid id={gridId} x={0} y={0} w={40} h={30} />
-        <text x={20} y={16} textAnchor="middle" fontSize={2.4} fill="#a8a59e" style={{ fontFamily: "var(--font-lettering)", letterSpacing: `${LETTER_SPACING_EM}em` }}>
-          EMPTY
-        </text>
+        {!bare && (
+          <text x={20} y={16} textAnchor="middle" fontSize={2.4} fill="#a8a59e" style={{ fontFamily: "var(--font-lettering)", letterSpacing: `${LETTER_SPACING_EM}em` }}>
+            EMPTY
+          </text>
+        )}
       </svg>
     );
   }

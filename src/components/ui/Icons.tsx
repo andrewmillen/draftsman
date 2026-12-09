@@ -728,6 +728,20 @@ export const PencilIcon = (p: IconProps) => (
   </Svg>
 );
 
+/** A box with a lid: the archive. */
+export const ArchiveIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3.5 5h17v4h-17zM5 9v10h14V9M10 13h4" />
+  </Svg>
+);
+
+/** An arrow up out of a box: bring back from the archive. */
+export const RestoreIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M5 13v6h14v-6M12 15V4M8 8l4-4 4 4" />
+  </Svg>
+);
+
 export const OpenIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M13.5 4.5h6v6M19.5 4.5 11 13" />
