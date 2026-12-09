@@ -19,6 +19,7 @@ import { WALL_BUILDS, WALL_BUILD_ORDER, WALL_TYPES, classifyWalls, wallBuild } f
 import { reseatOnMovedWalls } from "./reseat";
 import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN } from "./catalog";
 import { outwardSide } from "./openingPlacement";
+import { guessSite, readSite, today, type Site } from "./sun";
 import {
   DEFAULT_FIXTURE_SIZES,
   DEFAULT_PLACING_KINDS,
@@ -92,6 +93,12 @@ export type PlanState = {
   /** Which parts of the drawing are shown, and which are locked against edits. */
   layers: Record<LayerId, LayerState>;
   showNorthArrow: boolean;
+  /** Where the house is, for the sun study. Null until the study is first opened. */
+  site: Site | null;
+  /** The sun study's day of the year (1 to 365) and time (minutes past midnight). */
+  sunStudy: { day: number; minutes: number };
+  /** Whether the sun study is showing. Not saved: a plan opens as a plain drawing. */
+  sunOn: boolean;
   /** Plan issues the user has said are fine as they are (see checks.ts), by issue id. */
   ignoredIssues: string[];
   /** Whether problems are marked on the drawing with revision clouds. */
@@ -222,6 +229,9 @@ export type PlanState = {
   setWallPreset: (patch: { build?: WallBuild | "column"; thicknessIn?: number; column?: FixtureKind }) => void;
   setCounterPreset: (patch: Partial<CounterPreset>) => void;
   toggleNorthArrow: () => void;
+  toggleSun: () => void;
+  setSite: (site: Site) => void;
+  setSunStudy: (patch: Partial<{ day: number; minutes: number }>) => void;
   setIssueIgnored: (id: string, ignored: boolean) => void;
   toggleIssueMarkers: () => void;
   setZoom: (zoom: number) => void;
@@ -242,6 +252,8 @@ export type PersistedPlan = Pick<
   | "counterPreset"
   | "wallPreset"
   | "showNorthArrow"
+  | "site"
+  | "sunStudy"
   | "ignoredIssues"
   | "showIssueMarkers"
   | "zoom"
@@ -418,6 +430,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
     tool: "wall",
     gridSize: DEFAULT_GRID_SIZE,
     fitPending: false,
+    sunOn: false,
     ...NO_SELECTION,
 
     loadPlan: (plan, options) => {
@@ -428,6 +441,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         ...plan,
         past: [],
         future: [],
+        sunOn: false,
         // An empty plan opens ready to draw; one with walls opens ready to look around.
         tool: empty ? "wall" : "select",
         fitPending: !!options?.fit && !empty,
@@ -876,6 +890,17 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         return { wallPreset: next };
       }),
     toggleNorthArrow: () => set((state) => ({ showNorthArrow: !state.showNorthArrow })),
+    // The first time, the house is taken to be somewhere in this computer's time zone.
+    // The plan is framed again as the study opens, clear of its panel.
+    toggleSun: () => set((state) => ({ sunOn: !state.sunOn, site: state.site ?? guessSite(), fitPending: !state.sunOn || state.fitPending })),
+    setSite: (site) => set({ site }),
+    setSunStudy: (patch) =>
+      set((state) => ({
+        sunStudy: {
+          day: Math.min(365, Math.max(1, Math.round(patch.day ?? state.sunStudy.day))),
+          minutes: Math.min(1439, Math.max(0, patch.minutes ?? state.sunStudy.minutes)),
+        },
+      })),
     setIssueIgnored: (id, ignored) =>
       set((state) => ({
         ignoredIssues: ignored
@@ -921,6 +946,8 @@ export function blankPlan(): PersistedPlan {
     counterPreset: DEFAULT_COUNTER_PRESET,
     wallPreset: DEFAULT_WALL_PRESET,
     showNorthArrow: true,
+    site: null,
+    sunStudy: { day: today(), minutes: 15 * 60 },
     ignoredIssues: [],
     showIssueMarkers: true,
     zoom: 1,
@@ -943,6 +970,8 @@ export function toPersisted(state: PlanState): PersistedPlan {
     counterPreset: state.counterPreset,
     wallPreset: state.wallPreset,
     showNorthArrow: state.showNorthArrow,
+    site: state.site,
+    sunStudy: state.sunStudy,
     ignoredIssues: state.ignoredIssues,
     showIssueMarkers: state.showIssueMarkers,
     zoom: state.zoom,
@@ -1043,6 +1072,11 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     counterPreset,
     wallPreset,
     showNorthArrow: bool(saved.showNorthArrow, true),
+    site: readSite(saved.site),
+    sunStudy: {
+      day: Number.isFinite(saved.sunStudy?.day) ? Math.min(365, Math.max(1, Math.round(saved.sunStudy!.day))) : blank.sunStudy.day,
+      minutes: Number.isFinite(saved.sunStudy?.minutes) ? Math.min(1439, Math.max(0, saved.sunStudy!.minutes)) : blank.sunStudy.minutes,
+    },
     ignoredIssues,
     showIssueMarkers: bool(saved.showIssueMarkers, true),
     zoom,

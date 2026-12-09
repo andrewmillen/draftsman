@@ -7,6 +7,7 @@ import BuildRail from "./BuildRail";
 import IssueWatcher from "./IssueWatcher";
 import Toolbar from "./Toolbar";
 import ToolRail from "./ToolRail";
+import SunPanel from "./SunPanel";
 import { openDesign, startAutosave, useDesignStore } from "@/lib/designs";
 import { LogoMark } from "./ui/Icons";
 
@@ -37,6 +38,7 @@ export default function Editor({ designId }: { designId: string }) {
         <PlanCanvas />
         <ToolRail />
         <BuildRail />
+        <SunPanel />
       </main>
       <Toolbar designId={designId} />
       <IssueWatcher />

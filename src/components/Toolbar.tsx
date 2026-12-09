@@ -24,6 +24,7 @@ import {
   RedoIcon,
   RoomLabelIcon,
   SlidersIcon,
+  SunIcon,
   UndoIcon,
   UnlockIcon,
   WallIcon,
@@ -50,6 +51,8 @@ export default function Toolbar({ designId }: { designId: string }) {
   const activeFloorId = usePlanStore((s) => s.activeFloorId);
   const setActiveFloor = usePlanStore((s) => s.setActiveFloor);
   const addFloor = usePlanStore((s) => s.addFloor);
+  const sunOn = usePlanStore((s) => s.sunOn);
+  const toggleSun = usePlanStore((s) => s.toggleSun);
   const sortedFloors = [...floors].sort((a, b) => a.level - b.level);
 
   return (
@@ -108,6 +111,9 @@ export default function Toolbar({ designId }: { designId: string }) {
           </span>
         </Tooltip>
         <span className="mx-0.5 h-5 w-px bg-slate-200" />
+        <IconButton label={sunOn ? "Close the sun study" : "Sun study: where sunlight falls, any day and hour"} onClick={toggleSun} active={sunOn}>
+          <SunIcon size={18} />
+        </IconButton>
         <ViewMenu />
       </div>
     </header>
@@ -331,7 +337,7 @@ function ViewMenu() {
         <ChevronDownIcon size={16} className={`transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
-        <div className={`absolute -right-1.5 top-full mt-3 w-[360px] p-1.5 text-slate-700 ${POPOVER_SURFACE}`}>
+        <div className={`absolute -right-1.5 top-full mt-3 max-h-[calc(100vh-5.5rem)] w-[360px] overflow-y-auto p-1.5 text-slate-700 ${POPOVER_SURFACE}`}>
           <MenuHeading>Layers</MenuHeading>
           {LAYERS.map((l) => (
             <LayerRow key={l.id} id={l.id} />
@@ -362,6 +368,7 @@ function ViewMenu() {
             checked={showNorthArrow}
             onChange={toggleNorthArrow}
           />
+
         </div>
       )}
     </div>

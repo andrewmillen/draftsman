@@ -68,6 +68,8 @@ import { OpeningGhost, openingFrame } from "./OpeningLayer";
 import { clampOpeningOffset, isOverOpening, placeOpening, type OpeningPlacement } from "@/lib/openingPlacement";
 import WallShape from "./WallShape";
 import FixtureHits, { FixtureDrawings, FixtureGhost, StairsFromBelow } from "./FixtureLayer";
+import { SunMark, SunPatches, SunShadow } from "./SunLayer";
+import { SUN_PANEL_HEIGHT } from "@/lib/sun";
 import FixtureMenu from "./FixtureMenu";
 import RotateHandle from "./RotateHandle";
 import CounterHits, { CounterDraft, CounterDrawings } from "./CounterLayer";
@@ -403,6 +405,7 @@ export default function PlanCanvas() {
   const font = useHandFont();
   const activeFloor = useActiveFloor();
   const floorBelow = useFloorBelow();
+  const sunOn = usePlanStore((s) => s.sunOn);
   // The floor a stair drawn here climbs to: the next one up.
   const floorAboveName = usePlanStore((s) => {
     const active = s.floors.find((f) => f.id === s.activeFloorId);
@@ -1106,7 +1109,8 @@ export default function PlanCanvas() {
     const ys = points.map((p) => p.y);
     const bounds = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
     const availW = size.width - railWidth * 2 - margin * 2;
-    const bottomBar = 48; // hint bar and zoom controls
+    // The hint bar and zoom controls, and the sun study's panel when it's up.
+    const bottomBar = 48 + (sunOn ? SUN_PANEL_HEIGHT : 0);
     const topBar = 60; // the floating header
     const availH = size.height - margin * 2 - bottomBar - topBar;
     const next = Math.min(
@@ -2028,6 +2032,7 @@ export default function PlanCanvas() {
 
           {/* The drawing itself: the floor below as if through tracing paper, this floor's walls, then room lettering. */}
           <Layer listening={false}>
+            {sunOn && <SunShadow floor={activeFloor} zoom={zoom} pan={pan} />}
             {showFloorBelow && floorBelow && <WallLayer floor={floorBelow} zoom={zoom} pan={pan} ghost />}
             {layers.floors.visible && <FloorLayer floor={activeFloor} zoom={zoom} pan={pan} />}
             <RoomHighlight floor={activeFloor} zoom={zoom} pan={pan} roomId={visibleSelectedRoomId} />
@@ -2082,6 +2087,13 @@ export default function PlanCanvas() {
                   part="body"
                 />
                 <CounterDrawings floor={activeFloor} kind="upper" zoom={zoom} pan={pan} selectedIds={counterIds} />
+              </>
+            )}
+            {/* Sunlight falls across the floor and whatever stands on it. */}
+            {sunOn && (
+              <>
+                <SunPatches floor={activeFloor} zoom={zoom} pan={pan} />
+                <SunMark floor={activeFloor} zoom={zoom} pan={pan} />
               </>
             )}
             {layers.rooms.visible && (

@@ -25,6 +25,11 @@ export type Palette = {
   GRID_MAJOR: string;
   /** A light wash behind a picked-up or hovered sheet symbol (the north arrow). */
   WASH: string;
+  /** The sun study: sunlight on a floor, the line round it, and the house's shadow on the ground. */
+  SUNLIGHT: string;
+  SUNBEAM: string;
+  SUN_EDGE: string;
+  SHADE: string;
 };
 
 export const PALETTES: Record<SheetStyle, Palette> = {
@@ -42,6 +47,10 @@ export const PALETTES: Record<SheetStyle, Palette> = {
     GRID_MINOR: "rgba(86, 84, 79, 0.07)",
     GRID_MAJOR: "rgba(86, 84, 79, 0.16)",
     WASH: "rgba(255, 255, 255, 0.7)",
+    SUNLIGHT: "rgba(255, 205, 64, 0.45)",
+    SUNBEAM: "rgba(255, 214, 90, 0.2)",
+    SUN_EDGE: "rgba(204, 138, 16, 0.75)",
+    SHADE: "rgba(70, 66, 58, 0.14)",
   },
   blueprint: {
     INK: "#f3f7fc",
@@ -57,6 +66,10 @@ export const PALETTES: Record<SheetStyle, Palette> = {
     GRID_MINOR: "rgba(255, 255, 255, 0.06)",
     GRID_MAJOR: "rgba(255, 255, 255, 0.14)",
     WASH: "rgba(255, 255, 255, 0.14)",
+    SUNLIGHT: "rgba(255, 214, 110, 0.36)",
+    SUNBEAM: "rgba(255, 222, 130, 0.15)",
+    SUN_EDGE: "rgba(255, 224, 140, 0.9)",
+    SHADE: "rgba(6, 20, 44, 0.32)",
   },
 };
 
@@ -76,6 +89,10 @@ export let BLOCKED = PALETTES.paper.BLOCKED;
 export let GRID_MINOR = PALETTES.paper.GRID_MINOR;
 export let GRID_MAJOR = PALETTES.paper.GRID_MAJOR;
 export let WASH = PALETTES.paper.WASH;
+export let SUNLIGHT = PALETTES.paper.SUNLIGHT;
+export let SUNBEAM = PALETTES.paper.SUNBEAM;
+export let SUN_EDGE = PALETTES.paper.SUN_EDGE;
+export let SHADE = PALETTES.paper.SHADE;
 
 export function setSheetStyle(style: SheetStyle) {
   const p = PALETTES[style];
@@ -91,6 +108,10 @@ export function setSheetStyle(style: SheetStyle) {
   GRID_MINOR = p.GRID_MINOR;
   GRID_MAJOR = p.GRID_MAJOR;
   WASH = p.WASH;
+  SUNLIGHT = p.SUNLIGHT;
+  SUNBEAM = p.SUNBEAM;
+  SUN_EDGE = p.SUN_EDGE;
+  SHADE = p.SHADE;
 }
 
 /** The lettering's tracking, as a share of its size: set a little tight, as a drafter letters. */
