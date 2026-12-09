@@ -13,24 +13,28 @@ export function Tooltip({
   label,
   shortcut,
   side = "bottom",
+  align = "center",
   hidden = false,
   children,
 }: {
   label: string;
   shortcut?: string;
   side?: "bottom" | "right" | "left" | "top";
+  /** Above or below, "end" lines the tooltip up with its target's right edge: for targets near the edge of the window. */
+  align?: "center" | "end";
   /** Keep the tooltip out of the way (e.g. while its target is being dragged). */
   hidden?: boolean;
   children: React.ReactNode;
 }) {
+  const across = align === "end" ? "right-0" : "left-1/2 -translate-x-1/2";
   const position =
     side === "right"
       ? "left-full top-1/2 ml-2.5 -translate-y-1/2"
       : side === "left"
         ? "right-full top-1/2 mr-2.5 -translate-y-1/2"
         : side === "top"
-          ? "bottom-full left-1/2 mb-2 -translate-x-1/2"
-          : "top-full left-1/2 mt-2 -translate-x-1/2";
+          ? `bottom-full mb-2 ${across}`
+          : `top-full mt-2 ${across}`;
   return (
     <span className="group/tip relative inline-flex">
       {children}
@@ -57,6 +61,7 @@ export function IconButton({
   active,
   tone = "light",
   tooltipSide = "bottom",
+  tooltipAlign = "center",
   children,
 }: {
   label: string;
@@ -66,6 +71,7 @@ export function IconButton({
   active?: boolean;
   tone?: "light" | "danger";
   tooltipSide?: "bottom" | "right" | "top";
+  tooltipAlign?: "center" | "end";
   children: React.ReactNode;
 }) {
   const tones = {
@@ -75,7 +81,7 @@ export function IconButton({
     danger: "text-slate-500 hover:bg-red-50 hover:text-red-600",
   };
   return (
-    <Tooltip label={label} shortcut={shortcut} side={tooltipSide}>
+    <Tooltip label={label} shortcut={shortcut} side={tooltipSide} align={tooltipAlign}>
       <button
         onClick={onClick}
         disabled={disabled}

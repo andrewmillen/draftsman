@@ -179,7 +179,7 @@ function LayerRow({ id }: { id: LayerId }) {
   const dimmed = !state.visible;
 
   return (
-    <div className="flex items-center gap-3 rounded-xl px-2.5 py-2">
+    <div className="flex items-center gap-3 rounded-xl px-2.5 py-1">
       <span
         className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg transition-colors ${
           dimmed ? "bg-slate-50 text-slate-300" : "bg-slate-100 text-slate-600"
@@ -189,7 +189,6 @@ function LayerRow({ id }: { id: LayerId }) {
       </span>
       <span className="min-w-0 flex-1">
         <span className={`block text-sm font-medium ${dimmed ? "text-slate-400" : "text-slate-800"}`}>{def.label}</span>
-        <span className="block text-[11px] leading-snug text-slate-500">{def.description}</span>
         {totals.length > 0 && (
           <span className="mt-0.5 block text-[11px] leading-snug text-slate-600">
             {totals
@@ -205,6 +204,7 @@ function LayerRow({ id }: { id: LayerId }) {
             label={state.visible ? `Hide ${def.label.toLowerCase()}` : `Show ${def.label.toLowerCase()}`}
             onClick={() => setLayer(id, { visible: !state.visible })}
             tooltipSide="top"
+            tooltipAlign="end"
           >
             {state.visible ? <EyeIcon size={17} /> : <EyeOffIcon size={17} className="text-slate-400" />}
           </IconButton>
@@ -216,6 +216,7 @@ function LayerRow({ id }: { id: LayerId }) {
           onClick={() => setLayer(id, { locked: !state.locked })}
           active={state.locked}
           tooltipSide="top"
+          tooltipAlign="end"
         >
           {state.locked ? <LockIcon size={17} /> : <UnlockIcon size={17} className="text-slate-400" />}
         </IconButton>
@@ -337,7 +338,7 @@ function ViewMenu() {
         <ChevronDownIcon size={16} className={`transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
-        <div className={`absolute -right-1.5 top-full mt-3 max-h-[calc(100vh-5.5rem)] w-[360px] overflow-y-auto p-1.5 text-slate-700 ${POPOVER_SURFACE}`}>
+        <div className={`absolute -right-1.5 top-full mt-3 w-[300px] p-1.5 text-slate-700 ${POPOVER_SURFACE}`}>
           <MenuHeading>Layers</MenuHeading>
           {LAYERS.map((l) => (
             <LayerRow key={l.id} id={l.id} />
@@ -350,25 +351,21 @@ function ViewMenu() {
           <SwitchRow
             icon={<GridIcon size={18} />}
             label="Grid"
-            description="Faint 1' squares to draw against."
             checked={showGrid}
             onChange={toggleGrid}
           />
           <SwitchRow
             icon={<LayersIcon size={18} />}
             label="Floor below"
-            description="Traced underneath, to line up walls and stairs."
             checked={showFloorBelow}
             onChange={toggleFloorBelow}
           />
           <SwitchRow
             icon={<CompassIcon size={18} />}
             label="North arrow"
-            description="Which way the house faces. Drag it to match your lot."
             checked={showNorthArrow}
             onChange={toggleNorthArrow}
           />
-
         </div>
       )}
     </div>
