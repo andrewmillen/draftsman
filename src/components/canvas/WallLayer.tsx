@@ -31,9 +31,12 @@ type WallLayerProps = {
   selectedWallIds?: string[];
 };
 
-/** px a face line runs past a true corner. Scales down when zoomed far out so corners stay tidy. */
+/**
+ * px a face line runs past a true corner: just enough to read as a pen lifted a touch late, not as
+ * a line that missed. Scales down when zoomed far out so corners stay tidy.
+ */
 function cornerOvershoot(zoom: number) {
-  return Math.min(5, 3.5 * zoom + 0.5);
+  return Math.min(3, 1.9 * zoom + 0.5);
 }
 
 function pointKey(p: Point) {

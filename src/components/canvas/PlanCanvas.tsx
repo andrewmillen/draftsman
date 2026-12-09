@@ -2426,7 +2426,7 @@ export default function PlanCanvas() {
                       ].map(toScreen);
                     }
                     fillPolygon(ctx, corners, POCHE);
-                    const face = { color: INK, width: 1.35, wobble: 0, overshootStart: 4, overshootEnd: 4 };
+                    const face = { color: INK, width: 1.35, wobble: 0, overshootStart: 2, overshootEnd: 2 };
                     drawInkLine(ctx, corners[0], corners[1], { ...face, seed: "ghost-a" });
                     drawInkLine(ctx, corners[3], corners[2], { ...face, seed: "ghost-b" });
                     const cap = { color: INK, width: 1.35, wobble: 0 };
