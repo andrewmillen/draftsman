@@ -33,6 +33,8 @@ import {
   sinkCount,
   type SharedChimney,
 } from "@/lib/fixtures";
+import { isStair } from "@/lib/stairs";
+import { drawStair, type StairView } from "./stairDrawing";
 import { PIXELS_PER_FOOT, screenToWorld, worldToScreen } from "@/lib/units";
 
 const IN = 1 / 12;
@@ -48,6 +50,7 @@ export function FixtureDrawings({
   selectedIds,
   font,
   part = "all",
+  below,
 }: {
   floor: Floor;
   zoom: number;
@@ -58,6 +61,8 @@ export function FixtureDrawings({
   font: string;
   /** Just hearths (drawn under the furniture that stands on the floor), or all but them. */
   part?: DrawPart;
+  /** The floor below, whose stairs come up through this one: a stair right over one shows it past its break line. */
+  below?: Floor | null;
 }) {
   return (
     <Shape
@@ -66,6 +71,7 @@ export function FixtureDrawings({
         const ctx = context._context;
         // Masonry fireplaces back to back are drawn as one mass, through the wall between them.
         const chimneys = part === "hearth" ? null : sharedChimneys(floor.fixtures);
+        const arriving = below ? below.fixtures.filter((f) => isStair(f.kind)) : [];
         for (const fixture of fixtureStack(floor.fixtures)) {
           drawFixture(ctx, fixture, {
             toScreen: (p) => worldToScreen(p, zoom, pan),
@@ -74,6 +80,38 @@ export function FixtureDrawings({
             font,
             part,
             chimney: chimneys?.get(fixture.id),
+            // (Their boxes' middles, near enough: an L's own middle is in its crook, off the stair.)
+            stacked:
+              isStair(fixture.kind) &&
+              arriving.some(
+                (s) =>
+                  Math.hypot(s.center.x - fixture.center.x, s.center.y - fixture.center.y) <
+                  Math.min(fixture.width, fixture.depth, s.width, s.depth) / 2
+              ),
+          });
+        }
+      }}
+    />
+  );
+}
+
+/**
+ * The stairs that come up from the floor below, seen from this one: each drawn whole, as the
+ * way down, in the opening it needs in this floor. They belong to the floor below, so they're
+ * moved and changed there.
+ */
+export function StairsFromBelow({ below, zoom, pan, font }: { below: Floor; zoom: number; pan: Point; font: string }) {
+  return (
+    <Shape
+      listening={false}
+      sceneFunc={(context) => {
+        for (const fixture of below.fixtures) {
+          if (!isStair(fixture.kind)) continue;
+          drawStair(context._context, fixture, {
+            toScreen: (p) => worldToScreen(p, zoom, pan),
+            pxPerFoot: PIXELS_PER_FOOT * zoom,
+            font,
+            view: "down",
           });
         }
       }}
@@ -247,6 +285,9 @@ type DrawOptions = {
   part?: DrawPart;
   /** A masonry fireplace's partner behind it, if it's back to back with one. */
   chimney?: SharedChimney;
+  /** A stair: which floor it's seen from (the one it climbs from, unless said), and whether another comes up under it. */
+  view?: StairView;
+  stacked?: boolean;
 };
 
 /**
@@ -263,8 +304,12 @@ type DrawPart = "all" | "hearth" | "body";
 export function drawFixture(
   ctx: CanvasRenderingContext2D,
   f: Fixture,
-  { toScreen, pxPerFoot, color, font, part = "all", chimney }: DrawOptions
+  { toScreen, pxPerFoot, color, font, part = "all", chimney, view = "up", stacked }: DrawOptions
 ) {
+  if (isStair(f.kind)) {
+    if (part !== "hearth") drawStair(ctx, f, { toScreen, pxPerFoot, color, font, view, stacked });
+    return;
+  }
   const hearthed = f.kind === "fireplace" || f.kind === "corner-fireplace" || f.kind === "wood-stove";
   if (part === "hearth" && !hearthed) return;
   // Furniture is drawn lighter still, in graphite: it's not built in.

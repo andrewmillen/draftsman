@@ -67,7 +67,7 @@ import OpeningMenu, { canFlip, flipPart } from "./OpeningMenu";
 import { OpeningGhost, openingFrame } from "./OpeningLayer";
 import { clampOpeningOffset, isOverOpening, placeOpening, type OpeningPlacement } from "@/lib/openingPlacement";
 import WallShape from "./WallShape";
-import FixtureHits, { FixtureDrawings, FixtureGhost } from "./FixtureLayer";
+import FixtureHits, { FixtureDrawings, FixtureGhost, StairsFromBelow } from "./FixtureLayer";
 import FixtureMenu from "./FixtureMenu";
 import RotateHandle from "./RotateHandle";
 import CounterHits, { CounterDraft, CounterDrawings } from "./CounterLayer";
@@ -83,10 +83,13 @@ import {
   kindsIn,
   fixtureInches,
   fixtureName,
+  fixtureNoun,
   nextFixtureKind,
   placeFixture,
   reshapeFixture,
+  reverseStairFixture,
   sharesChimney,
+  sizeAs,
   rotateDegrees,
   setInto,
   stepFixtureSize,
@@ -132,8 +135,8 @@ function selectedCounterNow(): Counter | null {
 }
 
 /** The key that places (and steps through) a fixture's kind: B, A, F; an island's is C. */
-const CATEGORY_KEY = { bath: "B", appliance: "A", fireplace: "E", furniture: "F", casework: "C", structure: "W" } as const;
-const KEY_TOOLS = { b: "bath", a: "appliance", e: "fireplace", f: "furniture" } as const;
+const CATEGORY_KEY = { bath: "B", appliance: "A", fireplace: "E", furniture: "F", casework: "C", structure: "W", stair: "T" } as const;
+const KEY_TOOLS = { b: "bath", a: "appliance", e: "fireplace", f: "furniture", t: "stair" } as const;
 
 const COUNTER_KIND_ORDER = ["base", "upper", "island"] as const;
 /** How deep each kind of run is, in feet. */
@@ -208,7 +211,7 @@ function contextualHint({
   if (blocked?.reason === "overlap") return `Not enough room here · It would overlap the opening next to it`;
   if (blocked?.reason === "too-short")
     return `This wall is too short for a ${formatFeetInches(blocked.width)} ${tool === "door" ? "door" : "window"}`;
-  if (wallsLocked && (tool === "wall" || tool === "door" || tool === "window"))
+  if (wallsLocked && (tool === "wall" || tool === "door" || tool === "window" || tool === "stair"))
     return "Walls are locked · Unlock them under View → Layers to draw";
   if (fixturesLocked) return `${fixturesLocked} is locked or hidden · Turn it back on under View → Layers`;
   switch (tool) {
@@ -220,6 +223,12 @@ function contextualHint({
       return `Click along a wall to start a run of ${counterTool.kind === "base" ? "base cabinets" : "upper cabinets"} · C for ${
         counterTool.kind === "base" ? "uppers" : "an island"
       }`;
+    case "stair":
+      if (selectedFixture)
+        return "T for the next type, Tab for the next width · R turns it · Arrow keys nudge · Click elsewhere to add another";
+      return `Click to add a ${placingFixture} · ${
+        placingInCorner ? "It backs onto the nearest wall, its landing into a corner" : "It backs onto the nearest wall"
+      } · R turns it, ⌘ for free`;
     case "bath":
     case "appliance":
     case "fireplace":
@@ -383,8 +392,10 @@ export default function PlanCanvas() {
   const placingCategory = toolCategory(tool);
   // The Wall tool set to columns places them like fixtures.
   const columnMode = tool === "wall" && wallPreset.build === "column";
-  const toolLayer = placingCategory === "furniture" ? "furniture" : placingCategory || tool === "counter" ? "fixtures" : null;
-  const toolEditable = toolLayer === "furniture" ? furnitureEditable : toolLayer === "fixtures" ? fixturesEditable : true;
+  const toolLayer =
+    placingCategory === "furniture" ? "furniture" : placingCategory === "stair" ? "walls" : placingCategory || tool === "counter" ? "fixtures" : null;
+  const toolEditable =
+    toolLayer === "furniture" ? furnitureEditable : toolLayer === "fixtures" ? fixturesEditable : toolLayer === "walls" ? canEditWalls : true;
   // Placing a sink, range or dishwasher: an island takes one, rather than catching the click.
   const placingKindNow = placingCategory ? fixturePreset.kinds[placingCategory] : null;
   const intoIslands = placingKindNow !== null && !!fixtureType(placingKindNow).inCounter;
@@ -392,6 +403,12 @@ export default function PlanCanvas() {
   const font = useHandFont();
   const activeFloor = useActiveFloor();
   const floorBelow = useFloorBelow();
+  // The floor a stair drawn here climbs to: the next one up.
+  const floorAboveName = usePlanStore((s) => {
+    const active = s.floors.find((f) => f.id === s.activeFloorId);
+    const above = active && s.floors.filter((f) => f.level > active.level).sort((a, b) => a.level - b.level)[0];
+    return above?.name ?? null;
+  });
 
   // Where the wall being drawn starts, and where the cursor would put its other end (or, before
   // drawing starts, where the first click would land). Both are fully snapped targets.
@@ -714,7 +731,10 @@ export default function PlanCanvas() {
   function fixturePlacementAt(pointer: Point, free: boolean): { fixture: Omit<Fixture, "id">; floating: boolean } {
     const spec = fixtureSpec();
     const placed = placeFixture(activeFloor, spec, screenToWorld(pointer, zoom, pan), { tolerance: snapTolerance, free });
-    return { fixture: { ...spec, center: placed.center, rotation: placed.rotation }, floating: placed.wallId === null };
+    return {
+      fixture: { ...spec, center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }) },
+      floating: placed.wallId === null,
+    };
   }
 
   /** Makes a placed fixture another kind or size, keeping its back where it is. */
@@ -743,7 +763,7 @@ export default function PlanCanvas() {
     if (!selected && !placing) return;
     const kind = nextFixtureKind(selected ? selected.kind : state.fixturePreset.kinds[category], step);
     if (placing) setFixturePreset({ kind });
-    if (selected) reshapeOne(selected, kind, presetFixtureSize(state.fixturePreset, kind));
+    if (selected) reshapeOne(selected, kind, sizeAs(selected, kind, presetFixtureSize(state.fixturePreset, kind)));
   }
 
   /** Tab (⇧Tab back): the next size on offer, likewise. */
@@ -942,7 +962,7 @@ export default function PlanCanvas() {
   /** Drags a fixture, fitting it against walls as it goes (unless ⌘ is held). */
   function dragFixture(f: Fixture, desired: Point, free: boolean) {
     const placed = placeFixture(activeFloor, f, desired, { tolerance: snapTolerance, free, excludeId: f.id });
-    updateFixture(f.id, { center: placed.center, rotation: placed.rotation });
+    updateFixture(f.id, { center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }) });
   }
   const [draggingFixture, setDraggingFixture] = useState(false);
   // True while a fixture is being turned by its handle (its menu steps aside meanwhile).
@@ -1157,6 +1177,7 @@ export default function PlanCanvas() {
       e: "fireplace",
       f: "furniture",
       c: "counter",
+      t: "stair",
     };
 
     function onKeyDown(e: KeyboardEvent) {
@@ -1711,7 +1732,7 @@ export default function PlanCanvas() {
     const describe = (build: (typeof WALL_PRESET_ORDER)[number], column: FixtureKind) => {
       if (build !== "column") return build === "framed" ? "wall" : WALL_BUILDS[build].name.toLowerCase();
       const size = presetFixtureSize(fixturePreset, column);
-      return `${fixtureSizeLabel(column, size)} ${fixtureName({ kind: column, width: size.widthIn / 12 }).toLowerCase()}`;
+      return `${fixtureSizeLabel(column, size)} ${fixtureNoun({ kind: column, width: size.widthIn / 12 })}`;
     };
     const i = columns.findIndex((t) => t.id === wallPreset.column);
     const next =
@@ -1771,7 +1792,7 @@ export default function PlanCanvas() {
    * The plan's issues right now, for an open menu: worked out live (the issues list waits for
    * the plan to settle), so a fix or a drag shows its effect straight away. Same checks, though.
    */
-  const liveIssues = (floor: typeof activeFloor) => checkFloor(floor).filter((i) => !ignoredIssues.includes(i.id));
+  const liveIssues = (floor: typeof activeFloor) => checkFloor(floor, floorBelow).filter((i) => !ignoredIssues.includes(i.id));
 
   const selectedOpening = activeFloor.openings.find((o) => o.id === selectedOpeningId);
   const hint = contextualHint({
@@ -1797,20 +1818,20 @@ export default function PlanCanvas() {
       (tool === "door" || tool === "window") && openingGhost?.blocked
         ? { reason: openingGhost.blocked, width: openingGhost.input.width }
         : null,
-    fixturesLocked: toolEditable ? null : toolLayer === "furniture" ? "Furniture" : "Fixtures",
+    fixturesLocked: toolEditable || toolLayer === "walls" ? null : toolLayer === "furniture" ? "Furniture" : "Fixtures",
     selectedFixture: selectedFixture
       ? {
-          name: fixtureName(selectedFixture).toLowerCase(),
+          name: fixtureNoun(selectedFixture),
           key: selectedFixture.kind === "island" ? null : CATEGORY_KEY[fixtureType(selectedFixture.kind).category],
         }
       : null,
     placingFreeStanding: Boolean(placingFixture && fixtureType(placingFixture).freeStanding),
-    placingInCorner: Boolean(placingFixture && fixtureType(placingFixture).corner),
+    placingInCorner: Boolean(placingFixture && (fixtureType(placingFixture).corner || fixtureType(placingFixture).landingCorner)),
     placingLinesUp: Boolean(placingFixture && sharesChimney(placingFixture)),
-    placingFixture: `${formatFeetInches(presetSize.widthIn / 12)} × ${formatFeetInches(presetSize.depthIn / 12)} ${fixtureName({
+    placingFixture: `${formatFeetInches(presetSize.widthIn / 12)} × ${formatFeetInches(presetSize.depthIn / 12)} ${fixtureNoun({
       kind: placingFixture ?? "toilet",
       width: presetSize.widthIn / 12,
-    }).toLowerCase()}`,
+    })}`,
     selectedCounter: selectedCounter ? counterKind(selectedCounter.kind).name.toLowerCase() : null,
     counterTool: {
       kind: counterPreset.kind,
@@ -1932,8 +1953,10 @@ export default function PlanCanvas() {
           issues={issuesFor(liveIssues(activeFloor), { fixture: fixtureMenuTarget.fixture.id })}
           container={size}
           onKind={(kind) =>
-            reshapeFixtureAndPreset(fixtureMenuTarget.fixture, kind, fixturePreset.sizes[kind])
+            reshapeFixtureAndPreset(fixtureMenuTarget.fixture, kind, sizeAs(fixtureMenuTarget.fixture, kind, fixturePreset.sizes[kind]))
           }
+          onReverse={() => updateFixture(fixtureMenuTarget.fixture.id, reverseStairFixture(fixtureMenuTarget.fixture))}
+          floorAbove={floorAboveName}
           onSize={(s) => reshapeFixtureAndPreset(fixtureMenuTarget.fixture, fixtureMenuTarget.fixture.kind, s)}
           canFlip={{
             horizontal: canFlipFixture(activeFloor, fixtureMenuTarget.fixture, "horizontal"),
@@ -2008,6 +2031,8 @@ export default function PlanCanvas() {
             {showFloorBelow && floorBelow && <WallLayer floor={floorBelow} zoom={zoom} pan={pan} ghost />}
             {layers.floors.visible && <FloorLayer floor={activeFloor} zoom={zoom} pan={pan} />}
             <RoomHighlight floor={activeFloor} zoom={zoom} pan={pan} roomId={visibleSelectedRoomId} />
+            {/* Stairs up from the floor below arrive here: each shown in its opening, as the way down. */}
+            {floorBelow && <StairsFromBelow below={floorBelow} zoom={zoom} pan={pan} font={font} />}
             <WallLayer
               floor={activeFloor}
               zoom={zoom}
@@ -2015,13 +2040,14 @@ export default function PlanCanvas() {
               selectedWallId={visibleSelectedWallId}
               selectedWallIds={highlighted.walls}
             />
-            {/* Columns are part of the structure: drawn with the walls. */}
+            {/* Columns and stairs are part of the building: drawn with the walls. */}
             <FixtureDrawings
               floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => fixtureLayer(f.kind) === "walls") }}
               zoom={zoom}
               pan={pan}
               font={font}
               selectedIds={fixtureIds}
+              below={floorBelow}
             />
             {/* Hearths (they're floor); furniture on the floor; base cabinets, the fixtures set
                 into and beside them, then uppers overhead. */}

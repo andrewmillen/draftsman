@@ -22,6 +22,7 @@ import {
   sharesChimney,
   type PlacingCategory,
 } from "@/lib/fixtures";
+import { RISERS, isStair } from "@/lib/stairs";
 import { WALL_PRESET_ORDER, presetFixtureSize, presetWallThicknessIn } from "@/lib/store";
 import type { Tool, WallBuild } from "@/lib/types";
 import { WALL_BUILDS } from "@/lib/wallTypes";
@@ -35,6 +36,7 @@ import {
   DoorStyleIcon,
   FixtureIcon,
   FixtureKindIcon,
+  StairIcon,
   WallBuildIcon,
   WallIcon,
   WindowIcon,
@@ -48,6 +50,7 @@ const SHELL_TOOLS: RailTool[] = [
   { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls, fences and columns · press W again for the next type, ⇧W to go back", Icon: WallIcon },
   { id: "door", label: "Door", shortcut: "D", tip: "Add doors · press D again for the next type, ⇧D to go back", Icon: DoorIcon },
   { id: "window", label: "Window", shortcut: "S", tip: "Add windows · press S again for the next type, ⇧S to go back", Icon: WindowIcon },
+  { id: "stair", label: "Stair", shortcut: "T", tip: "Add stairs up to the floor above · press T again for the next type, ⇧T to go back", Icon: StairIcon },
 ];
 /** What goes in it. */
 const FITTING_TOOLS: RailTool[] = [
@@ -64,6 +67,7 @@ const PLACING: Record<PlacingCategory, { title: string; key: string }> = {
   appliance: { title: "Appliance to place", key: "A" },
   fireplace: { title: "Fireplace to place", key: "E" },
   furniture: { title: "Furniture to place", key: "F" },
+  stair: { title: "Stair to place", key: "T" },
 };
 
 /** The Counter tool's types. */
@@ -111,6 +115,7 @@ export default function BuildRail() {
       {tool === "wall" && !wallsLocked && <WallPanel />}
       {tool === "door" && !editingOne && !wallsLocked && <DoorPanel />}
       {tool === "window" && !editingOne && !wallsLocked && <WindowPanel />}
+      {tool === "stair" && !editingOne && !wallsLocked && <FixturePanel category="stair" />}
       {(tool === "bath" || tool === "appliance" || tool === "fireplace") && !editingOne && !fixturesLocked && (
         <FixturePanel category={tool} />
       )}
@@ -283,18 +288,19 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
   const setFixturePreset = usePlanStore((s) => s.setFixturePreset);
   const type = fixtureType(kind);
   const size = presetFixtureSize(preset, kind);
+  const stair = isStair(kind);
 
   return (
     <PanelShell title={PLACING[category].title} cycleKey={PLACING[category].key}>
       <TypeGrid
         types={kindsIn(category)}
         value={kind}
-        columns={3}
+        columns={stair ? 4 : 3}
         onPick={(kind) => setFixturePreset({ kind })}
         icon={(kind) => <FixtureKindIcon kind={kind} size={30} />}
       />
 
-      <WidthLabel label="Size" />
+      <WidthLabel label={stair ? "Width" : "Size"} />
       <div className="flex flex-wrap gap-1">
         {type.sizes.map((s) => (
           <Chip
@@ -314,8 +320,20 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
           {formatFeetInches(size.depthIn / 12)}.
         </span>{" "}
         {type.description}
+        {stair && (
+          <span className="mt-1.5 block">
+            It climbs {RISERS} risers to the floor above (8&apos; ceilings), and shows there as the way down. Here it&apos;s
+            drawn to the break line, where the plan is cut, and dashed beyond.
+          </span>
+        )}
         <span className="mt-1.5 block">
-          {type.inCounter
+          {stair
+            ? kind === "stair"
+              ? "Its side finds the nearest wall."
+              : kind === "stair-u"
+                ? "Its landing backs onto the nearest wall."
+                : "It backs onto the nearest wall, and its landing goes into a corner it's put beside."
+            : type.inCounter
             ? "It sets into a counter, its back on the wall."
             : type.freeStanding
               ? "It stands where you click."

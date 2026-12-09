@@ -127,7 +127,11 @@ export type FixtureKind =
   | "fireplace"
   | "corner-fireplace"
   | "wood-stove"
-  | "gas-fireplace";
+  | "gas-fireplace"
+  | "stair"
+  | "stair-l"
+  | "stair-u"
+  | "stair-winder";
 
 /**
  * A fixture set on the floor: a rectangle of `width` by `depth` (feet) around `center`, turned by
@@ -145,7 +149,7 @@ export type Fixture = {
   width: number;
   /** Feet from back to front. */
   depth: number;
-  /** Mirrored left to right: which end a tub's drain is at. */
+  /** Mirrored left to right: which end a tub's drain is at, or which way a stair turns. */
   mirrored?: boolean;
 };
 
@@ -188,4 +192,5 @@ export type Tool =
   | "counter"
   | "appliance"
   | "fireplace"
-  | "furniture";
+  | "furniture"
+  | "stair";

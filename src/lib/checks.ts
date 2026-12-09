@@ -4,7 +4,7 @@ import { distance, wallPolygon } from "./geometry";
 import { doorWidthOptions, isPair, swings, windowWidthOptions } from "./catalog";
 import { bayMiter } from "./bay";
 import { clearSpan } from "./openingSnap";
-import { measureRoom, presetFor, roomPolygon, roomWarning } from "./rooms";
+import { measureRoom, presetFor, roomAt, roomPolygon, roomWarning } from "./rooms";
 import { formatFeetInches } from "./units";
 import {
   HEARTH_FRONT_IN,
@@ -16,11 +16,14 @@ import {
   fixtureCorners,
   fixtureHearth,
   fixtureName,
+  fixtureNoun,
   fixtureOutline,
   fixturePoint,
   fixtureType,
   setInto,
+  stairOnPlan,
 } from "./fixtures";
+import { LANDING_FT, isStair } from "./stairs";
 import { counterOutline, counterPieces } from "./counters";
 import { wallEnds } from "./wallAxis";
 
@@ -658,8 +661,20 @@ function polygonGap(a: Point[], b: Point[]): number {
 
 const counterNoun = (c: Counter) => (c.kind === "base" ? "counter" : "upper cabinets");
 
+/** A polygon drawn in a little toward its middle. */
+function shrunk(pts: Point[], by = 0.96): Point[] {
+  const mid = { x: pts.reduce((t, p) => t + p.x, 0) / pts.length, y: pts.reduce((t, p) => t + p.y, 0) / pts.length };
+  return pts.map((p) => ({ x: mid.x + (p.x - mid.x) * by, y: mid.y + (p.y - mid.y) * by }));
+}
+
+/** Whether a (convex) shape overlaps what a fixture takes up on the floor. */
+const overFixture = (poly: Point[], f: Fixture) => convexOverlap(poly, fixtureCore(f));
+
 /** A fixture's outline pulled in a hair, so one standing flush against a wall doesn't count as in it. */
 function fixtureCore(f: Fixture): Point[] {
+  // A stair is only in the way up to where the plan's cut passes through it: past that there's
+  // headroom under it, for a closet, a powder room, or a wall.
+  if (isStair(f.kind)) return shrunk(stairOnPlan(f).below);
   if (fixtureType(f.kind).corner) {
     // A triangle in its corner: drawn in a little toward its middle.
     const pts = fixtureOutline(f);
@@ -706,7 +721,7 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     const core = fixtureCore(f);
     const blockers = walls.filter((w) => convexOverlap(core, w.poly));
     if (blockers.length === 0) continue;
-    const name = fixtureName(f).toLowerCase();
+    const name = fixtureNoun(f);
     issues.push({
       id: issueId("fixture-wall", [f.id]),
       severity: "error",
@@ -726,7 +741,7 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
       issues.push({
         id: issueId("fixture-fixture", [a.id, b.id]),
         severity: "error",
-        title: `The ${fixtureName(a).toLowerCase()} and ${fixtureName(b).toLowerCase()} overlap`,
+        title: `The ${fixtureNoun(a)} and ${fixtureNoun(b)} overlap`,
         detail: "They're drawn on top of each other. Move one over.",
         targets: { fixtures: [a.id, b.id] },
         area: [...fixtureCorners(a), ...fixtureCorners(b)],
@@ -738,13 +753,13 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   for (const fire of floor.fixtures) {
     const hearth = fixtureHearth(fire);
     if (!hearth) continue;
-    const onIt = floor.fixtures.filter((f) => f.id !== fire.id && convexOverlap(hearth, fixtureCore(f)));
+    const onIt = floor.fixtures.filter((f) => f.id !== fire.id && overFixture(hearth, f));
     if (onIt.length === 0) continue;
     const stove = fire.kind === "wood-stove";
     issues.push({
       id: issueId("hearth", [fire.id, ...onIt.map((f) => f.id)]),
       severity: "warning",
-      title: `The ${fixtureName(onIt[0]).toLowerCase()} is on the ${stove ? "stove's hearth pad" : "hearth"}`,
+      title: `The ${fixtureNoun(onIt[0])} is on the ${stove ? "stove's hearth pad" : "hearth"}`,
       detail: stove
         ? `The pad is there to catch embers when the door's open: keep it clear, ${STOVE_PAD_FRONT_IN}" out in front.`
         : `Code wants the hearth kept clear, ${HEARTH_FRONT_IN}" out in front and ${HEARTH_SIDE_IN}" past each side of the opening: sparks and rolling logs land there.`,
@@ -757,10 +772,10 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   for (const g of geos) {
     const sectors = swingSectors(g);
     if (sectors.length === 0) continue;
-    const hit = floor.fixtures.filter((f) => sectors.some((s) => convexOverlap(s, fixtureCore(f))));
+    const hit = floor.fixtures.filter((f) => sectors.some((s) => overFixture(s, f)));
     if (hit.length === 0) continue;
     const clears = (flip: { hinge?: boolean; swing?: boolean }) =>
-      swingSectors(g, flip).every((s) => floor.fixtures.every((f) => !convexOverlap(s, fixtureCore(f))));
+      swingSectors(g, flip).every((s) => floor.fixtures.every((f) => !overFixture(s, f)));
     const fix: IssueFix | undefined =
       !isPair(g.opening) && clears({ hinge: true })
         ? { label: "Hinge it on the other side", steps: [{ type: "flip", openingId: g.opening.id, part: "hinge" }] }
@@ -771,7 +786,7 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     issues.push({
       id: issueId("swing-fixture", [g.opening.id, ...hit.map((f) => f.id)]),
       severity: "error",
-      title: `${capital(name)} swings into the ${fixtureName(hit[0]).toLowerCase()}`,
+      title: `${capital(name)} swings into the ${fixtureNoun(hit[0])}`,
       detail: "It can't open all the way. Rehinge it, swing it the other way, or move one of them.",
       targets: { openings: [g.opening.id], fixtures: hit.map((f) => f.id) },
       area: [...sectors.flat(), ...hit.flatMap((f) => fixtureCorners(f))],
@@ -785,7 +800,7 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     const others = floor.fixtures.filter((f) => f.id !== t.id);
     const obstacles: { edges: [Point, Point][]; label: string }[] = [
       ...walls.map((w) => ({ edges: ringEdges(w.poly), label: "wall" })),
-      ...others.map((f) => ({ edges: ringEdges(fixtureCorners(f)), label: fixtureName(f).toLowerCase() })),
+      ...others.map((f) => ({ edges: ringEdges(fixtureCorners(f)), label: fixtureNoun(f) })),
     ];
     const nearest = (origin: Point, dir: Point) => {
       let best = { d: Infinity, label: "" };
@@ -901,7 +916,7 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     if (g.opening.kind !== "door") continue;
     const sectors = swingSectors(g);
     if (sectors.length === 0) continue;
-    if (floor.fixtures.some((f) => sectors.some((s) => convexOverlap(s, fixtureCore(f))))) continue;
+    if (floor.fixtures.some((f) => sectors.some((s) => overFixture(s, f)))) continue;
     const blocks = (secs: Point[][]) =>
       base.filter((c) => counterPieces(c).some((piece) => secs.some((s) => convexOverlap(s, piece))));
     const hit = blocks(sectors);
@@ -933,7 +948,7 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     issues.push({
       id: issueId("fixture-counter", [f.id, ...hit.map((c) => c.id)]),
       severity: "error",
-      title: `The ${fixtureName(f).toLowerCase()} runs into the counter`,
+      title: `The ${fixtureNoun(f)} runs into the counter`,
       detail: "They're drawn on top of each other. Move it clear, or shorten the run to make room for it.",
       targets: { fixtures: [f.id], counters: hit.map((c) => c.id) },
       area: [...fixtureCorners(f), ...hit.flatMap((c) => counterOutline(c))],
@@ -949,7 +964,7 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
       ...base.flatMap((c) => counterPieces(c).map((piece) => ({ edges: ringEdges(piece), label: "counter" }))),
       ...floor.fixtures
         .filter((f) => f.id !== island.id && !setInto(f, island))
-        .map((f) => ({ edges: ringEdges(fixtureCorners(f)), label: fixtureName(f).toLowerCase() })),
+        .map((f) => ({ edges: ringEdges(fixtureCorners(f)), label: fixtureNoun(f) })),
     ];
     const { across, facing } = fixtureAxes(island.rotation);
     const hw = island.width / 2;
@@ -1008,8 +1023,120 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   return issues;
 }
 
-/** Everything worth flagging on a floor: what won't work first, then what's worth a look. */
-export function checkFloor(floor: Floor): Issue[] {
+// ---------------------------------------------------------------------------------------------
+// Stairs
+
+/**
+ * Stairs: clear floor at the foot of each one on this floor; and for each that comes up from the
+ * floor below, its opening kept open, clear floor at its head, and a room for it to arrive in.
+ */
+function stairChecks(floor: Floor, geos: OpeningGeo[], below: Floor | null): Issue[] {
+  const issues: Issue[] = [];
+  const walls = floor.walls.map((w) => ({ wall: w, poly: wallPoly(floor, w) })).filter((w) => w.poly) as {
+    wall: Wall;
+    poly: Point[];
+  }[];
+  const feet = formatFeetInches(LANDING_FT);
+
+  for (const stair of floor.fixtures) {
+    if (!isStair(stair.kind)) continue;
+    const landing = shrunk(stairOnPlan(stair).foot.landing);
+    const inWay = walls.filter((w) => convexOverlap(landing, w.poly));
+    const onIt = floor.fixtures.filter((f) => f.id !== stair.id && overFixture(landing, f));
+    if (inWay.length + onIt.length === 0) continue;
+    issues.push({
+      id: issueId("stair-foot", [stair.id]),
+      severity: "warning",
+      title: `The ${fixtureNoun(stair)} needs ${feet} clear at its foot`,
+      detail: `Code wants a landing at the bottom, as wide as the stair and ${feet} deep the way it runs, so you step off onto floor and not into ${
+        inWay.length ? "a wall" : `the ${fixtureNoun(onIt[0])}`
+      }.`,
+      targets: { fixtures: [stair.id, ...onIt.map((f) => f.id)], walls: inWay.map((w) => w.wall.id) },
+      area: [...stairOnPlan(stair).foot.landing, ...onIt.flatMap((f) => fixtureCorners(f))],
+    });
+  }
+
+  for (const stair of below?.fixtures ?? []) {
+    if (!isStair(stair.kind) || !below) continue;
+    const on = stairOnPlan(stair);
+    const from = below.name;
+    const opening = on.pieces.map((piece) => shrunk(piece));
+    const outline = fixtureOutline(stair);
+
+    const across = walls.filter((w) => opening.some((piece) => convexOverlap(piece, w.poly)));
+    if (across.length > 0) {
+      issues.push({
+        id: issueId("stair-opening-wall", [stair.id, ...across.map((w) => w.wall.id)]),
+        severity: "error",
+        title: across.length > 1 ? "Walls cross the stair opening" : "A wall crosses the stair opening",
+        detail: `The stair from ${from} comes up here, so this floor is open over it. Keep walls to the edges of the opening, or move the stair on ${from}.`,
+        targets: { walls: across.map((w) => w.wall.id) },
+        area: outline,
+      });
+    }
+    // Another stair right over it is how stairs stack, floor on floor.
+    const over = floor.fixtures.filter((f) => !isStair(f.kind) && opening.some((piece) => overFixture(piece, f)));
+    if (over.length > 0) {
+      issues.push({
+        id: issueId("stair-opening-fixture", [stair.id, ...over.map((f) => f.id)]),
+        severity: "error",
+        title: `The ${fixtureNoun(over[0])} is over the stair opening`,
+        detail: `The stair from ${from} comes up here, so there's no floor under it. Move it clear of the opening.`,
+        targets: { fixtures: over.map((f) => f.id) },
+        area: [...outline, ...over.flatMap((f) => fixtureCorners(f))],
+      });
+    }
+
+    // At the head: floor to step onto before any wall, unless there's a door in it to go through.
+    const landing = shrunk(on.head.landing);
+    const doorIn = (wall: Wall) =>
+      geos.some(
+        (g) =>
+          g.wall.id === wall.id &&
+          g.opening.kind === "door" &&
+          convexOverlap(landing, [
+            { x: g.gapStart.x + g.normal.x * g.half, y: g.gapStart.y + g.normal.y * g.half },
+            { x: g.gapEnd.x + g.normal.x * g.half, y: g.gapEnd.y + g.normal.y * g.half },
+            { x: g.gapEnd.x - g.normal.x * g.half, y: g.gapEnd.y - g.normal.y * g.half },
+            { x: g.gapStart.x - g.normal.x * g.half, y: g.gapStart.y - g.normal.y * g.half },
+          ])
+      );
+    const inWay = walls.filter((w) => convexOverlap(landing, w.poly) && !across.includes(w) && !doorIn(w.wall));
+    const onIt = floor.fixtures.filter((f) => !over.includes(f) && overFixture(landing, f));
+    if (inWay.length + onIt.length > 0) {
+      issues.push({
+        id: issueId("stair-head", [stair.id]),
+        severity: "warning",
+        title: `The stair from ${from} needs ${feet} clear at its head`,
+        detail: `At the top you need floor to step onto, as wide as the stair and ${feet} deep, before ${
+          inWay.length ? "any wall" : `the ${fixtureNoun(onIt[0])}`
+        }. A door there is fine, if it swings away from the stair.`,
+        targets: { fixtures: onIt.map((f) => f.id), walls: inWay.map((w) => w.wall.id) },
+        area: [...on.head.landing, ...onIt.flatMap((f) => fixtureCorners(f))],
+      });
+    }
+
+    // It has to arrive in a room. (Not said of a floor that has no rooms drawn yet.)
+    const arrival = { x: on.head.at.x + on.head.out.x, y: on.head.at.y + on.head.out.y };
+    if (floor.rooms.length > 0 && !roomAt(floor, arrival)) {
+      issues.push({
+        id: issueId("stair-arrival", [stair.id]),
+        severity: "warning",
+        title: `The stair from ${from} comes up outside the walls`,
+        detail: `Its head lands where this floor has no room. Draw a room around it, or move the stair on ${from}.`,
+        targets: {},
+        area: [...outline, ...on.head.landing],
+      });
+    }
+  }
+  return issues;
+}
+
+/**
+ * Everything worth flagging on a floor: what won't work first, then what's worth a look. `below`
+ * is the floor under it, whose stairs come up through this one.
+ */
+export function checkFloor(floor: Floor, below: Floor | null = null): Issue[] {
   const geos = floor.openings.map((o) => openingGeo(floor, o)).filter(Boolean) as OpeningGeo[];
   const all = [
     ...pocketChecks(floor, geos),
@@ -1020,6 +1147,7 @@ export function checkFloor(floor: Floor): Issue[] {
     ...squareChecks(floor),
     ...fixtureChecks(floor, geos),
     ...kitchenChecks(floor, geos),
+    ...stairChecks(floor, geos, below),
   ];
   return [...all.filter((i) => i.severity === "error"), ...all.filter((i) => i.severity === "warning")];
 }

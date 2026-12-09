@@ -316,7 +316,7 @@ export function presetWallThicknessIn(preset: WallPreset, build: WallBuild): num
 
 /** The tool that places a category of fixture, and the other way round. */
 export function toolCategory(tool: Tool): PlacingCategory | null {
-  return tool === "bath" || tool === "appliance" || tool === "fireplace" || tool === "furniture" ? tool : null;
+  return tool === "bath" || tool === "appliance" || tool === "fireplace" || tool === "furniture" || tool === "stair" ? tool : null;
 }
 
 /**

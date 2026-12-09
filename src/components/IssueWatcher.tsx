@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useActiveFloor } from "@/lib/store";
+import { useActiveFloor, useFloorBelow } from "@/lib/store";
 import { checkFloor } from "@/lib/checks";
 import { useIssueStore } from "@/lib/issues";
 
@@ -14,12 +14,14 @@ const SETTLE_MS = 450;
  */
 export default function IssueWatcher() {
   const floor = useActiveFloor();
+  // The floor below matters too: its stairs come up through this one.
+  const below = useFloorBelow();
   const setIssues = useIssueStore((s) => s.setIssues);
 
   useEffect(() => {
-    const timer = setTimeout(() => setIssues(checkFloor(floor)), SETTLE_MS);
+    const timer = setTimeout(() => setIssues(checkFloor(floor, below)), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [floor, setIssues]);
+  }, [floor, below, setIssues]);
 
   return null;
 }

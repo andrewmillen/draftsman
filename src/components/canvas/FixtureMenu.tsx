@@ -7,17 +7,19 @@ import {
   fixtureLayer,
   kindsIn,
   fixtureName,
+  fixtureNoun,
   fixtureSizeLabel,
   fixtureType,
   type FixtureSize,
   type FlipAxis,
 } from "@/lib/fixtures";
+import { isStair } from "@/lib/stairs";
 import { formatFeetInches } from "@/lib/units";
 import type { Issue } from "@/lib/checks";
 import IssueNotes from "../IssueNotes";
 import { placePanel } from "./placePanel";
 import { Chip, IconButton, POPOVER_SURFACE, Row } from "../ui/primitives";
-import { FixtureKindIcon, FlipHorizontalIcon, FlipVerticalIcon, TrashIcon } from "../ui/Icons";
+import { FixtureKindIcon, FlipHorizontalIcon, FlipVerticalIcon, ReverseIcon, TrashIcon } from "../ui/Icons";
 
 const MENU_WIDTH = 300;
 const GAP_PX = 16;
@@ -38,6 +40,8 @@ export default function FixtureMenu({
   onSize,
   canFlip,
   onFlip,
+  onReverse,
+  floorAbove,
   onAngle,
   onAngleStart,
   onAngleEnd,
@@ -57,6 +61,10 @@ export default function FixtureMenu({
   /** Which flips make sense for it (none for a column; not round to face the wall it's against). */
   canFlip: Record<FlipAxis, boolean>;
   onFlip: (axis: FlipAxis) => void;
+  /** A stair: climb it the other way, on the same footprint. */
+  onReverse: () => void;
+  /** A stair: the name of the floor it climbs to, or null if there's none above yet. */
+  floorAbove: string | null;
   /** Turns it to an exact angle, in degrees. */
   onAngle: (degrees: number) => void;
   /** A slider drag starts and ends: everything between is one undo step. */
@@ -66,6 +74,7 @@ export default function FixtureMenu({
 }) {
   const type = fixtureType(fixture.kind);
   const size = fixtureInches(fixture);
+  const stair = isStair(fixture.kind);
   // Swap for another of the same sort: a toilet for a tub, not for a fridge.
   const siblings = kindsIn(type.category);
 
@@ -144,7 +153,7 @@ export default function FixtureMenu({
             {formatFeetInches(fixture.width)} × {formatFeetInches(fixture.depth)}
           </div>
         </div>
-        <IconButton label={`Delete ${fixtureName(fixture).toLowerCase()}`} shortcut="⌫ / X" onClick={onDelete} tone="danger">
+        <IconButton label={`Delete ${fixtureNoun(fixture)}`} shortcut="⌫ / X" onClick={onDelete} tone="danger">
           <TrashIcon size={18} />
         </IconButton>
       </div>
@@ -159,7 +168,7 @@ export default function FixtureMenu({
         </Row>
       )}
 
-      <Row label="Size">
+      <Row label={stair ? "Width" : "Size"}>
         {type.sizes.map((s) => (
           <Chip
             key={`${s.widthIn}x${s.depthIn}`}
@@ -207,6 +216,22 @@ export default function FixtureMenu({
             <FlipVerticalIcon size={14} /> Vertical
           </Chip>
         </Row>
+      )}
+
+      {stair && (
+        <Row label="Climb">
+          <Chip onClick={onReverse} title="Swap its foot and its head: climb it the other way">
+            <ReverseIcon size={14} /> Reverse
+          </Chip>
+        </Row>
+      )}
+
+      {stair && (
+        <p className="mb-1 mt-2 rounded-xl bg-slate-50 px-2.5 py-2 text-[11.5px] leading-snug text-slate-500">
+          {floorAbove
+            ? `It climbs to ${floorAbove}, where it shows as the way down, in its opening.`
+            : "There's no floor above this one yet. Add one, and the stair shows there as the way down, in its opening."}
+        </p>
       )}
 
       <IssueNotes issues={issues} />

@@ -38,6 +38,13 @@ export const WallIcon = (p: IconProps) => (
   </Svg>
 );
 
+/** A flight of steps from the side: the Stair tool. */
+export const StairIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M2.5 20.5H7V16h4.5v-4.5H16V7h5.5" />
+  </Svg>
+);
+
 export const DoorIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M2.5 19.5h4M19.5 19.5h2" />
@@ -131,6 +138,13 @@ export const FlipVerticalIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M3 12h18" strokeDasharray="2 2.5" />
     <path d="M7 8.5 17 3.5v5H7ZM7 15.5l10 5v-5H7Z" />
+  </Svg>
+);
+
+/** Two arrows passing each other: turn a stair round, to climb the other way. */
+export const ReverseIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 8.5h15M15.5 5l3.5 3.5-3.5 3.5M20 15.5H5M8.5 12 5 15.5 8.5 19" />
   </Svg>
 );
 
@@ -509,6 +523,26 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
         <>
           <circle cx="16" cy="16" r="9.5" fill="currentColor" fillOpacity={0.12} />
           <Stipple />
+        </>
+      )}
+      {kind === "stair" && (
+        <>
+          <rect x="2" y="10" width="28" height="12" rx="0.5" />
+          <path d="M6 10v12M10 10v12M14 10v12M18 10v12M22 10v12M26 10v12" {...thin} />
+        </>
+      )}
+      {(kind === "stair-l" || kind === "stair-winder") && (
+        <>
+          <path d="M4 4h24v9H13v15H4z" />
+          <path d="M17 4v9M21 4v9M25 4v9M4 17h9M4 21h9M4 25h9" {...thin} />
+          {kind === "stair-l" ? <path d="M13 4v9H4" {...thin} /> : <path d="M13 4v9H4M13 13 4 7.8M13 13 7.8 4" {...thin} />}
+        </>
+      )}
+      {kind === "stair-u" && (
+        <>
+          <rect x="5" y="3" width="22" height="26" rx="0.5" />
+          <path d="M16 11v18" />
+          <path d="M5 11h22M5 15.5h22M5 20h22M5 24.5h22" {...thin} />
         </>
       )}
     </svg>
