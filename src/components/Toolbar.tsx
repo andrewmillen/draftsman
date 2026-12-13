@@ -2,10 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { useDesignStore } from "@/lib/designs";
 import { useActiveFloor, usePlanStore } from "@/lib/store";
 import { LAYERS, type LayerId } from "@/lib/layers";
 import { FLOOR_MATERIALS, floorTotals } from "@/lib/floors";
+import type { Floor } from "@/lib/types";
 import { PALETTES, type SheetStyle } from "@/lib/drafting";
 import { useSheetStore, type SheetSetting } from "@/lib/sheet";
 import {
@@ -22,6 +24,7 @@ import {
   LogoMark,
   PlusIcon,
   RedoIcon,
+  TrashIcon,
   RoomLabelIcon,
   SlidersIcon,
   SunIcon,
@@ -87,20 +90,9 @@ export default function Toolbar({ designId }: { designId: string }) {
           <PlusIcon size={18} />
         </IconButton>
         <div className="flex items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
-          {sortedFloors.map((floor) => {
-            const active = floor.id === activeFloorId;
-            return (
-              <button
-                key={floor.id}
-                onClick={() => setActiveFloor(floor.id)}
-                className={`whitespace-nowrap rounded-[10px] px-3 py-1.5 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 ${
-                  active ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                {floor.name}
-              </button>
-            );
-          })}
+          {sortedFloors.map((floor) => (
+            <FloorTab key={floor.id} floor={floor} active={floor.id === activeFloorId} only={floors.length === 1} onPick={() => setActiveFloor(floor.id)} />
+          ))}
         </div>
         <IconButton label="Add a floor above" onClick={addFloor}>
           <PlusIcon size={18} />
@@ -162,6 +154,173 @@ function PlanName({ designId }: { designId: string }) {
         {name || "Untitled plan"}
       </button>
     </Tooltip>
+  );
+}
+
+/** What's drawn on a floor, in words ("12 walls, 3 doors and windows"), or null if nothing. */
+function floorContents(floor: Floor): string | null {
+  const parts = [
+    [floor.walls.length, "wall", "walls"],
+    [floor.openings.length, "door or window", "doors and windows"],
+    [floor.fixtures.length + floor.counters.length, "fixture or piece of furniture", "fixtures and pieces of furniture"],
+    [floor.outdoors?.length ?? 0, "patio or path", "patios and paths"],
+  ] as const;
+  const said = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+  if (said.length === 0) return null;
+  return said.length === 1 ? said[0] : `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}`;
+}
+
+/**
+ * One floor's tab. The one you're on has a little menu (as does any, on a right-click) with
+ * Delete floor; a floor with something drawn on it asks first.
+ */
+function FloorTab({ floor, active, only, onPick }: { floor: Floor; active: boolean; only: boolean; onPick: () => void }) {
+  const deleteFloor = usePlanStore((s) => s.deleteFloor);
+  const [menu, setMenu] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const away = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setMenu(false);
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [menu]);
+  const contents = floorContents(floor);
+
+  return (
+    <div className="relative" ref={ref}>
+      <div
+        className={`flex items-center rounded-[10px] transition-colors ${
+          active ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"
+        }`}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setMenu(true);
+        }}
+      >
+        <button
+          onClick={onPick}
+          className={`whitespace-nowrap rounded-[10px] py-1.5 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 ${
+            active ? "pl-3 pr-1" : "px-3"
+          }`}
+        >
+          {floor.name}
+        </button>
+        {active && (
+          <button
+            onClick={() => setMenu((m) => !m)}
+            aria-label={`More for ${floor.name}`}
+            aria-expanded={menu}
+            className="mr-1 grid h-5 w-5 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200"
+          >
+            <ChevronDownIcon size={14} />
+          </button>
+        )}
+      </div>
+      {menu && (
+        <div className={`absolute left-1/2 top-full z-40 mt-2 w-48 -translate-x-1/2 p-1.5 ${POPOVER_SURFACE}`}>
+          <button
+            disabled={only}
+            title={only ? "A plan needs at least one floor" : undefined}
+            onClick={() => {
+              setMenu(false);
+              if (contents) setConfirming(true);
+              else deleteFloor(floor.id);
+            }}
+            className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
+          >
+            <TrashIcon size={17} />
+            Delete floor
+          </button>
+        </div>
+      )}
+      {confirming && contents && (
+        <DeleteFloorDialog
+          name={floor.name}
+          contents={contents}
+          onCancel={() => setConfirming(false)}
+          onDelete={() => {
+            setConfirming(false);
+            deleteFloor(floor.id);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The warning before a floor with something on it is deleted. Cancel has the focus; Escape or a click outside does the same. */
+function DeleteFloorDialog({
+  name,
+  contents,
+  onCancel,
+  onDelete,
+}: {
+  name: string;
+  contents: string;
+  onCancel: () => void;
+  onDelete: () => void;
+}) {
+  const cancelRef = useRef(onCancel);
+  useEffect(() => {
+    cancelRef.current = onCancel;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && cancelRef.current();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  // Into the page's body: the floor tabs sit in a moved box, which would hold a fixed overlay inside it.
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[60] grid place-items-center bg-slate-900/40 p-6"
+      onMouseDown={(e) => e.target === e.currentTarget && onCancel()}
+    >
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-floor-title"
+        aria-describedby="delete-floor-body"
+        className="w-full max-w-sm animate-pop-in rounded-2xl bg-white p-5 text-left shadow-pop"
+      >
+        <div className="flex items-start gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-red-50 text-red-600">
+            <TrashIcon size={19} />
+          </span>
+          <div className="min-w-0">
+            <h2 id="delete-floor-title" className="text-base font-semibold text-slate-900">
+              Delete {name}?
+            </h2>
+            <p id="delete-floor-body" className="mt-1 text-sm font-normal leading-snug text-slate-500">
+              Everything on it goes too: {contents}. The floors past it move in to close the gap. You can undo this.
+            </p>
+          </div>
+        </div>
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            autoFocus
+            onClick={onCancel}
+            className="h-9 rounded-xl px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={onDelete}
+            className="h-9 rounded-xl bg-red-600 px-3.5 text-sm font-semibold text-white transition-colors hover:bg-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-200"
+          >
+            Delete floor
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 }
 

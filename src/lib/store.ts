@@ -176,6 +176,8 @@ export type PlanState = {
   addFloor: () => void;
   /** Adds a floor under the lowest one: a basement. */
   addFloorBelow: () => void;
+  /** Deletes a floor and everything on it; the floors past it close the gap. Not the last one. */
+  deleteFloor: (id: string) => void;
   setActiveFloor: (id: string) => void;
   /**
    * Moves a fixture (a stair, say) to the next floor down or up, in the same spot, making that
@@ -594,6 +596,29 @@ const planStore: StateCreator<PlanState> = (set, get) => {
           activeFloorId: floor.id,
           ...NO_SELECTION,
         };
+      }),
+
+    deleteFloor: (id) =>
+      set((state) => {
+        const gone = state.floors.find((f) => f.id === id);
+        if (!gone || state.floors.length <= 1) return {};
+        const at = gone.level;
+        // The floors beyond it, away from the ground, each come one level nearer, and take the
+        // name that goes with it (Floor 3 becomes Floor 2).
+        const floors = state.floors
+          .filter((f) => f.id !== id)
+          .map((f) => {
+            const beyond = at >= 0 ? f.level > at : f.level < at;
+            if (!beyond) return f;
+            const level = f.level + (at >= 0 ? -1 : 1);
+            return { ...f, level, name: f.name === floorName(f.level) ? floorName(level) : f.name };
+          });
+        // Deleting the floor you're on: go to the one that took its place, else the nearest.
+        const activeFloorId =
+          state.activeFloorId !== id
+            ? state.activeFloorId
+            : [...floors].sort((a, b) => Math.abs(a.level - at) - Math.abs(b.level - at) || Math.abs(a.level) - Math.abs(b.level))[0].id;
+        return { ...commit(state, floors), activeFloorId, ...NO_SELECTION };
       }),
 
     moveFixtureToFloor: (id, direction) =>
