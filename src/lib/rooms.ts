@@ -35,12 +35,23 @@ export function measureRoom(room: Room, floor: Floor, outline = roomPolygon(room
 
   if (!isAxisRect) return { interior: null, area: polygonArea(points) };
 
-  const thickness = (wallId: string) => floor.walls.find((w) => w.id === wallId)?.thickness ?? 0;
-  const avgThickness = room.wallIds.reduce((sum, id) => sum + thickness(id), 0) / room.wallIds.length;
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y);
-  const width = Math.max(0, Math.max(...xs) - Math.min(...xs) - avgThickness);
-  const depth = Math.max(0, Math.max(...ys) - Math.min(...ys) - avgThickness);
+  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  // Half of each side's wall comes off: sides can differ (an outside wall, a partition, a room
+  // line with no thickness at all).
+  const side = (axis: "x" | "y", at: number) => {
+    let half = 0;
+    room.wallIds.forEach((id, i) => {
+      const a = floor.nodes[room.nodeIds[i]]?.point;
+      const b = floor.nodes[room.nodeIds[(i + 1) % room.nodeIds.length]]?.point;
+      if (!a || !b || Math.abs(a[axis] - at) > SQUARE_TOLERANCE_FT || Math.abs(b[axis] - at) > SQUARE_TOLERANCE_FT) return;
+      half = Math.max(half, (floor.walls.find((w) => w.id === id)?.thickness ?? 0) / 2);
+    });
+    return half;
+  };
+  const width = Math.max(0, maxX - minX - side("x", minX) - side("x", maxX));
+  const depth = Math.max(0, maxY - minY - side("y", minY) - side("y", maxY));
   return { interior: { width, depth }, area: width * depth };
 }
 

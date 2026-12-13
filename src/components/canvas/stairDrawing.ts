@@ -18,10 +18,16 @@ type Options = {
   font: string;
   view: StairView;
   /**
-   * Another stair comes up from the floor below right under this one: past the break line, that
-   * one shows instead of this one's dashes.
+   * The outlines (on the plan) of stairs coming up from the floor below. Where one lies under
+   * this stair, past the break line, it shows instead of this one's dashes: the plan is cut
+   * through this flight, and beyond the cut you look down at the flight below.
    */
-  stacked?: boolean;
+  under?: Point[][];
+  /**
+   * Just the stair, or just its UP/DN lettering (drawn last, so a stair over this one's head
+   * doesn't paint over it), or both.
+   */
+  part?: "all" | "body" | "label";
 };
 
 /** The stretch of a segment (as fractions along it) inside a convex polygon, edges included. */
@@ -55,12 +61,17 @@ const lerp = (a: Local, b: Local, t: number): Local => [a[0] + (b[0] - a[0]) * t
  * A stair's plan symbol: its treads ruled across between its strings, an arrow up the walk line
  * from the foot, and UP or DN lettered at the arrow's tail.
  */
-export function drawStair(ctx: CanvasRenderingContext2D, f: Fixture, { toScreen, pxPerFoot, color, font, view, stacked }: Options) {
+export function drawStair(
+  ctx: CanvasRenderingContext2D,
+  f: Fixture,
+  { toScreen, pxPerFoot, color, font, view, under = [], part = "all" }: Options
+) {
   const plan = stairPlan(f);
   const flip = f.mirrored ? -1 : 1;
   const at = ([u, v]: Local) => toScreen(fixturePoint(f, u * flip, v));
   const ink = color ?? INK;
   const light = color ?? GRAPHITE;
+  if (part === "label") return drawLabel(ctx, plan, at, { pxPerFoot, font, view, light });
   const heavy = Math.max(0.9, Math.min(1.3, pxPerFoot * 0.05));
   const fine = heavy * 0.75;
 
@@ -90,10 +101,31 @@ export function drawStair(ctx: CanvasRenderingContext2D, f: Fixture, { toScreen,
     ctx.restore();
   };
 
+  // What's above the cut, overhead, is drawn everywhere but over a stair coming up from below:
+  // that one is what you'd see there. (Clipped out with an even-odd path: the whole canvas, less
+  // each stair underneath.)
+  const below = view === "up" ? under.filter((o) => o.length >= 3) : [];
+  const outsideBelow = (draw: () => void) => {
+    if (below.length === 0) return draw();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-1e5, -1e5, 2e5, 2e5);
+    for (const outline of below) {
+      outline.map(toScreen).forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.closePath();
+    }
+    ctx.clip("evenodd");
+    draw();
+    ctx.restore();
+  };
+
   // The floor's hatching stops at a stair: it's an opening in the floor above, and its own
   // treads below.
-  if (view === "down" || !stacked) fill(plan.outline);
-  else fill(plan.below);
+  if (view === "down") fill(plan.outline);
+  else {
+    fill(plan.below);
+    outsideBelow(() => fill(plan.outline));
+  }
 
   const strings: [Local, Local][] = [
     ...plan.outline.map((p, i) => [p, plan.outline[(i + 1) % plan.outline.length]] as [Local, Local]),
@@ -104,10 +136,11 @@ export function drawStair(ctx: CanvasRenderingContext2D, f: Fixture, { toScreen,
     // Below the cut in ink; above it dashed, as what's overhead is.
     const within = insideConvex(a, b, plan.below);
     if (within) solid(lerp(a, b, within[0]), lerp(a, b, within[1]), width, seed);
-    if (stacked) return;
-    if (!within) return dashed(a, b);
-    if (within[0] > 1e-6) dashed(a, lerp(a, b, within[0]));
-    if (within[1] < 1 - 1e-6) dashed(lerp(a, b, within[1]), b);
+    outsideBelow(() => {
+      if (!within) return dashed(a, b);
+      if (within[0] > 1e-6) dashed(a, lerp(a, b, within[0]));
+      if (within[1] < 1 - 1e-6) dashed(lerp(a, b, within[1]), b);
+    });
   };
   plan.risers.forEach(([a, b], i) => rule(a, b, fine, `r${i}`));
   strings.forEach(([a, b], i) => rule(a, b, heavy, `s${i}`));
@@ -140,7 +173,16 @@ export function drawStair(ctx: CanvasRenderingContext2D, f: Fixture, { toScreen,
     solid(tip, [tip[0] - dir[0] * barb - dir[1] * barb * 0.45 * side, tip[1] - dir[1] * barb + dir[0] * barb * 0.45 * side], fine, `h${side}`, light);
   }
 
-  // UP or DN at the arrow's tail, just off the stair, upright on the sheet.
+  if (part === "all") drawLabel(ctx, plan, at, { pxPerFoot, font, view, light });
+}
+
+/** UP or DN at the arrow's tail, just off the stair, upright on the sheet. */
+function drawLabel(
+  ctx: CanvasRenderingContext2D,
+  plan: ReturnType<typeof stairPlan>,
+  at: (p: Local) => Point,
+  { pxPerFoot, font, view, light }: { pxPerFoot: number; font: string; view: StairView; light: string }
+) {
   const tail = view === "up" ? plan.foot : plan.head;
   const size = Math.max(7, Math.min(14, pxPerFoot * 0.32));
   const off = Math.max(0.42, (size * 0.9) / pxPerFoot);

@@ -240,16 +240,71 @@ function reverseOpening(o: Opening, wallLength: number): Opening {
   return { ...reversed, swing: o.swing === -1 ? 1 : -1, hingeAtEnd: !o.hingeAtEnd };
 }
 
+/** Room lines are drawn walls too, but only ever join other room lines. */
+const isLine = (w: Wall) => w.build === "line";
+
 /**
- * When two collinear walls of equal thickness meet at a node with nothing else attached, joins
- * them back into one wall (e.g. after the partition that split them is removed).
+ * The other wall carrying a wall straight on through a corner, with nothing else meeting there:
+ * the two are in series, and the corner is just a joint.
  */
-function healNode(floor: Floor, nodeId: string): Floor {
+function inSeries(floor: Floor, wall: Wall, nodeId: string): Wall | null {
+  const incident = floor.walls.filter((w) => w.startNodeId === nodeId || w.endNodeId === nodeId);
+  if (incident.length !== 2) return null;
+  const other = incident.find((w) => w.id !== wall.id);
+  if (!other || isLine(other) !== isLine(wall)) return null;
+  const otherA = wall.startNodeId === nodeId ? wall.endNodeId : wall.startNodeId;
+  const otherB = other.startNodeId === nodeId ? other.endNodeId : other.startNodeId;
+  if (otherA === otherB) return null;
+  const pa = nodePoint(floor, otherA);
+  const p = nodePoint(floor, nodeId);
+  const pb = nodePoint(floor, otherB);
+  return Math.abs(distance(pa, p) + distance(p, pb) - distance(pa, pb)) > COLLINEAR_EPSILON ? null : other;
+}
+
+/**
+ * The corners at a wall's ends where another wall carries straight on and only room lines meet
+ * it: joints on the drawing, but each holds the end of a room line, so it can't be taken out
+ * without undoing the split between two rooms.
+ */
+export function roomLineJoints(floor: Floor, wallId: string): string[] {
+  const wall = floor.walls.find((w) => w.id === wallId);
+  if (!wall || isLine(wall)) return [];
+  return [wall.startNodeId, wall.endNodeId].filter((nodeId) => {
+    const incident = floor.walls.filter((w) => w.startNodeId === nodeId || w.endNodeId === nodeId);
+    const solid = incident.filter((w) => !isLine(w));
+    if (solid.length !== 2 || solid.length === incident.length) return false;
+    return inSeries({ ...floor, walls: solid }, wall, nodeId) !== null;
+  });
+}
+
+/** The corners at a wall's ends that are just joints: another wall carries straight on from them. */
+export function seriesJoints(floor: Floor, wallId: string): string[] {
+  const wall = floor.walls.find((w) => w.id === wallId);
+  if (!wall) return [];
+  return [wall.startNodeId, wall.endNodeId].filter((n) => inSeries(floor, wall, n));
+}
+
+/**
+ * Takes out the joints at a wall's ends, so it and the walls carrying straight on from it are one
+ * wall. It keeps this wall's id and what it's built of; doors and windows on the others stay put.
+ */
+export function joinSeries(floor: Floor, wallId: string): Floor {
+  let next = floor;
+  for (const nodeId of seriesJoints(floor, wallId)) next = healNode(next, nodeId, wallId);
+  return next === floor ? floor : { ...next, rooms: detectRooms(next) };
+}
+
+/**
+ * When two collinear walls meet at a node with nothing else attached, joins them back into one
+ * wall (e.g. after the partition that split them is removed). Left alone, they must be the same
+ * thickness; asked to (`keep`, the wall whose id and build the joined wall takes), any two do.
+ */
+function healNode(floor: Floor, nodeId: string, keep?: string): Floor {
   if (!floor.nodes[nodeId]) return floor;
   const incident = floor.walls.filter((w) => w.startNodeId === nodeId || w.endNodeId === nodeId);
   if (incident.length !== 2) return floor;
-  const [wa, wb] = incident;
-  if (wa.thickness !== wb.thickness) return floor;
+  const [wa, wb] = incident[1].id === keep ? [incident[1], incident[0]] : incident;
+  if (keep ? wa.id !== keep || !inSeries(floor, wa, nodeId) : wa.thickness !== wb.thickness) return floor;
 
   const otherA = wa.startNodeId === nodeId ? wa.endNodeId : wa.startNodeId;
   const otherB = wb.startNodeId === nodeId ? wb.endNodeId : wb.startNodeId;

@@ -1,7 +1,7 @@
 import type { Fixture, FixtureKind, Floor, Point } from "./types";
 import { wallPolygon } from "./geometry";
 import { roomAt } from "./rooms";
-import { counterPieces } from "./counters";
+import { angledCorners, counterPieces } from "./counters";
 import { wallEnds } from "./wallAxis";
 import {
   LANDING_FT as STAIR_LANDING_FT,
@@ -10,9 +10,12 @@ import {
   reverseStair,
   stairPlan,
   stairSizeIn,
+  stairTurn,
   stairWidth,
+  turnsCorner,
   type StairKind,
 } from "./stairs";
+import { isRoomLine } from "./wallTypes";
 
 /**
  * Fixtures, appliances and furniture: what they are, the sizes they're sold in, and how one finds
@@ -57,6 +60,12 @@ type FixtureType = {
   freeStanding?: boolean;
   /** Built into a corner, its face across it (a corner fireplace): a triangle, not a box. */
   corner?: boolean;
+  /**
+   * An L (a desk with a return): two legs this deep (inches), meeting at its back left (back
+   * right when mirrored). It backs onto a wall like a box; put down new in a corner, it's
+   * mirrored to put its return along the other wall. Flipping it moves the return over.
+   */
+  lLegIn?: number;
   /** An L with its landing at one end of its back (an L stair): that end goes into a corner it's beside. */
   landingCorner?: boolean;
   /** Size chips' names, matched by width, where the size alone isn't what people call it. */
@@ -310,6 +319,27 @@ export const FIXTURE_TYPES: FixtureType[] = [
     ],
   },
   {
+    id: "desk-l",
+    label: "L desk",
+    name: "L-shaped desk",
+    category: "furniture",
+    description: "A desk with a return: its long leg on the wall, the return down one side. Put in a corner, the return goes along the other wall; flip it to have the return on the other side. Leave 36\" behind the chair.",
+    sizes: [
+      { widthIn: 60, depthIn: 60 },
+      { widthIn: 72, depthIn: 60 },
+      { widthIn: 72, depthIn: 72 },
+    ],
+    sizeNames: { 60: "5' × 5'" },
+    lLegIn: 24,
+  },
+  {
+    id: "bookshelf",
+    label: "Bookshelf",
+    category: "furniture",
+    description: "A bookcase against a wall, 12\" deep. Two or three side by side make a library wall.",
+    sizes: [24, 36, 48].map((widthIn) => ({ widthIn, depthIn: 12 })),
+  },
+  {
     id: "fireplace",
     label: "Masonry",
     name: "Masonry fireplace",
@@ -452,6 +482,8 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   "coffee-table": { widthIn: 48, depthIn: 24 },
   "dining-table": { widthIn: 72, depthIn: 40 },
   desk: { widthIn: 48, depthIn: 24 },
+  "desk-l": { widthIn: 60, depthIn: 60 },
+  bookshelf: { widthIn: 36, depthIn: 12 },
   post: { widthIn: 5.5, depthIn: 5.5 },
   "steel-column": { widthIn: 3.5, depthIn: 3.5 },
   "concrete-column": { widthIn: 12, depthIn: 12 },
@@ -518,7 +550,11 @@ function formatStairWidth(inches: number): string {
  * stair to the next; anything else takes `fallback` (the size last used for that kind).
  */
 export function sizeAs(from: Pick<Fixture, "kind" | "width" | "depth">, kind: FixtureKind, fallback: FixtureSize): FixtureSize {
-  if (isStair(from.kind) && isStair(kind)) return stairSizeIn(kind, Math.round(stairWidth(from) * 12));
+  if (isStair(from.kind) && isStair(kind)) {
+    // An L becoming a winder (or back) keeps where it turns, as near as it can.
+    const upper = turnsCorner(from.kind) && turnsCorner(kind) ? stairTurn(from).upper : undefined;
+    return stairSizeIn(kind, Math.round(stairWidth(from) * 12), upper);
+  }
   return fallback;
 }
 
@@ -595,10 +631,23 @@ export function fixtureCorners(f: Pick<Fixture, "center" | "rotation" | "width" 
  */
 export function fixtureOutline(f: Pick<Fixture, "kind" | "center" | "rotation" | "width" | "depth" | "mirrored">): Point[] {
   if (isStair(f.kind)) return stairPlan(f).outline.map(([u, v]) => fixturePoint(f, f.mirrored ? -u : u, v));
+  const leg = lLeg(f);
+  if (leg !== null) {
+    const m = f.mirrored ? -1 : 1;
+    const [w, d] = [f.width / 2, f.depth / 2];
+    const local: [number, number][] = [[-w, -d], [w, -d], [w, -d + leg], [-w + leg, -d + leg], [-w + leg, d], [-w, d]];
+    return local.map(([u, v]) => fixturePoint(f, u * m, v));
+  }
   if (!fixtureType(f.kind).corner) return fixtureCorners(f);
   const w = (f.width / 2) * (f.mirrored ? -1 : 1);
   const d = f.depth / 2;
   return [fixturePoint(f, -w, -d), fixturePoint(f, w, -d), fixturePoint(f, -w, d)];
+}
+
+/** How deep an L's legs are (feet), for one that's an L (a corner desk); else null. */
+export function lLeg(f: Pick<Fixture, "kind" | "width" | "depth">): number | null {
+  const legIn = fixtureType(f.kind).lLegIn;
+  return legIn ? Math.min(legIn / 12, f.width * 0.8, f.depth * 0.8) : null;
 }
 
 /**
@@ -606,6 +655,20 @@ export function fixtureOutline(f: Pick<Fixture, "kind" | "center" | "rotation" |
  * L stair, so what stands in the crook of the L isn't taken to be on it.
  */
 export function fixturePieces(f: Pick<Fixture, "kind" | "center" | "rotation" | "width" | "depth" | "mirrored">, inset = 0): Point[][] {
+  const leg = lLeg(f);
+  if (leg !== null) {
+    // The leg along its back, and the return down its left (right when mirrored).
+    const m = f.mirrored ? -1 : 1;
+    const [w, d] = [f.width / 2, f.depth / 2];
+    const rect = (u0: number, v0: number, u1: number, v1: number) =>
+      [
+        [u0 + inset, v0 + inset],
+        [u1 - inset, v0 + inset],
+        [u1 - inset, v1 - inset],
+        [u0 + inset, v1 - inset],
+      ].map(([u, v]) => fixturePoint(f, u * m, v));
+    return [rect(-w, -d, w, -d + leg), rect(-w, -d + leg, -w + leg, d)];
+  }
   if (!isStair(f.kind)) {
     return [fixtureCorners({ ...f, width: Math.max(0.01, f.width - 2 * inset), depth: Math.max(0.01, f.depth - 2 * inset) })];
   }
@@ -650,10 +713,41 @@ export function stairOnPlan(f: Fixture): {
   };
 }
 
-/** A stair climbed the other way, on the same footprint. */
-export function reverseStairFixture(f: Pick<Fixture, "kind" | "rotation" | "mirrored">): Pick<Fixture, "rotation" | "mirrored"> {
+/**
+ * A stair climbed the other way, on the same footprint. An L turns a quarter turn to do it, so
+ * its box's width and depth trade places: what was its second flight is now its first.
+ */
+export function reverseStairFixture(
+  f: Pick<Fixture, "kind" | "rotation" | "mirrored" | "width" | "depth">
+): Pick<Fixture, "rotation" | "mirrored" | "width" | "depth"> {
   const next = reverseStair(f);
-  return { rotation: normalizeDegrees(next.rotation), mirrored: next.mirrored };
+  const swap = turnsCorner(f.kind);
+  return {
+    rotation: normalizeDegrees(next.rotation),
+    mirrored: next.mirrored,
+    width: swap ? f.depth : f.width,
+    depth: swap ? f.width : f.depth,
+  };
+}
+
+/**
+ * An L or a winder turning after a different tread: `upper` treads after the turn. The legs of
+ * its box change length; the corner the landing sits in stays put (it's usually tucked into the
+ * corner of two walls), and so does how wide the stair is.
+ */
+export function stairTurnPatch(f: Fixture, upper: number): Pick<Fixture, "width" | "depth" | "center"> {
+  const kind = f.kind as StairKind;
+  const size = stairSizeIn(kind, Math.round(stairWidth(f) * 12), upper);
+  const [width, depth] = [size.widthIn / 12, size.depthIn / 12];
+  const { across, facing } = fixtureAxes(f.rotation);
+  const flip = f.mirrored ? -1 : 1;
+  const du = ((width - f.width) / 2) * flip;
+  const dv = (depth - f.depth) / 2;
+  return {
+    width,
+    depth,
+    center: { x: f.center.x + across.x * du + facing.x * dv, y: f.center.y + across.y * du + facing.y * dv },
+  };
 }
 
 /** A point in the fixture's own coordinates. */
@@ -802,6 +896,7 @@ export function backAgainstWall(floor: Floor, f: Fixture): boolean {
   const back = fixturePoint(f, 0, -f.depth / 2);
   const reach = wallGap(f.kind) + 1 / 12;
   return floor.walls.some((wall) => {
+    if (isRoomLine(wall)) return false;
     const [a, b] = wallEnds(floor, wall);
     if (!a || !b) return false;
     const len2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
@@ -893,6 +988,7 @@ function placeColumn(floor: Floor, spec: Spec, desired: Point, tolerance: number
   const angleOf = (a: Point, b: Point) => normalizeDegrees((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI) % 90;
   let best: { d: number; at: Point; wallId: string; rotation: number } | null = null;
   for (const wall of floor.walls) {
+    if (isRoomLine(wall)) continue; // nothing to stand against
     const a = floor.nodes[wall.startNodeId]?.point;
     const b = floor.nodes[wall.endNodeId]?.point;
     if (!a || !b) continue;
@@ -904,6 +1000,7 @@ function placeColumn(floor: Floor, spec: Spec, desired: Point, tolerance: number
   if (best) return { center: best.at, rotation: best.rotation, wallId: best.wallId };
   let onWall: { d: number; at: Point; wallId: string; rotation: number } | null = null;
   for (const wall of floor.walls) {
+    if (isRoomLine(wall)) continue; // nothing to stand against
     const [a, b] = wallEnds(floor, wall);
     if (!a || !b) continue;
     const len = Math.hypot(b.x - a.x, b.y - a.y);
@@ -925,6 +1022,8 @@ export type FixturePlacement = {
   wallId: string | null;
   /** Set when fitting it in mirrors it: an L stair, to put its landing in the corner it's beside. */
   mirrored?: boolean;
+  /** Set when it has to shrink to fit: a sink in an angled corner. */
+  size?: { width: number; depth: number };
 };
 
 type Spec = Pick<Fixture, "kind" | "width" | "depth" | "rotation"> & { mirrored?: boolean };
@@ -950,6 +1049,43 @@ export function wallGap(kind: FixtureKind): number {
  * A toilet keeps its code clearance from whatever's beside it instead of touching it. Away from
  * walls (or with `free`), it stays where it's put, turned as it was.
  */
+/**
+ * A run's angled corner the cursor is in, if any: what's set into it (a corner sink) goes there
+ * at 45°, its front on the cut, its back toward the corner.
+ */
+function angledCornerAt(floor: Floor, p: Point): ((spec: Spec) => FixturePlacement) | null {
+  for (const counter of floor.counters) {
+    if (counter.kind !== "base") continue;
+    for (const k of angledCorners(counter)) {
+      // In the cabinet behind the cut: within a counter's depth of it, back toward the corner.
+      const back = (k.mid.x - p.x) * k.facing.x + (k.mid.y - p.y) * k.facing.y;
+      const across = Math.abs((p.x - k.mid.x) * k.facing.y - (p.y - k.mid.y) * k.facing.x);
+      const half = Math.hypot(k.b.x - k.a.x, k.b.y - k.a.y) / 2;
+      if (back < -0.25 || back > counter.depth + 0.5 || across > half + 0.75) continue;
+      return (spec) => {
+        // Its facing out of the cut; rotation's facing is (−sin, cos).
+        const rotation = (Math.atan2(-k.facing.x, k.facing.y) * 180) / Math.PI;
+        // The biggest square that fits between the walls behind it and the run's front edges
+        // either side of the cut: set back from the cut by `t`, it has the cut's width plus 2t
+        // in front, and twice its distance from the corner behind.
+        const corner = counter.points[k.index];
+        const reach = (k.mid.x - corner.x) * k.facing.x + (k.mid.y - corner.y) * k.facing.y;
+        const half = Math.hypot(k.b.x - k.a.x, k.b.y - k.a.y) / 2;
+        const size = Math.min(spec.width, Math.max(1, (reach + half) / 2 - 1 / 12));
+        const t = Math.max(1 / 12, size / 2 - half);
+        const inset = t + size / 2;
+        return {
+          center: { x: k.mid.x - k.facing.x * inset, y: k.mid.y - k.facing.y * inset },
+          rotation: (Math.round(rotation * 1000) / 1000 + 360) % 360,
+          wallId: counter.id,
+          size: { width: size, depth: size },
+        };
+      };
+    }
+  }
+  return null;
+}
+
 export function placeFixture(
   floor: Floor,
   spec: Spec,
@@ -964,6 +1100,9 @@ export function placeFixture(
     const islands = floor.fixtures.filter((o) => o.kind === "island" && o.id !== opts.excludeId);
     const island = islands.reverse().find((o) => pointInFixture(o, desired, opts.tolerance / 2));
     if (island) return placeInIsland(floor, spec, island, desired, opts);
+    // Only a sink goes in an angled corner: that's what the diagonal cabinet is for.
+    const corner = spec.kind === "sink" ? angledCornerAt(floor, desired) : null;
+    if (corner) return corner(spec);
   }
   const { width, depth } = spec;
   const gap = wallGap(spec.kind);
@@ -973,6 +1112,7 @@ export function placeFixture(
   type Candidate = { wallId: string; start: Point; dir: Point; facing: Point; len: number; half: number; along: number; score: number };
   let best: Candidate | null = null;
   for (const wall of floor.walls) {
+    if (isRoomLine(wall)) continue; // nothing to stand against
     const [start, end] = wallEnds(floor, wall);
     if (!start || !end) continue;
     const len = Math.hypot(end.x - start.x, end.y - start.y);
@@ -985,7 +1125,12 @@ export function placeFixture(
     if (along < -opts.tolerance || along > len + opts.tolerance) continue;
     const half = wall.thickness / 2;
     const off = Math.abs(across) - half;
-    if (off > gap + depth + opts.tolerance) continue;
+    // Built-in things belong against a wall, so they're taken to one from anywhere within their
+    // depth of it. Furniture often stands out in the room (a sofa floating, an armchair angled),
+    // so it backs onto a wall only once its back is brought within about 6" of it.
+    const within =
+      type.category === "furniture" ? gap + depth / 2 + Math.max(opts.tolerance * 1.5, 6 / 12) : gap + depth + opts.tolerance;
+    if (off > within) continue;
     const score = Math.abs(off - gap - depth / 2);
     if (!best || score < best.score) {
       const side = across < 0 ? -1 : 1;
@@ -1017,6 +1162,7 @@ export function placeFixture(
     return { lo: Math.min(...us), hi: Math.max(...us) };
   };
   for (const wall of floor.walls) {
+    if (isRoomLine(wall)) continue; // nothing to stand against
     if (wall.id === best.wallId) continue;
     const [a, b] = wallEnds(floor, wall);
     if (!a || !b) continue;
@@ -1077,6 +1223,21 @@ export function placeFixture(
       snug = "hi";
     }
   }
+  // Not pulled into a corner, it settles centered on the wall when it's near the middle: the
+  // stretch of face between the walls either side (a bed on a bedroom wall, a range or a sofa).
+  if (!snug && !type.corner && !type.landingCorner) {
+    let wallLo = 0;
+    let wallHi = len;
+    for (const s of wallSpans) {
+      if (s.lo < c && s.hi > c && s.hi - s.lo > 2 * reach) continue;
+      if ((s.lo + s.hi) / 2 < c) wallLo = Math.max(wallLo, s.hi);
+      else wallHi = Math.min(wallHi, s.lo);
+    }
+    const middle = (wallLo + wallHi) / 2;
+    const fits = middle - reach >= lo - 1e-6 && middle + reach <= hi + 1e-6;
+    if (fits && Math.abs(c - middle) <= Math.max(opts.tolerance * 1.5, 4 / 12)) c = middle;
+  }
+
   // An L stair pulled into a corner puts its landing there: neither its foot nor its head can
   // be boxed in. Its landing is at its own left, which mirroring swaps.
   let mirrored: boolean | undefined;
@@ -1084,6 +1245,13 @@ export function placeFixture(
     const leftIsLo = facing.y * dir.x - facing.x * dir.y > 0;
     const landingAtLo = leftIsLo !== Boolean(spec.mirrored);
     if (landingAtLo !== (snug === "lo")) mirrored = !spec.mirrored;
+  }
+
+  // An L put down new, snug in a corner, has its return there, along the other wall. (One being
+  // moved keeps the way round it was flipped to.)
+  if (type.lLegIn && snug && !opts.excludeId) {
+    const leftIsLo = facing.y * dir.x - facing.x * dir.y > 0;
+    mirrored = (snug === "lo") !== leftIsLo;
   }
 
   // A fireplace lines up with one backed onto the other side of the wall, to share its chimney,
@@ -1210,5 +1378,5 @@ export function reshapeFixture(
     Math.abs(was.rotation - f.rotation) < 0.01;
   if (!snapped) return { ...next, center, rotation: f.rotation };
   const placed = placeFixture(floor, { ...next, rotation: f.rotation, mirrored: f.mirrored }, center, { tolerance, excludeId: f.id });
-  return { ...next, center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }) };
+  return { ...next, center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }), ...placed.size };
 }

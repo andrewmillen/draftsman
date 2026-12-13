@@ -61,7 +61,7 @@ export function FixtureDrawings({
   font: string;
   /** Just hearths (drawn under the furniture that stands on the floor), or all but them. */
   part?: DrawPart;
-  /** The floor below, whose stairs come up through this one: a stair right over one shows it past its break line. */
+  /** The floor below, whose stairs come up through this one: where one lies under a stair here, it shows past the break line. */
   below?: Floor | null;
 }) {
   return (
@@ -71,7 +71,7 @@ export function FixtureDrawings({
         const ctx = context._context;
         // Masonry fireplaces back to back are drawn as one mass, through the wall between them.
         const chimneys = part === "hearth" ? null : sharedChimneys(floor.fixtures);
-        const arriving = below ? below.fixtures.filter((f) => isStair(f.kind)) : [];
+        const arriving = below ? below.fixtures.filter((f) => isStair(f.kind)).map((f) => fixtureOutline(f)) : [];
         for (const fixture of fixtureStack(floor.fixtures)) {
           drawFixture(ctx, fixture, {
             toScreen: (p) => worldToScreen(p, zoom, pan),
@@ -80,14 +80,7 @@ export function FixtureDrawings({
             font,
             part,
             chimney: chimneys?.get(fixture.id),
-            // (Their boxes' middles, near enough: an L's own middle is in its crook, off the stair.)
-            stacked:
-              isStair(fixture.kind) &&
-              arriving.some(
-                (s) =>
-                  Math.hypot(s.center.x - fixture.center.x, s.center.y - fixture.center.y) <
-                  Math.min(fixture.width, fixture.depth, s.width, s.depth) / 2
-              ),
+            under: isStair(fixture.kind) ? arriving : undefined,
           });
         }
       }}
@@ -100,7 +93,20 @@ export function FixtureDrawings({
  * way down, in the opening it needs in this floor. They belong to the floor below, so they're
  * moved and changed there.
  */
-export function StairsFromBelow({ below, zoom, pan, font }: { below: Floor; zoom: number; pan: Point; font: string }) {
+export function StairsFromBelow({
+  below,
+  zoom,
+  pan,
+  font,
+  part = "all",
+}: {
+  below: Floor;
+  zoom: number;
+  pan: Point;
+  font: string;
+  /** The stairs, or their DN lettering (drawn after this floor's own stairs, so it stays on top). */
+  part?: "all" | "body" | "label";
+}) {
   return (
     <Shape
       listening={false}
@@ -112,6 +118,7 @@ export function StairsFromBelow({ below, zoom, pan, font }: { below: Floor; zoom
             pxPerFoot: PIXELS_PER_FOOT * zoom,
             font,
             view: "down",
+            part,
           });
         }
       }}
@@ -285,9 +292,9 @@ type DrawOptions = {
   part?: DrawPart;
   /** A masonry fireplace's partner behind it, if it's back to back with one. */
   chimney?: SharedChimney;
-  /** A stair: which floor it's seen from (the one it climbs from, unless said), and whether another comes up under it. */
+  /** A stair: which floor it's seen from (the one it climbs from, unless said), and the outlines of stairs coming up under it. */
   view?: StairView;
-  stacked?: boolean;
+  under?: Point[][];
 };
 
 /**
@@ -304,10 +311,10 @@ type DrawPart = "all" | "hearth" | "body";
 export function drawFixture(
   ctx: CanvasRenderingContext2D,
   f: Fixture,
-  { toScreen, pxPerFoot, color, font, part = "all", chimney, view = "up", stacked }: DrawOptions
+  { toScreen, pxPerFoot, color, font, part = "all", chimney, view = "up", under }: DrawOptions
 ) {
   if (isStair(f.kind)) {
-    if (part !== "hearth") drawStair(ctx, f, { toScreen, pxPerFoot, color, font, view, stacked });
+    if (part !== "hearth") drawStair(ctx, f, { toScreen, pxPerFoot, color, font, view, under });
     return;
   }
   const hearthed = f.kind === "fireplace" || f.kind === "corner-fireplace" || f.kind === "wood-stove";
@@ -588,6 +595,29 @@ export function drawFixture(
       box(-seat / 2, D - 7 * IN, seat / 2, D - 7 * IN + seat, "chair", { width: fine, color: light });
       line([-seat / 2 + 1.5 * IN, D - 7 * IN + seat - 2 * IN], [seat / 2 - 1.5 * IN, D - 7 * IN + seat - 2 * IN], light, fine, "rail");
       box(-W, -D, W, D, "k");
+      break;
+    }
+    case "desk-l": {
+      // Its chair, tucked in at the long leg beside the return, then the L over it.
+      const leg = Math.min(24 * IN, f.width * 0.8, f.depth * 0.8);
+      const seat = 19 * IN;
+      const front = -D + leg;
+      const cu = (-W + leg + W) / 2 - (W - (-W + leg)) * 0.15;
+      box(cu - seat / 2, front - 7 * IN, cu + seat / 2, front - 7 * IN + seat, "chair", { width: fine, color: light });
+      line([cu - seat / 2 + 1.5 * IN, front - 7 * IN + seat - 2 * IN], [cu + seat / 2 - 1.5 * IN, front - 7 * IN + seat - 2 * IN], light, fine, "rail");
+      path([[-W, -D], [W, -D], [W, front], [-W + leg, front], [-W + leg, D], [-W, D]], ink, heavy, PAPER);
+      break;
+    }
+    case "bookshelf": {
+      // The case's top, and its uprights between bays of no more than 3'.
+      box(-W, -D, W, D, "b");
+      const bays = Math.max(1, Math.ceil(f.width / 3 - 1e-6));
+      for (let i = 1; i < bays; i++) {
+        const u = -W + (f.width / bays) * i;
+        line([u, -D], [u, D], light, fine, `bay${i}`);
+      }
+      // The shelves' front edge, set back from the face of the case.
+      line([-W + 0.75 * IN, D - 1 * IN], [W - 0.75 * IN, D - 1 * IN], light, fine, "lip");
       break;
     }
     case "post": {

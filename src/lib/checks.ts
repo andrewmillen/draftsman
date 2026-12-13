@@ -18,6 +18,8 @@ import {
   fixtureName,
   fixtureNoun,
   fixtureOutline,
+  fixturePieces,
+  lLeg,
   fixturePoint,
   fixtureType,
   setInto,
@@ -26,6 +28,7 @@ import {
 import { LANDING_FT, isStair } from "./stairs";
 import { counterOutline, counterPieces } from "./counters";
 import { wallEnds } from "./wallAxis";
+import { isRoomLine } from "./wallTypes";
 
 /** Clear floor all round a kitchen island (NKBA: 42" for one cook, 48" for two). */
 const ISLAND_AISLE_IN = 42;
@@ -152,7 +155,9 @@ function swingSectors(g: OpeningGeo, flip: { hinge?: boolean; swing?: boolean } 
       x: leaf.hinge.x + along.x * inset + out.x * (g.half + inset),
       y: leaf.hinge.y + along.y * inset + out.y * (g.half + inset),
     };
-    const r = Math.max(0.05, leaf.length - 2 * inset);
+    // A bifold leaf folds in half: it sweeps out only as far as one panel.
+    const reach = o.kind === "door" && o.style === "bifold" ? leaf.length / 2 : leaf.length;
+    const r = Math.max(0.05, reach - 2 * inset);
     const points = [c];
     const steps = 8;
     for (let i = 0; i <= steps; i++) {
@@ -166,7 +171,9 @@ function swingSectors(g: OpeningGeo, flip: { hinge?: boolean; swing?: boolean } 
   });
 }
 
+/** A wall's footprint, or null for a room line, which has none: nothing can bump into it. */
 function wallPoly(floor: Floor, wall: Wall): Point[] | null {
+  if (isRoomLine(wall)) return null;
   const [a, b] = wallEnds(floor, wall);
   if (!a || !b || distance(a, b) < EPS) return null;
   return wallPolygon(a, b, wall.thickness);
@@ -183,7 +190,9 @@ const kindName = (o: Opening) =>
       ? "cased opening"
       : o.style === "pocket"
         ? "pocket door"
-        : "door";
+        : o.style === "bifold"
+          ? "bifold door"
+          : "door";
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const roomLabel = (room: Room) => (room.name?.trim() ? room.name.trim() : "this room");
@@ -442,10 +451,42 @@ function pocketChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   return issues;
 }
 
+/**
+ * Rooms joined by room lines are one open space: you walk from one to the next. Returns each
+ * room's space as the list of rooms in it (just the room, for a closed one).
+ */
+function openSpaces(floor: Floor): Map<string, Room[]> {
+  const lineIds = new Set(floor.walls.filter(isRoomLine).map((w) => w.id));
+  const parent = new Map<string, string>();
+  const find = (id: string): string => {
+    while (parent.has(id)) id = parent.get(id)!;
+    return id;
+  };
+  const byLine = new Map<string, string[]>();
+  for (const room of floor.rooms) {
+    for (const id of room.wallIds) if (lineIds.has(id)) byLine.set(id, [...(byLine.get(id) ?? []), room.id]);
+  }
+  for (const ids of byLine.values()) {
+    for (const id of ids.slice(1)) {
+      const a = find(ids[0]);
+      const b = find(id);
+      if (a !== b) parent.set(b, a);
+    }
+  }
+  const groups = new Map<string, Room[]>();
+  for (const room of floor.rooms) groups.set(find(room.id), [...(groups.get(find(room.id)) ?? []), room]);
+  return new Map(floor.rooms.map((room) => [room.id, groups.get(find(room.id))!]));
+}
+
 /** Rooms: a way in, a window in bedrooms, code minimum sizes, hall widths. */
 function roomChecks(floor: Floor): Issue[] {
   const issues: Issue[] = [];
   const wallById = new Map(floor.walls.map((w) => [w.id, w]));
+  const spaces = openSpaces(floor);
+  const hasDoor = (room: Room) => {
+    const walls = new Set(room.wallIds);
+    return floor.openings.some((o) => o.kind === "door" && walls.has(o.wallId));
+  };
   for (const room of floor.rooms) {
     const poly = roomPolygon(room, floor);
     if (poly.length < 3) continue;
@@ -455,14 +496,21 @@ function roomChecks(floor: Floor): Issue[] {
     const preset = presetFor(room.name);
     const targets = { rooms: [room.id] };
 
-    if (!openings.some((o) => o.kind === "door")) {
+    // An open space is reported once, on its first room, naming all of them.
+    const space = spaces.get(room.id) ?? [room];
+    if (space[0].id === room.id && !space.some(hasDoor)) {
+      const open = space.length > 1;
+      const names = space.map((r) => (r.name?.trim() ? `the ${roomLabel(r)}` : roomLabel(r)));
+      const named = open ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
       issues.push({
-        id: issueId("no-door", [room.id]),
+        id: issueId("no-door", space.map((r) => r.id)),
         severity: "warning",
-        title: `No way into ${room.name?.trim() ? `the ${label}` : label}`,
-        detail: "None of its walls has a door or opening. Add one (D) so you can get in.",
-        targets,
-        area: poly,
+        title: `No way into ${named}`,
+        detail: open
+          ? "They're one open space, but none of its walls has a door or opening. Add one (D) so you can get in."
+          : "None of its walls has a door or opening. Add one (D) so you can get in.",
+        targets: { rooms: space.map((r) => r.id) },
+        area: space.flatMap((r) => roomPolygon(r, floor)),
       });
     }
 
@@ -668,7 +716,19 @@ function shrunk(pts: Point[], by = 0.96): Point[] {
 }
 
 /** Whether a (convex) shape overlaps what a fixture takes up on the floor. */
-const overFixture = (poly: Point[], f: Fixture) => convexOverlap(poly, fixtureCore(f));
+const overFixture = (poly: Point[], f: Fixture) => fixtureCores(f).some((core) => convexOverlap(poly, core));
+
+/** Whether two fixtures' footprints overlap. */
+const fixturesOverlap = (a: Fixture, b: Fixture) => fixtureCores(a).some((ca) => fixtureCores(b).some((cb) => convexOverlap(ca, cb)));
+
+/**
+ * A fixture's footprint as convex pieces pulled in a hair: one for most things, the two legs of
+ * an L desk (so what stands in its crook, like its chair, isn't on it).
+ */
+function fixtureCores(f: Fixture): Point[][] {
+  if (lLeg(f) !== null) return fixturePieces(f, 0.5 / 12);
+  return [fixtureCore(f)];
+}
 
 /** A fixture's outline pulled in a hair, so one standing flush against a wall doesn't count as in it. */
 function fixtureCore(f: Fixture): Point[] {
@@ -718,8 +778,8 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   for (const f of floor.fixtures) {
     // Columns belong in walls.
     if (fixtureType(f.kind).category === "structure") continue;
-    const core = fixtureCore(f);
-    const blockers = walls.filter((w) => convexOverlap(core, w.poly));
+    const cores = fixtureCores(f);
+    const blockers = walls.filter((w) => cores.some((core) => convexOverlap(core, w.poly)));
     if (blockers.length === 0) continue;
     const name = fixtureNoun(f);
     issues.push({
@@ -737,7 +797,7 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
       const b = floor.fixtures[j];
       // A sink or cooktop set into an island is meant to be on it.
       if (setInto(a, b) || setInto(b, a)) continue;
-      if (!convexOverlap(fixtureCore(a), fixtureCore(b))) continue;
+      if (!fixturesOverlap(a, b)) continue;
       issues.push({
         id: issueId("fixture-fixture", [a.id, b.id]),
         severity: "error",
@@ -942,8 +1002,8 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   // fridge or a tub doesn't).
   for (const f of floor.fixtures) {
     if (fixtureType(f.kind).inCounter) continue;
-    const core = fixtureCore(f);
-    const hit = base.filter((c) => counterPieces(c).some((piece) => convexOverlap(piece, core)));
+    const cores = fixtureCores(f);
+    const hit = base.filter((c) => counterPieces(c).some((piece) => cores.some((core) => convexOverlap(piece, core))));
     if (hit.length === 0) continue;
     issues.push({
       id: issueId("fixture-counter", [f.id, ...hit.map((c) => c.id)]),

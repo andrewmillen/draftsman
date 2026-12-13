@@ -13,6 +13,12 @@ export const DOOR_STYLES: { id: DoorStyle; label: string; description: string }[
   { id: "double", label: "Double", description: "Two leaves meeting in the middle, for wide openings and closets." },
   { id: "french", label: "French", description: "A glazed pair, usually opening onto a patio or between living spaces." },
   { id: "pocket", label: "Pocket", description: "Slides into the wall. Saves swing space in tight rooms, but needs clear wall beside it." },
+  {
+    id: "bifold",
+    label: "Bifold",
+    description:
+      "Panels hinged to each other that fold back against the jamb: the usual closet door. It folds out about half as far as a hinged door. From 4' wide it's a pair, folding to each side.",
+  },
   { id: "opening", label: "Opening", description: "No door: a cased opening or archway, to join rooms while keeping them distinct." },
 ];
 
@@ -38,6 +44,18 @@ export const nextDoorStyle = (style: DoorStyle | undefined, step: 1 | -1 = 1) =>
 export const nextWindowStyle = (style: WindowStyle | undefined, step: 1 | -1 = 1) =>
   nextOf(WINDOW_STYLES, style ?? "double-hung", step);
 
+/** Window types that can be mulled: several units joined side by side in one opening. */
+export const MULLED_STYLES: WindowStyle[] = ["fixed", "double-hung"];
+export const MAX_WINDOW_UNITS = 3;
+/** Narrower than this (inches), a unit is mostly frame. */
+export const MIN_UNIT_WIDTH_IN = 16;
+
+/** How many units a window's opening is split into: 1 unless it's a type that can be mulled. */
+export function windowUnits(opening: Pick<Opening, "kind" | "windowStyle" | "units">): number {
+  if (opening.kind !== "window" || !MULLED_STYLES.includes(opening.windowStyle ?? "double-hung")) return 1;
+  return Math.max(1, Math.min(MAX_WINDOW_UNITS, Math.round(opening.units ?? 1)));
+}
+
 /** Casement sashes top out around 3' wide; wider openings get a pair, hinged at each side. */
 export const CASEMENT_PAIR_MIN_IN = 48;
 
@@ -45,6 +63,9 @@ export const CASEMENT_PAIR_MIN_IN = 48;
 export const SINGLE_DOOR_WIDTHS_IN = [24, 28, 30, 32, 36];
 /** Widths (inches) for pairs of doors. */
 export const PAIR_DOOR_WIDTHS_IN = [48, 60, 72];
+/** Widths (inches) for bifolds: one pair of panels up to 3', a double bifold from 4'. */
+export const BIFOLD_WIDTHS_IN = [24, 30, 32, 36, 48, 60, 72];
+export const BIFOLD_PAIR_MIN_IN = 48;
 /** Widths (inches) for cased openings and archways, which run wider than doors. */
 export const OPENING_WIDTHS_IN = [30, 36, 48, 60, 72, 96];
 /** Standard residential door height: 6'-8". */
@@ -88,6 +109,7 @@ export function isPairStyle(style: DoorStyle | undefined): boolean {
 
 export function doorWidthOptions(style: DoorStyle | undefined): number[] {
   if (style === "opening") return OPENING_WIDTHS_IN;
+  if (style === "bifold") return BIFOLD_WIDTHS_IN;
   return isPairStyle(style) ? PAIR_DOOR_WIDTHS_IN : SINGLE_DOOR_WIDTHS_IN;
 }
 
@@ -98,7 +120,10 @@ export function swings(style: DoorStyle | undefined): boolean {
 
 /** Whether a door or window has a casement-style pair of leaves, hinged at both jambs. */
 export function isPair(opening: Pick<Opening, "kind" | "style" | "windowStyle" | "width">): boolean {
-  if (opening.kind === "door") return isPairStyle(opening.style);
+  if (opening.kind === "door") {
+    if (opening.style === "bifold") return opening.width * 12 >= BIFOLD_PAIR_MIN_IN - 1e-6;
+    return isPairStyle(opening.style);
+  }
   return opening.windowStyle === "casement" && opening.width * 12 >= CASEMENT_PAIR_MIN_IN - 1e-6;
 }
 
@@ -110,7 +135,9 @@ export function swingReach(opening: Pick<Opening, "kind" | "style" | "windowStyl
   if (opening.kind === "window" && opening.windowStyle === "bay") return bayDepth(opening.width);
   const swingsOpen = opening.kind === "door" ? swings(opening.style) : opening.windowStyle === "casement";
   if (!swingsOpen) return 0;
-  return isPair(opening) ? opening.width / 2 : opening.width;
+  const leaf = isPair(opening) ? opening.width / 2 : opening.width;
+  // A bifold leaf folds in half, so it only sweeps out as far as one panel.
+  return opening.kind === "door" && opening.style === "bifold" ? leaf / 2 : leaf;
 }
 
 /** The closest standard width for a style, e.g. when switching a 32" single door to a pair. */

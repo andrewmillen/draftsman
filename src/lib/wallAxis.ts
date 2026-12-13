@@ -74,7 +74,8 @@ function computeShifts(floor: Floor): Map<string, Point> {
     const dir = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
     if (!endsByNode.has(wall.startNodeId)) endsByNode.set(wall.startNodeId, []);
     if (!endsByNode.has(wall.endNodeId)) endsByNode.set(wall.endNodeId, []);
-    const fence = wallBuild(wall) === "fence";
+    // Fences and room lines don't move the walls they meet.
+    const fence = wallBuild(wall) === "fence" || wallBuild(wall) === "line";
     endsByNode.get(wall.startNodeId)!.push({ wall, dir, fence });
     endsByNode.get(wall.endNodeId)!.push({ wall, dir: { x: -dir.x, y: -dir.y }, fence });
   }

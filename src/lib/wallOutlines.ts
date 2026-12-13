@@ -2,6 +2,7 @@ import type { Floor, Point } from "./types";
 import { pointAlongSegment } from "./geometry";
 import { bayGeometry, bayMiter, bayWallParts, type Local } from "./bay";
 import { wallShifts } from "./wallAxis";
+import { isRoomLine } from "./wallTypes";
 
 /**
  * The four outline corners of a wall after mitering against its neighbours.
@@ -79,6 +80,8 @@ export function computeWallOutlines(floor: Floor): {
 
   const shifts = wallShifts(floor);
   for (const wall of floor.walls) {
+    // A room line has no faces: walls it meets run on past it as if it weren't there.
+    if (isRoomLine(wall)) continue;
     const from = floor.nodes[wall.startNodeId]?.point;
     const to = floor.nodes[wall.endNodeId]?.point;
     if (!from || !to) continue;

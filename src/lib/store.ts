@@ -5,6 +5,7 @@ import { DEFAULT_LAYERS, type LayerId, type LayerState } from "./layers";
 import type { SnapTarget } from "./geometry";
 import {
   deleteWall as deleteWallOp,
+  joinSeries,
   deleteWalls as deleteWallsOp,
   detectRooms,
   joinCorner as joinCornerOp,
@@ -47,6 +48,13 @@ const HISTORY_LIMIT = 200;
 function settleFloor(floor: Floor): Floor {
   const welded = weldFloor(floor);
   return welded === floor ? floor : classifyWalls(welded);
+}
+
+/** What a new floor is called: "Floor 2" and up above the ground floor, "Basement" below it. */
+function floorName(level: number): string {
+  if (level === 0) return "Ground Floor";
+  if (level > 0) return `Floor ${level + 1}`;
+  return level === -1 ? "Basement" : `Basement ${-level}`;
 }
 
 function createFloor(name: string, level: number): Floor {
@@ -144,7 +152,15 @@ export type PlanState = {
 
   // Floor actions
   addFloor: () => void;
+  /** Adds a floor under the lowest one: a basement. */
+  addFloorBelow: () => void;
   setActiveFloor: (id: string) => void;
+  /**
+   * Moves a fixture (a stair, say) to the next floor down or up, in the same spot, making that
+   * floor if there isn't one. Going down you stay where you are (a stair moved down shows here as
+   * the way down); going up you follow it, or it would vanish from view.
+   */
+  moveFixtureToFloor: (id: string, direction: "below" | "above") => void;
 
   // Node graph actions
   moveNode: (nodeId: string, point: Point) => void;
@@ -163,6 +179,8 @@ export type PlanState = {
    */
   placeWall: (start: SnapTarget, end: SnapTarget) => { endNodeId: string; closedRoom: boolean } | null;
   deleteWall: (id: string) => void;
+  /** Takes out the joints where other walls carry straight on from this one, making them one wall. */
+  joinWalls: (id: string) => void;
   /** Sets a wall's type by hand (it then stays that way), or hands it back to automatic. */
   setWallType: (id: string, type: WallType | "auto") => void;
   /** Rebuilds a wall in another material (at a thickness it comes in), or as framing of a set type. */
@@ -274,7 +292,7 @@ function pushCapped(stack: Snapshot[], snapshot: Snapshot): Snapshot[] {
 
 export type MultiSelection = { walls: string[]; openings: string[]; fixtures: string[]; counters: string[] };
 
-export type OpeningPatch = Partial<Pick<Opening, "width" | "style" | "windowStyle" | "offset">>;
+export type OpeningPatch = Partial<Pick<Opening, "width" | "style" | "windowStyle" | "offset" | "units">>;
 
 export type FixturePatch = Partial<Omit<Fixture, "id">>;
 
@@ -519,11 +537,51 @@ const planStore: StateCreator<PlanState> = (set, get) => {
     addFloor: () =>
       set((state) => {
         const nextLevel = Math.max(...state.floors.map((f) => f.level)) + 1;
-        const floor = createFloor(`Floor ${nextLevel + 1}`, nextLevel);
+        const floor = createFloor(floorName(nextLevel), nextLevel);
         return {
           ...commit(state, [...state.floors, floor]),
           activeFloorId: floor.id,
           ...NO_SELECTION,
+        };
+      }),
+
+    addFloorBelow: () =>
+      set((state) => {
+        const level = Math.min(...state.floors.map((f) => f.level)) - 1;
+        const floor = createFloor(floorName(level), level);
+        return {
+          ...commit(state, [...state.floors, floor]),
+          activeFloorId: floor.id,
+          ...NO_SELECTION,
+        };
+      }),
+
+    moveFixtureToFloor: (id, direction) =>
+      set((state) => {
+        const from = state.floors.find((f) => f.id === state.activeFloorId);
+        const fixture = from?.fixtures.find((f) => f.id === id);
+        if (!from || !fixture) return {};
+        const sign = direction === "above" ? 1 : -1;
+        const sorted = [...state.floors].sort((a, b) => (a.level - b.level) * sign);
+        let to = sorted.find((f) => (f.level - from.level) * sign > 0);
+        let floors = state.floors;
+        if (!to) {
+          const level = from.level + sign;
+          to = createFloor(floorName(level), level);
+          floors = [...floors, to];
+        }
+        const target = to;
+        floors = floors.map((f) =>
+          f.id === from.id
+            ? { ...f, fixtures: f.fixtures.filter((x) => x.id !== id) }
+            : f.id === target.id
+              ? { ...f, fixtures: [...f.fixtures, fixture] }
+              : f
+        );
+        return {
+          ...commit(state, floors),
+          ...NO_SELECTION,
+          ...(direction === "above" ? { activeFloorId: target.id, selectedFixtureId: id } : {}),
         };
       }),
 
@@ -569,6 +627,15 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         };
       }),
 
+    joinWalls: (id) =>
+      set((state) => {
+        const floors = mapActiveFloor(state.floors, state.activeFloorId, (f) => {
+          const joined = joinSeries(f, id);
+          return joined === f ? f : classifyWalls(joined);
+        });
+        return { ...commit(state, floors), ...NO_SELECTION, selectedWallId: id };
+      }),
+
     setWallType: (id, type) =>
       set((state) =>
         commit(
@@ -600,7 +667,9 @@ const planStore: StateCreator<PlanState> = (set, get) => {
           if (opts.type === "auto") wall = { ...wall, typeLocked: false };
           else if (opts.type) wall = { ...wall, type: opts.type, typeLocked: true };
           const walls = f.walls.map((w) => (w.id === id ? wall : w));
-          const next = { ...f, walls };
+          // A room line isn't built, so there's nothing to hang a door or window in.
+          const openings = build === "line" ? f.openings.filter((o) => o.wallId !== id) : f.openings;
+          const next = { ...f, walls, openings };
           // Turning a wall into a fence (or back) opens or closes the rooms it bounds.
           const fenceChanged = (wallBuild(was) === "fence") !== (build === "fence");
           return classifyWalls(fenceChanged ? { ...next, rooms: detectRooms(next) } : next);

@@ -6,7 +6,7 @@ import type { KonvaEventObject } from "konva/lib/Node";
 import { BLOCKED, BLUE_PENCIL, BLUE_PENCIL_FILL, GRAPHITE, INK, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
 import type { Floor, Opening, Point, Tool } from "@/lib/types";
 import { pointAlongSegment, projectOntoSegment, wallPolygon } from "@/lib/geometry";
-import { isPair, isPairStyle, swingReach } from "@/lib/catalog";
+import { isPair, isPairStyle, swingReach, windowUnits } from "@/lib/catalog";
 import { bayGeometry, bayWallParts, type Local } from "@/lib/bay";
 import { clampOpeningOffset } from "@/lib/openingPlacement";
 import { snapOff } from "@/lib/keys";
@@ -293,6 +293,8 @@ type DoorDrawing = {
  * - double: two half-width leaves hinged at each jamb, arcs meeting in the middle,
  * - french: a double door whose leaves are drawn glazed (a light line down each),
  * - pocket: no swing; the leaf partly drawn out of a dashed pocket inside the wall,
+ * - bifold: each leaf's two panels drawn half folded, a V out from the jamb, with no arc (a pair
+ *   from 4' wide, folding to each jamb),
  * - opening: no door at all. The header (or arch) above is dashed across the gap along both wall
  *   faces: it's overhead, above the height a plan is cut at, and things above the cut are dashed.
  */
@@ -344,6 +346,41 @@ function drawDoor(ctx: CanvasRenderingContext2D, { opening, frame, toScreen, pxP
     // The leaf, pulled a third of the way out across the opening.
     const out = -into * w * 0.35;
     drawLeafRect(ctx, [at(jamb, into * w * 0.15, -leafT / 2), at(jamb, out, -leafT / 2), at(jamb, out, leafT / 2), at(jamb, into * w * 0.15, leafT / 2)].map(toScreen), color, `${opening.id}:pocket`);
+    return;
+  }
+
+  if (style === "bifold") {
+    const leaves: { hinge: Point; toward: 1 | -1; length: number }[] = isPair(opening)
+      ? [
+          { hinge: gapStart, toward: 1, length: opening.width / 2 },
+          { hinge: gapEnd, toward: -1, length: opening.width / 2 },
+        ]
+      : [{ hinge: opening.hingeAtEnd ? gapEnd : gapStart, toward: opening.hingeAtEnd ? -1 : 1, length: opening.width }];
+    // Half folded: each panel at 55° to the wall, meeting at a crease out in the room, the far
+    // panel's edge back on the track.
+    const tilt = (55 * Math.PI) / 180;
+    const panelRect = (p: Point, q: Point, key: string) => {
+      const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+      const n = { x: (-(q.y - p.y) / len) * (leafT / 2), y: ((q.x - p.x) / len) * (leafT / 2) };
+      drawLeafRect(
+        ctx,
+        [
+          { x: p.x + n.x, y: p.y + n.y },
+          { x: q.x + n.x, y: q.y + n.y },
+          { x: q.x - n.x, y: q.y - n.y },
+          { x: p.x - n.x, y: p.y - n.y },
+        ].map(toScreen),
+        color,
+        `${opening.id}:${key}`
+      );
+    };
+    leaves.forEach((leaf, i) => {
+      const panel = leaf.length / 2;
+      const crease = at(leaf.hinge, leaf.toward * panel * Math.cos(tilt), panel * Math.sin(tilt));
+      const tip = at(leaf.hinge, leaf.toward * 2 * panel * Math.cos(tilt), 0);
+      panelRect(leaf.hinge, crease, `bifold${i}a`);
+      panelRect(crease, tip, `bifold${i}b`);
+    });
     return;
   }
 
@@ -506,6 +543,8 @@ function drawBayWindow(
  * - casement: one glass line, with the sash drawn swung open outdoors and a dashed arc (pairs
  *   past 4' wide, hinged at each side),
  * - fixed: a single glass line: nothing moves,
+ * - mulled (fixed or double-hung units joined side by side): each unit's glass, broken at the
+ *   joints by a mullion drawn across the wall,
  * - bay: the wall bent out in three faces, a window in each, under a dashed header (see drawBayWindow).
  */
 function drawWindow(
@@ -558,12 +597,27 @@ function drawWindow(
   }
 
   const glass = Math.min(half * 0.18, 0.06);
-  if (style === "double-hung") {
-    for (const [i, d] of [glass, -glass].entries()) line(at(start, 0, d), at(end, 0, d), `glass${i}`);
-    return;
-  }
-  if (style === "fixed") {
-    line(at(start, 0, 0), at(end, 0, 0), "glass", 1);
+  if (style === "double-hung" || style === "fixed") {
+    // Mulled units share a mullion at each joint, about 2" wide, drawn across the wall; each
+    // unit's glass stops at it.
+    const units = windowUnits(opening);
+    const unit = Math.hypot(end.x - start.x, end.y - start.y) / units;
+    const mullion = units > 1 ? Math.min(2 / 12, unit * 0.15) : 0;
+    for (let u = 0; u < units; u++) {
+      const from = u * unit + (u > 0 ? mullion / 2 : 0);
+      const to = (u + 1) * unit - (u < units - 1 ? mullion / 2 : 0);
+      if (style === "fixed") line(at(start, from, 0), at(start, to, 0), `glass:${u}`, 1);
+      else for (const [i, d] of [glass, -glass].entries()) line(at(start, from, d), at(start, to, d), `glass${i}:${u}`);
+    }
+    for (let u = 1; u < units; u++) {
+      const c = u * unit;
+      drawLeafRect(
+        ctx,
+        [at(start, c - mullion / 2, half), at(start, c + mullion / 2, half), at(start, c + mullion / 2, -half), at(start, c - mullion / 2, -half)].map(toScreen),
+        color,
+        `${seed}:mullion${u}`
+      );
+    }
     return;
   }
   // Sashes are drawn as slim frames, about 1 1/4" deep, so they read as parts and not stray lines.

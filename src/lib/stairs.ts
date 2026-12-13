@@ -40,19 +40,52 @@ function flightTreads(kind: StairKind): number {
   return kind === "stair" ? RISERS - 1 : kind === "stair-winder" ? (RISERS - 4) / 2 : (RISERS - 2) / 2;
 }
 
-/** The box a stair of this width takes up, in inches: across its back, and back to front. */
-export function stairSizeIn(kind: StairKind, widthIn: number): { widthIn: number; depthIn: number } {
+/** Whether a stair turns a corner on the way up: an L or a winder. */
+export function turnsCorner(kind: FixtureKind): kind is "stair-l" | "stair-winder" {
+  return kind === "stair-l" || kind === "stair-winder";
+}
+
+/** Treads on an L or a winder, both flights together: they're split either side of the turn. */
+function turnTreads(kind: StairKind): number {
+  return flightTreads(kind) * 2;
+}
+
+/**
+ * The box a stair of this width takes up, in inches: across its back, and back to front. An L
+ * or a winder turns halfway up unless `upper` says how many treads come after the turn: its
+ * first flight runs back to front, its second across the back, so moving the turn up the stair
+ * lengthens one leg of its box and shortens the other.
+ */
+export function stairSizeIn(kind: StairKind, widthIn: number, upper?: number): { widthIn: number; depthIn: number } {
   const run = flightTreads(kind) * TREAD_IN;
   if (kind === "stair") return { widthIn: run, depthIn: widthIn };
   if (kind === "stair-u") return { widthIn: widthIn * 2, depthIn: widthIn + run };
-  return { widthIn: widthIn + run, depthIn: widthIn + run };
+  const after = clampUpper(kind, upper ?? flightTreads(kind));
+  return { widthIn: widthIn + after * TREAD_IN, depthIn: widthIn + (turnTreads(kind) - after) * TREAD_IN };
 }
 
 /** How wide the stair itself is (feet), from its box. */
 export function stairWidth(f: Pick<Fixture, "kind" | "width" | "depth">): number {
   if (f.kind === "stair") return f.depth;
   if (f.kind === "stair-u") return f.width / 2;
-  return f.width - flightTreads(f.kind as StairKind) * T;
+  // Both legs are the stair's width plus their treads, and the treads add up to a set number.
+  return (f.width + f.depth - turnTreads(f.kind as StairKind) * T) / 2;
+}
+
+/** At least one tread either side of the turn. */
+function clampUpper(kind: StairKind, upper: number): number {
+  return Math.max(1, Math.min(turnTreads(kind) - 1, Math.round(upper)));
+}
+
+/**
+ * Where an L or a winder turns: the treads after its landing (or winders), and the most and
+ * fewest there can be. Steps up from the landing to the floor above are one more than this: the
+ * last riser lands on the floor itself.
+ */
+export function stairTurn(f: Pick<Fixture, "kind" | "width" | "depth">): { upper: number; min: number; max: number; middle: number } {
+  const kind = f.kind as StairKind;
+  const upper = clampUpper(kind, (f.width - stairWidth(f)) / T);
+  return { upper, min: 1, max: turnTreads(kind) - 1, middle: flightTreads(kind) };
 }
 
 export type Local = [number, number];
@@ -87,7 +120,9 @@ const CUT_TREADS = 6.5;
 export function stairPlan(f: Pick<Fixture, "kind" | "width" | "depth">): StairPlan {
   const kind = f.kind as StairKind;
   const W = stairWidth(f);
-  const n = flightTreads(kind);
+  // Treads in the first flight: the cut falls in it (it's 6 1/2 risers up, or just short of the
+  // turn when the turn comes sooner).
+  const n = turnsCorner(kind) ? turnTreads(kind) - stairTurn(f).upper : flightTreads(kind);
   // The break line slants across the flight, as it's drawn by hand.
   const slant = W * 0.28;
   const cutAt = Math.min(CUT_TREADS, n - 0.5) * T;
@@ -131,31 +166,35 @@ export function stairPlan(f: Pick<Fixture, "kind" | "width" | "depth">): StairPl
     };
   }
 
-  // An L, its landing (or its winders) in the back left corner: up the left side, then across the back.
-  const H = f.width / 2;
-  const inner = -H + W;
-  const b = H - cutAt;
-  const risers: [Local, Local][] = Array.from({ length: n + 1 }, (_, k) => [[-H, H - k * T], [inner, H - k * T]] as [Local, Local]);
+  // An L, its landing (or its winders) in the back left corner: up the left side, then across
+  // the back. The legs are as long as their flights: `n` treads up the side, `m` across the back.
+  const X = f.width / 2;
+  const Y = f.depth / 2;
+  const m = turnTreads(kind) - n;
+  const innerU = -X + W;
+  const innerV = -Y + W;
+  const b = Y - cutAt;
+  const risers: [Local, Local][] = Array.from({ length: n + 1 }, (_, k) => [[-X, Y - k * T], [innerU, Y - k * T]] as [Local, Local]);
   if (kind === "stair-winder") {
     // Three winders fan round the inside corner, a third of the turn each.
     const tan = Math.tan(Math.PI / 6);
-    risers.push([[inner, inner], [-H, inner - W * tan]], [[inner, inner], [inner - W * tan, -H]]);
+    risers.push([[innerU, innerV], [-X, innerV - W * tan]], [[innerU, innerV], [innerU - W * tan, -Y]]);
   }
-  for (let k = 0; k <= n; k++) risers.push([[inner + k * T, -H], [inner + k * T, inner]]);
+  for (let k = 0; k <= m; k++) risers.push([[innerU + k * T, -Y], [innerU + k * T, innerV]]);
   return {
-    outline: [[-H, -H], [H, -H], [H, inner], [inner, inner], [inner, H], [-H, H]],
+    outline: [[-X, -Y], [X, -Y], [X, innerV], [innerU, innerV], [innerU, Y], [-X, Y]],
     pieces: [
-      [[-H, -H], [inner, -H], [inner, H], [-H, H]],
-      [[inner, -H], [H, -H], [H, inner], [inner, inner]],
+      [[-X, -Y], [innerU, -Y], [innerU, Y], [-X, Y]],
+      [[innerU, -Y], [X, -Y], [X, innerV], [innerU, innerV]],
     ],
     risers,
     dividers: [],
-    walk: [[-H + W / 2, H], [-H + W / 2, -H + W / 2], [H, -H + W / 2]],
-    below: [[-H, H], [inner, H], [inner, b - slant], [-H, b + slant]],
-    breakLine: [[-H, b + slant], [inner, b - slant]],
-    cut: [-H + W / 2, b],
-    foot: { at: [-H + W / 2, H], out: [0, 1] },
-    head: { at: [H, -H + W / 2], out: [1, 0] },
+    walk: [[-X + W / 2, Y], [-X + W / 2, -Y + W / 2], [X, -Y + W / 2]],
+    below: [[-X, Y], [innerU, Y], [innerU, b - slant], [-X, b + slant]],
+    breakLine: [[-X, b + slant], [innerU, b - slant]],
+    cut: [-X + W / 2, b],
+    foot: { at: [-X + W / 2, Y], out: [0, 1] },
+    head: { at: [X, -Y + W / 2], out: [1, 0] },
   };
 }
 

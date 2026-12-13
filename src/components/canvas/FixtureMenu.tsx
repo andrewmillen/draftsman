@@ -13,7 +13,7 @@ import {
   type FixtureSize,
   type FlipAxis,
 } from "@/lib/fixtures";
-import { isStair } from "@/lib/stairs";
+import { isStair, stairTurn, stairWidth, turnsCorner } from "@/lib/stairs";
 import { formatFeetInches } from "@/lib/units";
 import type { Issue } from "@/lib/checks";
 import IssueNotes from "../IssueNotes";
@@ -41,7 +41,10 @@ export default function FixtureMenu({
   canFlip,
   onFlip,
   onReverse,
+  onTurn,
   floorAbove,
+  floorBelow,
+  onMoveFloor,
   onAngle,
   onAngleStart,
   onAngleEnd,
@@ -63,8 +66,14 @@ export default function FixtureMenu({
   onFlip: (axis: FlipAxis) => void;
   /** A stair: climb it the other way, on the same footprint. */
   onReverse: () => void;
+  /** An L or a winder: turn after a different tread, `upper` treads after the turn. */
+  onTurn: (upper: number) => void;
   /** A stair: the name of the floor it climbs to, or null if there's none above yet. */
   floorAbove: string | null;
+  /** The name of the floor below this one, or null if this is the lowest. */
+  floorBelow: string | null;
+  /** A stair: start it on the next floor down or up instead, in the same spot. */
+  onMoveFloor: (direction: "below" | "above") => void;
   /** Turns it to an exact angle, in degrees. */
   onAngle: (degrees: number) => void;
   /** A slider drag starts and ends: everything between is one undo step. */
@@ -75,6 +84,12 @@ export default function FixtureMenu({
   const type = fixtureType(fixture.kind);
   const size = fixtureInches(fixture);
   const stair = isStair(fixture.kind);
+  const turn = turnsCorner(fixture.kind) ? stairTurn(fixture) : null;
+  // A stair's size chips are its widths: one matches however its box is split round the turn.
+  const sizeActive = (s: FixtureSize) =>
+    stair
+      ? Math.abs(stairWidth({ kind: fixture.kind, width: s.widthIn / 12, depth: s.depthIn / 12 }) - stairWidth(fixture)) < 1 / 48
+      : s.widthIn === size.widthIn && s.depthIn === size.depthIn;
   // Swap for another of the same sort: a toilet for a tub, not for a fridge.
   const siblings = kindsIn(type.category);
 
@@ -93,6 +108,10 @@ export default function FixtureMenu({
   // so you can drag again, unless the fixture now reaches under it or has moved.
   const [held, setHeld] = useState<{ left: number; top: number; anchor: Point } | null>(null);
   const [sliding, setSliding] = useState(false);
+  // Stepping a stair's landing reshapes its box, which would send the panel hopping out from
+  // under the cursor: it stays where it was while only the landing changes.
+  const shapeKey = `${fixture.kind}|${fixture.rotation}|${fixture.mirrored ? 1 : 0}`;
+  const [pinned, setPinned] = useState<{ left: number; top: number; key: string } | null>(null);
   const side = { x: -facing.y, y: facing.x };
   // In front, then either side, then behind: each squared up to the screen and set clear of how
   // far the fixture reaches that way, so one turned at an angle doesn't end up under the panel.
@@ -115,6 +134,7 @@ export default function FixtureMenu({
   // After a slider drag: the same side of the fixture, pushed out just enough to clear it as
   // it's now turned. Dropped (back to the usual placement) if it has moved or there's no room.
   const heldSpot = (() => {
+    if (pinned && pinned.key === shapeKey) return pinned;
     if (!held) return null;
     if (sliding) return held;
     if (held.anchor.x !== anchor.x || held.anchor.y !== anchor.y) return null;
@@ -135,6 +155,10 @@ export default function FixtureMenu({
     return fits ? { left: l, top: t } : null;
   })();
   const { left, top } = heldSpot ?? placed;
+  const turnTo = (upper: number) => {
+    setPinned({ left, top, key: shapeKey });
+    onTurn(upper);
+  };
 
   return (
     <div
@@ -172,7 +196,7 @@ export default function FixtureMenu({
         {type.sizes.map((s) => (
           <Chip
             key={`${s.widthIn}x${s.depthIn}`}
-            active={s.widthIn === size.widthIn && s.depthIn === size.depthIn}
+            active={sizeActive(s)}
             onClick={() => onSize(s)}
             title={`${formatFeetInches(s.widthIn / 12)} × ${formatFeetInches(s.depthIn / 12)}`}
           >
@@ -218,10 +242,51 @@ export default function FixtureMenu({
         </Row>
       )}
 
+      {turn && (
+        <Row label={fixture.kind === "stair-winder" ? "Turn" : "Landing"}>
+          <Chip
+            disabled={turn.upper <= turn.min}
+            onClick={() => turnTo(turn.upper - 1)}
+            title={`Move the ${fixture.kind === "stair-winder" ? "turn" : "landing"} a step higher`}
+          >
+            −
+          </Chip>
+          <span className="px-1 pt-1 text-[12px] text-slate-600">
+            {turn.upper + 1} steps to the top
+          </span>
+          <Chip
+            disabled={turn.upper >= turn.max}
+            onClick={() => turnTo(turn.upper + 1)}
+            title={`Move the ${fixture.kind === "stair-winder" ? "turn" : "landing"} a step lower`}
+          >
+            +
+          </Chip>
+          {turn.upper !== turn.middle && (
+            <Chip onClick={() => turnTo(turn.middle)} title="Turn halfway up">
+              Halfway
+            </Chip>
+          )}
+        </Row>
+      )}
+
       {stair && (
         <Row label="Climb">
           <Chip onClick={onReverse} title="Swap its foot and its head: climb it the other way">
             <ReverseIcon size={14} /> Reverse
+          </Chip>
+        </Row>
+      )}
+
+      {stair && (
+        <Row label="Move">
+          <Chip
+            onClick={() => onMoveFloor("below")}
+            title="Start it a floor down, in the same spot: it shows here as the way down (DN)"
+          >
+            ↓ {floorBelow ?? "A new basement"}
+          </Chip>
+          <Chip onClick={() => onMoveFloor("above")} title="Start it a floor up, in the same spot">
+            ↑ {floorAbove ?? "A new floor"}
           </Chip>
         </Row>
       )}

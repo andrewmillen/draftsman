@@ -7,7 +7,7 @@ import type Konva from "konva";
 import { usePlanStore, useActiveFloor, useFloorBelow } from "@/lib/store";
 import { nanoid } from "nanoid";
 import type { Counter, CounterKind, Fixture, FixtureKind, Floor, Opening, Point, Tool } from "@/lib/types";
-import { wallInSeries, type ExtrudeIds } from "@/lib/planOps";
+import { roomLineJoints, seriesJoints, wallInSeries, type ExtrudeIds } from "@/lib/planOps";
 import { PIXELS_PER_FOOT, formatFeetInches, screenToWorld, worldToScreen } from "@/lib/units";
 import { snapOff } from "@/lib/keys";
 import {
@@ -72,9 +72,9 @@ import { SunMark, SunPatches, SunShadow } from "./SunLayer";
 import { SUN_PANEL_HEIGHT } from "@/lib/sun";
 import FixtureMenu from "./FixtureMenu";
 import RotateHandle from "./RotateHandle";
-import CounterHits, { CounterDraft, CounterDrawings } from "./CounterLayer";
+import CounterHits, { CounterDraft, CounterDrawings, CounterEndHandles } from "./CounterLayer";
 import CounterMenu, { counterKind } from "./CounterMenu";
-import { counterFront, counterLength, faceNear, loopLength, loopPoint, projectToLoop, traceRun, unwrapLoop } from "@/lib/counters";
+import { counterFront, counterLength, counterOnLoop, faceNear, loopLength, loopPoint, projectToLoop, traceRun, unwrapLoop } from "@/lib/counters";
 import {
   canFlipFixture,
   fixtureAt,
@@ -90,12 +90,14 @@ import {
   placeFixture,
   reshapeFixture,
   reverseStairFixture,
+  stairTurnPatch,
   sharesChimney,
   sizeAs,
   rotateDegrees,
   setInto,
   stepFixtureSize,
   fixtureLayer,
+  fixturePoint,
   fixtureType,
   COUNTER_DEPTH_IN,
   UPPER_DEPTH_IN,
@@ -104,10 +106,17 @@ import {
 } from "@/lib/fixtures";
 import { useHandFont } from "./useHandFont";
 import { wallEnds } from "@/lib/wallAxis";
+import { stairSizeIn, stairTurn, stairWidth, turnsCorner } from "@/lib/stairs";
 import { BLUE_PENCIL, BLUE_PENCIL_FILL, INK, LETTER_SPACING_EM, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
 
 const PAN_DRAG_THRESHOLD_PX = 4;
-const WHEEL_ZOOM_INTENSITY = 0.002;
+/**
+ * How far each unit of a zoom gesture's delta zooms. A trackpad pinch sends many small deltas (a
+ * few px each); a mouse wheel notch with Ctrl/Cmd sends one big one (~100), so that's capped to
+ * keep a notch a gentle step (about 1.2x).
+ */
+const WHEEL_ZOOM_INTENSITY = 0.008;
+const WHEEL_ZOOM_MAX_DELTA = 25;
 /** How close (screen px) the cursor must be to a corner or wall to snap to it, at any zoom. */
 const SNAP_TOLERANCE_PX = 10;
 
@@ -735,13 +744,18 @@ export default function PlanCanvas() {
     const spec = fixtureSpec();
     const placed = placeFixture(activeFloor, spec, screenToWorld(pointer, zoom, pan), { tolerance: snapTolerance, free });
     return {
-      fixture: { ...spec, center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }) },
+      fixture: { ...spec, center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }), ...placed.size },
       floating: placed.wallId === null,
     };
   }
 
   /** Makes a placed fixture another kind or size, keeping its back where it is. */
   function reshapeOne(f: Fixture, kind: FixtureKind, size: FixtureSize) {
+    // An L or a winder given a new width keeps where it turns.
+    if (turnsCorner(f.kind) && turnsCorner(kind)) {
+      const widthIn = Math.round(stairWidth({ kind, width: size.widthIn / 12, depth: size.depthIn / 12 }) * 12);
+      size = stairSizeIn(kind, widthIn, stairTurn(f).upper);
+    }
     updateFixture(f.id, reshapeFixture(activeFloor, f, { kind, width: size.widthIn / 12, depth: size.depthIn / 12 }, snapTolerance));
   }
 
@@ -965,11 +979,43 @@ export default function PlanCanvas() {
   /** Drags a fixture, fitting it against walls as it goes (unless ⌘ is held). */
   function dragFixture(f: Fixture, desired: Point, free: boolean) {
     const placed = placeFixture(activeFloor, f, desired, { tolerance: snapTolerance, free, excludeId: f.id });
-    updateFixture(f.id, { center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }) });
+    updateFixture(f.id, { center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }), ...placed.size });
   }
   const [draggingFixture, setDraggingFixture] = useState(false);
   // True while a fixture is being turned by its handle (its menu steps aside meanwhile).
   const [turningFixture, setTurningFixture] = useState(false);
+  /**
+   * A counter run's end being dragged: the room's inside faces it runs along, where its other
+   * end stays, and where the dragged end is (feet round the loop), with the pointer for its label.
+   */
+  const counterEndDrag = useRef<{ id: string; loop: Point[]; fixed: number; moving: number } | null>(null);
+  const [counterEndPointer, setCounterEndPointer] = useState<Point | null>(null);
+
+  function startCounterEnd(c: Counter, end: 0 | 1) {
+    const on = counterOnLoop(activeFloor, c);
+    if (!on) return;
+    counterEndDrag.current = { id: c.id, loop: on.loop, fixed: end === 0 ? on.to : on.from, moving: end === 0 ? on.from : on.to };
+    beginBatch();
+  }
+
+  function dragCounterEnd(c: Counter, pointer: Point, free: boolean) {
+    const drag = counterEndDrag.current;
+    if (!drag || drag.id !== c.id) return;
+    const { loop, fixed, moving } = drag;
+    const total = loopLength(loop);
+    // (The knob sits halfway out across the run, so the face is measured from there.)
+    const raw = unwrapLoop(projectToLoop(loop, screenToWorld(pointer, zoom, pan), c.depth / 2).s, moving, total);
+    const snapped = free ? raw : snapAlongLoop(loop, raw, { kind: c.kind, exclude: c.id });
+    // To the inch from the end that stays, unless it settled on something.
+    let next = snapped !== raw ? snapped : fixed + Math.round((raw - fixed) * 12) / 12;
+    // Short of a lap, and at least 3" long, still on its own side of the end that stays.
+    next = Math.max(fixed - total + 0.05, Math.min(fixed + total - 0.05, next));
+    const side = Math.sign(moving - fixed) || 1;
+    if ((next - fixed) * side < 0.25) next = fixed + side * 0.25;
+    drag.moving = next;
+    setCounterEndPointer(pointer);
+    updateCounter(c.id, { points: traceRun(loop, fixed, next) });
+  }
 
   /**
    * C again: with a run selected, switches it between base and upper cabinets; otherwise steps
@@ -1001,10 +1047,11 @@ export default function PlanCanvas() {
   }
 
   /**
-   * A spot on a room's inside faces, settled onto a corner or the edge of a door or window when
-   * it's close to one (counters stop at those), else to the inch.
+   * A spot on a room's inside faces, settled onto a corner, the edge of a door or window, the
+   * side of an appliance standing against the wall, or the end of another run, when it's close to
+   * one (counters stop at those), else to the inch.
    */
-  function snapAlongLoop(loop: Point[], s: number): number {
+  function snapAlongLoop(loop: Point[], s: number, of: { kind: CounterKind; exclude?: string } = { kind: counterPreset.kind as CounterKind }): number {
     const total = loopLength(loop);
     const targets: number[] = [];
     let run = 0;
@@ -1023,6 +1070,23 @@ export default function PlanCanvas() {
         const jamb = { x: a.x + ((b.x - a.x) * along) / len, y: a.y + ((b.y - a.y) * along) / len };
         const hit = projectToLoop(loop, jamb);
         if (hit.distance <= wall.thickness / 2 + 0.05) targets.push(hit.s);
+      }
+    }
+    // A fridge, range, dishwasher, washer or dryer backed against this face: a run butts up to
+    // its sides. (Not a sink: that's set into a counter, not beside one.)
+    for (const f of activeFloor.fixtures) {
+      if (fixtureType(f.kind).category !== "appliance" || f.kind === "sink") continue;
+      for (const side of [-1, 1]) {
+        const hit = projectToLoop(loop, fixturePoint(f, (side * f.width) / 2, -f.depth / 2));
+        if (hit.distance <= 0.5) targets.push(hit.s);
+      }
+    }
+    // The ends of runs already drawn, so another can carry on from one (a deeper one, say).
+    for (const c of activeFloor.counters) {
+      if (c.kind !== of.kind || c.id === of.exclude || c.points.length < 2) continue;
+      for (const end of [c.points[0], c.points[c.points.length - 1]]) {
+        const hit = projectToLoop(loop, end);
+        if (hit.distance <= 0.05) targets.push(hit.s);
       }
     }
     const reach = Math.max(snapTolerance * 1.5, 0.25);
@@ -1455,9 +1519,13 @@ export default function PlanCanvas() {
     const pointer = getPointer(stage);
     if (!pointer) return;
 
+    // Read the view fresh: a fast gesture sends several events before the canvas redraws, and
+    // each must build on the last rather than all starting from the same frame.
+    const { zoom, pan } = usePlanStore.getState();
     if (e.evt.ctrlKey || e.evt.metaKey) {
       const worldPoint = screenToWorld(pointer, zoom, pan);
-      const nextZoom = zoom * Math.exp(-e.evt.deltaY * WHEEL_ZOOM_INTENSITY);
+      const delta = Math.max(-WHEEL_ZOOM_MAX_DELTA, Math.min(WHEEL_ZOOM_MAX_DELTA, e.evt.deltaY));
+      const nextZoom = zoom * Math.exp(-delta * WHEEL_ZOOM_INTENSITY);
       const clamped = Math.min(4, Math.max(0.25, nextZoom));
 
       setZoom(clamped);
@@ -1925,6 +1993,16 @@ export default function PlanCanvas() {
           container={size}
           onLength={(feet) => setWallLength(wallToolbarTarget.id, feet)}
           onBuild={(build, opts) => setWallBuild(wallToolbarTarget.id, build, opts)}
+          onJoin={
+            seriesJoints(activeFloor, wallToolbarTarget.id).length > 0
+              ? () => usePlanStore.getState().joinWalls(wallToolbarTarget.id)
+              : undefined
+          }
+          joinBlocked={
+            roomLineJoints(activeFloor, wallToolbarTarget.id).length > 0
+              ? "A room line ends at this joint. Delete it and the walls join up"
+              : undefined
+          }
           onDelete={() => deleteWall(wallToolbarTarget.id)}
         />
       )}
@@ -1960,7 +2038,10 @@ export default function PlanCanvas() {
             reshapeFixtureAndPreset(fixtureMenuTarget.fixture, kind, sizeAs(fixtureMenuTarget.fixture, kind, fixturePreset.sizes[kind]))
           }
           onReverse={() => updateFixture(fixtureMenuTarget.fixture.id, reverseStairFixture(fixtureMenuTarget.fixture))}
+          onTurn={(upper) => updateFixture(fixtureMenuTarget.fixture.id, stairTurnPatch(fixtureMenuTarget.fixture, upper))}
           floorAbove={floorAboveName}
+          floorBelow={floorBelow?.name ?? null}
+          onMoveFloor={(direction) => usePlanStore.getState().moveFixtureToFloor(fixtureMenuTarget.fixture.id, direction)}
           onSize={(s) => reshapeFixtureAndPreset(fixtureMenuTarget.fixture, fixtureMenuTarget.fixture.kind, s)}
           canFlip={{
             horizontal: canFlipFixture(activeFloor, fixtureMenuTarget.fixture, "horizontal"),
@@ -1973,7 +2054,7 @@ export default function PlanCanvas() {
           onDelete={() => deleteFixture(fixtureMenuTarget.fixture.id)}
         />
       )}
-      {counterMenuTarget && (
+      {counterMenuTarget && !counterEndPointer && (
         <CounterMenu
           key={counterMenuTarget.counter.id}
           counter={counterMenuTarget.counter}
@@ -1984,6 +2065,8 @@ export default function PlanCanvas() {
             updateCounter(counterMenuTarget.counter.id, { kind, depth: counterDepth(kind) });
             if (tool === "counter") setCounterPreset({ kind });
           }}
+          onDepth={(depth) => updateCounter(counterMenuTarget.counter.id, { depth })}
+          onCorner={(angledCorner) => updateCounter(counterMenuTarget.counter.id, { angledCorner })}
           onDelete={() => deleteCounter(counterMenuTarget.counter.id)}
         />
       )}
@@ -2037,7 +2120,7 @@ export default function PlanCanvas() {
             {layers.floors.visible && <FloorLayer floor={activeFloor} zoom={zoom} pan={pan} />}
             <RoomHighlight floor={activeFloor} zoom={zoom} pan={pan} roomId={visibleSelectedRoomId} />
             {/* Stairs up from the floor below arrive here: each shown in its opening, as the way down. */}
-            {floorBelow && <StairsFromBelow below={floorBelow} zoom={zoom} pan={pan} font={font} />}
+            {floorBelow && <StairsFromBelow below={floorBelow} zoom={zoom} pan={pan} font={font} part="body" />}
             <WallLayer
               floor={activeFloor}
               zoom={zoom}
@@ -2054,6 +2137,7 @@ export default function PlanCanvas() {
               selectedIds={fixtureIds}
               below={floorBelow}
             />
+            {floorBelow && <StairsFromBelow below={floorBelow} zoom={zoom} pan={pan} font={font} part="label" />}
             {/* Hearths (they're floor); furniture on the floor; base cabinets, the fixtures set
                 into and beside them, then uppers overhead. */}
             {layers.fixtures.visible && (
@@ -2312,6 +2396,22 @@ export default function PlanCanvas() {
                 />
               )}
 
+            {/* A selected run's ends, to drag it longer or shorter. */}
+            {selectedCounter && fixturesEditable && (tool === "select" || tool === "counter") && !counterDraft && (
+              <CounterEndHandles
+                counter={selectedCounter}
+                zoom={zoom}
+                pan={pan}
+                onStart={(end) => startCounterEnd(selectedCounter, end)}
+                onDrag={(pointer, free) => dragCounterEnd(selectedCounter, pointer, free)}
+                onEnd={() => {
+                  if (counterEndDrag.current) endBatch();
+                  counterEndDrag.current = null;
+                  setCounterEndPointer(null);
+                }}
+              />
+            )}
+
             <OpeningLayer
               floor={activeFloor}
               zoom={zoom}
@@ -2377,6 +2477,19 @@ export default function PlanCanvas() {
             {drawingRuns && (counterDraftRun || counterStartMark) && (
               <CounterDraft run={counterDraftRun} start={counterStartMark} zoom={zoom} pan={pan} />
             )}
+            {selectedCounter && counterEndPointer && (
+              <Text
+                x={counterEndPointer.x + 12}
+                y={counterEndPointer.y - 24}
+                text={formatFeetInches(counterLength(selectedCounter))}
+                fontSize={15}
+                fill={BLUE_PENCIL}
+                fontFamily={font}
+                letterSpacing={15 * LETTER_SPACING_EM}
+                listening={false}
+              />
+            )}
+
             {counterDraftRun && placementPointer && counterLength(counterDraftRun) >= 0.05 && (
               <Group>
                 <Text

@@ -3,6 +3,7 @@ import { distance, pointAlongSegment, pointInPolygon, projectOntoSegment } from 
 import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN } from "./catalog";
 import { snapOpeningOffset, type OpeningGuides } from "./openingSnap";
 import { wallEnds } from "./wallAxis";
+import { isRoomLine } from "./wallTypes";
 
 /** Keeps an opening wholly on its wall. */
 export function clampOpeningOffset(offset: number, width: number, wallLength: number): number {
@@ -40,6 +41,7 @@ type WallHit = { wall: Wall; start: Point; end: Point; along: number; dist: numb
 function nearestWallAt(floor: Floor, world: Point, tolerance: number): WallHit | null {
   let best: WallHit | null = null;
   for (const wall of floor.walls) {
+    if (isRoomLine(wall)) continue; // nothing built to hang a door or window in
     const [start, end] = wallEnds(floor, wall);
     if (!start || !end) continue;
     const along = projectOntoSegment(world, start, end);

@@ -283,7 +283,7 @@ function blockers(floor: Floor, storeys: number): (Blocker & { wallId: string })
   const out: (Blocker & { wallId: string })[] = [];
   for (const wall of floor.walls) {
     const build = wallBuild(wall);
-    if (build === "half") continue;
+    if (build === "half" || build === "line") continue;
     if (build !== "fence" && wall.type !== "exterior") continue;
     const [a, b] = wallEnds(floor, wall);
     if (a && b) out.push({ wallId: wall.id, a, b, top: build === "fence" ? FENCE_FT : storeys * STOREY_FT });
@@ -402,7 +402,7 @@ export function groundShadows(floor: Floor, sun: SunPosition, northAngle: number
   for (const wall of floor.walls) {
     const build = wallBuild(wall);
     if (build === "fence") cast(wall, FENCE_FT);
-    else if (build !== "half" && wall.type === "exterior") cast(wall, height);
+    else if (build !== "half" && build !== "line" && wall.type === "exterior") cast(wall, height);
   }
   return shadows;
 }

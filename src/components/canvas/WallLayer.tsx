@@ -16,7 +16,7 @@ import {
   hatchPolygons,
   stipplePolygons,
 } from "@/lib/drafting";
-import { wallBuild } from "@/lib/wallTypes";
+import { isRoomLine, wallBuild } from "@/lib/wallTypes";
 import type { WallBuild } from "@/lib/types";
 import { PIXELS_PER_FOOT, worldToScreen } from "@/lib/units";
 
@@ -116,7 +116,7 @@ export default function WallLayer({
 }: WallLayerProps) {
   const picked = new Set(selectedWallIds ?? []);
   if (selectedWallId) picked.add(selectedWallId);
-  const { pieces, junctions, steps, fences } = useMemo(() => {
+  const { pieces, junctions, steps, fences, lines } = useMemo(() => {
     const { outlines, junctions, steps } = computeWallOutlines(floor);
     const builds = new Map<string, WallBuild>(floor.walls.map((w) => [w.id, wallBuild(w)]));
     const exterior = new Set(
@@ -163,7 +163,13 @@ export default function WallLayer({
         .sort((x, y) => x[0] - y[0]);
       return [{ wallId: w.id, a, b, gaps }];
     });
-    return { pieces, junctions: junctionsWithType, steps, fences };
+    // Room lines: nothing built, just where one room of an open space ends and the next begins.
+    const lines = floor.walls.flatMap((w) => {
+      const a = floor.nodes[w.startNodeId]?.point;
+      const b = floor.nodes[w.endNodeId]?.point;
+      return isRoomLine(w) && a && b ? [{ wallId: w.id, a, b }] : [];
+    });
+    return { pieces, junctions: junctionsWithType, steps, fences, lines };
   }, [floor]);
 
   const overshoot = cornerOvershoot(zoom);
@@ -178,6 +184,23 @@ export default function WallLayer({
       <Shape
         sceneFunc={(context) => {
           const ctx = context._context;
+
+          // Room lines first, so the walls they run into cover their ends.
+          for (const line of lines) {
+            const selected = picked.has(line.wallId);
+            const a = toScreen(line.a);
+            const b = toScreen(line.b);
+            ctx.save();
+            ctx.globalAlpha *= ghost ? 0.5 : 1;
+            ctx.setLineDash([7, 4]);
+            ctx.strokeStyle = ghost ? FAINT_GRAPHITE : selected ? BLUE_PENCIL : GRAPHITE;
+            ctx.lineWidth = selected ? 1.4 : 0.9;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+            ctx.restore();
+          }
 
           // Pass 1: poché under everything, so ink overshoots read on top of neighbouring walls.
           for (const wall of pieces) {

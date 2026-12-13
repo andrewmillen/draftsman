@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Point, Wall, WallBuild, WallType } from "@/lib/types";
 import { WALL_BUILDS, WALL_TYPES, wallBuild, wallLabel } from "@/lib/wallTypes";
 import { formatFeetInches, parseFeetInches } from "@/lib/units";
-import { TrashIcon } from "../ui/Icons";
+import { JoinWallsIcon, TrashIcon } from "../ui/Icons";
 import { Chip, FLOATING_SURFACE, IconButton, POPOVER_SURFACE, Row } from "../ui/primitives";
 
 /**
@@ -20,6 +20,8 @@ export default function WallToolbar({
   container,
   onLength,
   onBuild,
+  onJoin,
+  joinBlocked,
   onDelete,
 }: {
   /** Screen point just above the wall's midpoint. */
@@ -29,6 +31,10 @@ export default function WallToolbar({
   container: { width: number; height: number };
   onLength: (feet: number) => void;
   onBuild: (build: WallBuild, opts?: { thicknessIn?: number; type?: WallType | "auto" }) => void;
+  /** Set when another wall carries straight on from this one: takes out the joint between them. */
+  onJoin?: () => void;
+  /** Why the joint can't come out, when there's one that can't (a room line ends there). */
+  joinBlocked?: string;
   onDelete: () => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -47,7 +53,7 @@ export default function WallToolbar({
     setDraft(null);
   };
 
-  const width = 340;
+  const width = onJoin || joinBlocked ? 380 : 340;
   const left = Math.min(Math.max(anchor.x - width / 2, 8), container.width - width - 8);
   const top = Math.min(Math.max(anchor.y - 48, 68), container.height - 56); // clear of the header
   // The menu drops below the bar unless that would run off the bottom.
@@ -136,7 +142,7 @@ export default function WallToolbar({
               </Row>
             ))}
             <Row label="Other">
-              {(["half", "fence"] as const).map((b) => (
+              {(["half", "fence", "line"] as const).map((b) => (
                 <Chip key={b} active={build === b} onClick={() => pick(b)} title={WALL_BUILDS[b].description}>
                   {WALL_BUILDS[b].name}
                 </Chip>
@@ -149,6 +155,17 @@ export default function WallToolbar({
         )}
       </div>
       <span className="h-5 w-px bg-slate-200" />
+      {(onJoin || joinBlocked) && (
+        <IconButton
+          label={onJoin ? "Remove the joint: one wall with the one in line with it" : joinBlocked!}
+          onClick={() => onJoin?.()}
+          disabled={!onJoin}
+          tooltipSide="top"
+          tooltipAlign="end"
+        >
+          <JoinWallsIcon size={18} />
+        </IconButton>
+      )}
       <IconButton label="Delete wall" shortcut="⌫ / X" onClick={onDelete} tone="danger" tooltipSide="top">
         <TrashIcon size={18} />
       </IconButton>

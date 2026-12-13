@@ -2,6 +2,7 @@ import type { Floor, Wall } from "./types";
 import { pointAlongSegment, wallPolygon } from "./geometry";
 import { bayDepth } from "./catalog";
 import { wallEnds } from "./wallAxis";
+import { isRoomLine } from "./wallTypes";
 
 /**
  * Exterior dimension strings, laid out the way a residential plan is dimensioned for the
@@ -36,7 +37,9 @@ const EPS = 1e-4;
 const MERGE = 1 / 48;
 
 export function computeDimensionStrings(floor: Floor): DimensionString[] {
+  // Room lines aren't built, so the framer has nothing to measure to.
   const walls = floor.walls
+    .filter((wall) => !isRoomLine(wall))
     .map((wall) => {
       const [start, end] = wallEnds(floor, wall);
       return start && end ? { wall, start, end } : null;
@@ -50,6 +53,21 @@ export function computeDimensionStrings(floor: Floor): DimensionString[] {
   const minY = Math.min(...corners.map((p) => p.y));
   const maxY = Math.max(...corners.map((p) => p.y));
   const maxThickness = Math.max(...walls.map((w) => w.wall.thickness));
+
+  // Where a room line meets a wall, the wall is split in two but carries straight on: no
+  // corner, nothing for the framer to measure to.
+  const lineNodes = new Set(floor.walls.filter(isRoomLine).flatMap((w) => [w.startNodeId, w.endNodeId]));
+  const seams = new Set(
+    [...lineNodes].filter((nodeId) => {
+      const here = walls.filter(({ wall }) => wall.startNodeId === nodeId || wall.endNodeId === nodeId);
+      if (here.length !== 2) return false;
+      const [p, q] = here.map(({ start, end }) => {
+        const len = Math.hypot(end.x - start.x, end.y - start.y) || 1;
+        return { x: (end.x - start.x) / len, y: (end.y - start.y) / len };
+      });
+      return Math.abs(p.x * q.x + p.y * q.y) > 0.999;
+    })
+  );
 
   const sides: DimensionSide[] = ["top", "bottom", "left", "right"];
   return sides.flatMap((side) => {
@@ -94,7 +112,12 @@ export function computeDimensionStrings(floor: Floor): DimensionString[] {
     let clear = face;
     for (const w of facing) {
       const outerFace = w.c + (outward * w.wall.thickness) / 2;
-      wallStops.push(addFeature(w.a0, outerFace), addFeature(w.a1, outerFace));
+      for (const [nodeId, p] of [
+        [w.wall.startNodeId, w.start],
+        [w.wall.endNodeId, w.end],
+      ] as const) {
+        if (!seams.has(nodeId)) wallStops.push(addFeature(along(p), outerFace));
+      }
       for (const o of floor.openings) {
         if (o.wallId !== w.wall.id) continue;
         // A bay built out this way: its centerline is measured from its front.

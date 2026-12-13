@@ -208,6 +208,23 @@ function DoorSwing({
   if (style === "opening" || style === "pocket") return null;
   const side = opening.swing ?? 1;
   const n = { x: -u.y * side, y: u.x * side };
+  if (style === "bifold") {
+    // Each leaf half folded: a V out from its jamb.
+    const width = Math.hypot(q.x - p.x, q.y - p.y);
+    const pair = width >= 4 - 1e-6;
+    const legs: [Point, number][] = pair ? [[p, 1], [q, -1]] : opening.hingeAtEnd ? [[q, -1]] : [[p, 1]];
+    const panel = (pair ? width / 2 : width) / 2;
+    const [c, s] = [Math.cos((55 * Math.PI) / 180), Math.sin((55 * Math.PI) / 180)];
+    return (
+      <>
+        {legs.map(([hinge, toward], i) => {
+          const crease = { x: hinge.x + u.x * toward * panel * c + n.x * panel * s, y: hinge.y + u.y * toward * panel * c + n.y * panel * s };
+          const tip = { x: hinge.x + u.x * toward * 2 * panel * c, y: hinge.y + u.y * toward * 2 * panel * c };
+          return <polyline key={i} points={`${hinge.x},${hinge.y} ${crease.x},${crease.y} ${tip.x},${tip.y}`} fill="none" stroke={INK} strokeWidth={fine} />;
+        })}
+      </>
+    );
+  }
   const leaves: [Point, Point][] =
     style === "double" || style === "french"
       ? [

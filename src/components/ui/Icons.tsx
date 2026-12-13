@@ -121,6 +121,15 @@ export const FitIcon = (p: IconProps) => (
   </Svg>
 );
 
+/** A wall in two stretches, the joint between them dotted out, arrows closing it up. */
+export const JoinWallsIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 9.5h18v5H3z" />
+    <path d="M12 9.5v5" strokeDasharray="1.5 2" />
+    <path d="M6 5.5h4m-1.5-1.5L10 5.5 8.5 7M18 5.5h-4m1.5-1.5L14 5.5l1.5 1.5" />
+  </Svg>
+);
+
 export const TrashIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M4 6.5h16M9.5 6.5V4.5h5v2M6 6.5l1 13h10l1-13M10 10.5v5.5M14 10.5v5.5" />
@@ -307,7 +316,13 @@ export function DoorStyleIcon({ style, size = 28, className }: { style: string; 
           <path d="M5.5 22.5h21M5.5 27.5h21" strokeDasharray="2.2 1.8" {...thin} />
         </>
       )}
-      {style !== "single" && style !== "double" && style !== "french" && style !== "pocket" && style !== "opening" && (
+      {style === "bifold" && (
+        <>
+          <path d="M0.5 25h3M28.5 25h3" {...wall} />
+          <path d="M3.5 25l5.5-8.5L14.5 25M28.5 25L23 16.5 17.5 25" />
+        </>
+      )}
+      {style !== "single" && style !== "double" && style !== "french" && style !== "pocket" && style !== "bifold" && style !== "opening" && (
         <>
           <path d="M0.5 25h5M26.5 25h5" {...wall} />
           <path d="M5.5 22.5h21M5.5 27.5h21M5.5 22.5v5M26.5 22.5v5" {...thin} />
@@ -502,6 +517,18 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <rect x="11.5" y="14.5" width="9" height="9" rx="2" {...thin} />
         </>
       )}
+      {kind === "desk-l" && (
+        <>
+          <path d="M3.5 4.5h25v10h-15v13h-10z" />
+          <rect x="16" y="15" width="8" height="8" rx="2" {...thin} />
+        </>
+      )}
+      {kind === "bookshelf" && (
+        <>
+          <rect x="2.5" y="11" width="27" height="10" rx="0.5" />
+          <path d="M11.5 11v10M20.5 11v10" {...thin} />
+        </>
+      )}
       {kind === "fireplace" && (
         <>
           <rect x="3" y="4" width="26" height="12" fill="currentColor" fillOpacity={0.12} />
@@ -632,6 +659,7 @@ export function WallBuildIcon({ build, size = 30 }: { build: string; size?: numb
           ))}
         </>
       )}
+      {build === "line" && <path d="M3 16h26" strokeDasharray="4.5 3" />}
       {build === "column" && (
         <>
           <rect x="9" y="9" width="14" height="14" rx="0.5" />

@@ -13,6 +13,10 @@ import {
   openingWidthInches,
   swings,
   windowWidthOptions,
+  MAX_WINDOW_UNITS,
+  MIN_UNIT_WIDTH_IN,
+  MULLED_STYLES,
+  windowUnits,
 } from "@/lib/catalog";
 import { formatFeetInches } from "@/lib/units";
 import { clampOpeningOffset } from "@/lib/openingPlacement";
@@ -107,6 +111,8 @@ export default function OpeningMenu({
   const isCasement = !isDoor && windowStyle === "casement";
   const isBay = !isDoor && windowStyle === "bay";
   const windowInfo = WINDOW_STYLES.find((s) => s.id === windowStyle);
+  const canMull = !isDoor && MULLED_STYLES.includes(windowStyle);
+  const units = windowUnits(opening);
   const widths = isDoor ? doorWidthOptions(style) : windowWidthOptions(windowStyle);
   // Leave room for the wall's own thickness at each end; wider than that won't fit.
   const maxFitIn = Math.floor(frame.wallLength * 12);
@@ -170,7 +176,9 @@ export default function OpeningMenu({
             className="font-hand text-sm text-slate-500"
             title={isDoor && !isCased ? "Trade size: width then height, in feet and inches" : undefined}
           >
-            {isDoor && !isCased ? doorCode(widthIn) : `${formatFeetInches(widthIn / 12)} wide`}
+            {isDoor && !isCased
+              ? doorCode(widthIn)
+              : `${formatFeetInches(widthIn / 12)} wide${units > 1 ? ` · ${units} × ${formatFeetInches(widthIn / 12 / units)}` : ""}`}
           </div>
         </div>
         <IconButton
@@ -206,6 +214,26 @@ export default function OpeningMenu({
       <Row label="Width">
         <WidthChips options={widths} value={widthIn} onPick={setWidth} maxIn={maxFitIn} />
       </Row>
+
+      {canMull && (
+        <Row label="Units">
+          {Array.from({ length: MAX_WINDOW_UNITS }, (_, i) => i + 1).map((n) => (
+            <Chip
+              key={n}
+              active={units === n}
+              disabled={n > 1 && widthIn / n < MIN_UNIT_WIDTH_IN}
+              onClick={() => onUpdate({ units: n })}
+              title={
+                n === 1
+                  ? "One window filling the opening"
+                  : `${n} windows joined side by side, ${formatFeetInches(widthIn / 12 / n)} each, with a mullion between`
+              }
+            >
+              {n === 1 ? "Single" : n === 2 ? "Pair" : "Three"}
+            </Chip>
+          ))}
+        </Row>
+      )}
 
       <Row label="Place">
         <Chip
@@ -246,6 +274,7 @@ export default function OpeningMenu({
           {windowInfo.description}
           {isCasement && " It's drawn swung open outdoors, with its swing dashed, so you can check it clears a path or deck."}
           {isBay && " Flip it to project the other way if it's drawn into the room instead of outdoors."}
+          {units > 1 && " Joined side by side (mulled), the units share a frame, with a mullion at each joint."}
         </p>
       )}
 

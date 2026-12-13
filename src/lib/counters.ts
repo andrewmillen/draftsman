@@ -96,13 +96,18 @@ export function loopPoint(loop: Point[], s: number): Point {
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
 }
 
-/** How far around the loop the point nearest `p` is, and how far `p` is from it. */
-export function projectToLoop(loop: Point[], p: Point): { s: number; distance: number } {
+/**
+ * How far around the loop the point nearest `p` is, and how far `p` is from it. With `inset`,
+ * each stretch is measured as if moved that far into the room: for a handle that sits out from
+ * the face (halfway across a counter), so a drag near a corner stays on the face it's along.
+ */
+export function projectToLoop(loop: Point[], p: Point, inset = 0): { s: number; distance: number } {
   const { cum } = perimeterLengths(loop);
   let best = { s: 0, distance: Infinity };
   for (let i = 0; i < loop.length; i++) {
-    const a = loop[i];
-    const b = loop[(i + 1) % loop.length];
+    const nrm = unitNormal(loop[i], loop[(i + 1) % loop.length]);
+    const a = { x: loop[i].x + nrm.x * inset, y: loop[i].y + nrm.y * inset };
+    const b = { x: loop[(i + 1) % loop.length].x + nrm.x * inset, y: loop[(i + 1) % loop.length].y + nrm.y * inset };
     const d = sub(b, a);
     const len2 = d.x * d.x + d.y * d.y || 1;
     const t = Math.max(0, Math.min(1, ((p.x - a.x) * d.x + (p.y - a.y) * d.y) / len2));
@@ -160,6 +165,24 @@ export function faceNear(floor: Floor, p: Point, reach: number): { loop: Point[]
   return distance <= reach ? { loop, s } : null;
 }
 
+/**
+ * Where a run lies on its room's inside faces: the loop, and how far round it the run starts
+ * and ends (`to` past `from`, as traceRun drew it), so an end can be dragged on round the room.
+ */
+export function counterOnLoop(floor: Floor, c: Pick<Counter, "points">): { loop: Point[]; from: number; to: number } | null {
+  if (c.points.length < 2) return null;
+  const [a, b] = c.points;
+  const n = unitNormal(a, b);
+  const mid = { x: (a.x + b.x) / 2 + n.x * 0.25, y: (a.y + b.y) / 2 + n.y * 0.25 };
+  const room = roomAt(floor, mid);
+  if (!room) return null;
+  const loop = roomInterior(floor, room);
+  if (loop.length < 3) return null;
+  const start = projectToLoop(loop, c.points[0]);
+  if (start.distance > 0.1) return null;
+  return { loop, from: start.s, to: start.s + counterLength(c) };
+}
+
 /** A run's front edge: its back offset by its depth, mitered where it turns. */
 export function counterFront(points: Point[], depth: number): Point[] {
   const n = points.length;
@@ -184,9 +207,96 @@ export function counterFront(points: Point[], depth: number): Point[] {
   return front;
 }
 
+/** Diagonal corner cabinets come in these sizes, measured along each wall. */
+export const ANGLED_CORNER_SIZES_IN = [36, 42];
+
+/** The depth a corner cabinet's size is measured over: its box, less the countertop's overhang. */
+const CABINET_DEPTH_IN = 24;
+
+/** Depths a base run comes in: standard, then deeper for seating on the far side, to a bar's. */
+export const BASE_DEPTHS_IN = [25, 30, 36, 42, 48];
+export const UPPER_DEPTHS_IN = [12, 15, 24];
+
+/** One of a run's angled corners: where its front is cut across, and which way that cut faces. */
+export type AngledCorner = { index: number; a: Point; b: Point; mid: Point; facing: Point };
+
+/**
+ * A run's angled corners: at each inside corner (one the run turns into the room at), the front
+ * cut across on the diagonal, from a point on each leg's front edge, so the cabinet measures
+ * `angledCorner` inches along each wall.
+ */
+export function angledCorners(c: Pick<Counter, "points" | "depth" | "angledCorner">): AngledCorner[] {
+  if (!c.angledCorner) return [];
+  const front = counterFront(c.points, c.depth);
+  const leg = Math.max(1, c.angledCorner - CABINET_DEPTH_IN) / 12;
+  const out: AngledCorner[] = [];
+  for (let k = 1; k < c.points.length - 1; k++) {
+    const n1 = unitNormal(c.points[k - 1], c.points[k]);
+    const d1 = sub(c.points[k], c.points[k - 1]);
+    const d2 = sub(c.points[k + 1], c.points[k]);
+    const l1 = Math.hypot(d1.x, d1.y) || 1;
+    const l2 = Math.hypot(d2.x, d2.y) || 1;
+    // Inside: the next leg heads off into the room.
+    if ((d2.x * n1.x + d2.y * n1.y) / l2 < 0.1) continue;
+    const m = front[k];
+    const a = { x: m.x - (d1.x / l1) * Math.min(leg, l1 * 0.9), y: m.y - (d1.y / l1) * Math.min(leg, l1 * 0.9) };
+    const b = { x: m.x + (d2.x / l2) * Math.min(leg, l2 * 0.9), y: m.y + (d2.y / l2) * Math.min(leg, l2 * 0.9) };
+    const ab = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    // Out of the cut, into the room: away from the corner it cuts off.
+    let facing = { x: -(b.y - a.y) / ab, y: (b.x - a.x) / ab };
+    if ((m.x - a.x) * facing.x + (m.y - a.y) * facing.y > 0) facing = { x: -facing.x, y: -facing.y };
+    out.push({ index: k, a, b, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, facing });
+  }
+  return out;
+}
+
+/** A run's front as drawn: its front edge with any angled corners cut across. */
+export function counterEdge(c: Pick<Counter, "points" | "depth" | "angledCorner">): Point[] {
+  const front = counterFront(c.points, c.depth);
+  const cuts = new Map(angledCorners(c).map((k) => [k.index, k]));
+  return front.flatMap((p, i) => {
+    const cut = cuts.get(i);
+    return cut ? [cut.a, cut.b] : [p];
+  });
+}
+
 /** The whole run's outline: its back, then its front back again. */
-export function counterOutline(c: Pick<Counter, "points" | "depth">): Point[] {
-  return [...c.points, ...counterFront(c.points, c.depth).reverse()];
+export function counterOutline(c: Pick<Counter, "points" | "depth" | "angledCorner">): Point[] {
+  return [...c.points, ...counterEdge(c).reverse()];
+}
+
+/**
+ * The bits of a run's two ends that another run's end lies along: where two runs butt together
+ * (a standard run carrying on as a deeper one), there's no line between them.
+ */
+export function sharedEnds(c: Pick<Counter, "id" | "points" | "depth">, others: Pick<Counter, "id" | "points" | "depth">[]): [Point, Point][] {
+  const ends = (r: Pick<Counter, "points" | "depth">): [Point, Point][] => {
+    const front = counterFront(r.points, r.depth);
+    return [
+      [r.points[0], front[0]],
+      [r.points[r.points.length - 1], front[front.length - 1]],
+    ];
+  };
+  const out: [Point, Point][] = [];
+  for (const [a, b] of ends(c)) {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < 1e-6) continue;
+    const u = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+    for (const o of others) {
+      if (o.id === c.id) continue;
+      for (const [p, q] of ends(o)) {
+        // On the same line: both its ends within a hair of this one's.
+        const off = (pt: Point) => Math.abs((pt.x - a.x) * u.y - (pt.y - a.y) * u.x);
+        if (off(p) > 0.02 || off(q) > 0.02) continue;
+        const sp = (p.x - a.x) * u.x + (p.y - a.y) * u.y;
+        const sq = (q.x - a.x) * u.x + (q.y - a.y) * u.y;
+        const lo = Math.max(0, Math.min(sp, sq));
+        const hi = Math.min(len, Math.max(sp, sq));
+        if (hi - lo > 0.02) out.push([{ x: a.x + u.x * lo, y: a.y + u.y * lo }, { x: a.x + u.x * hi, y: a.y + u.y * hi }]);
+      }
+    }
+  }
+  return out;
 }
 
 /** Each straight stretch of a run as its own four-cornered piece (convex, for hit tests and overlaps). */

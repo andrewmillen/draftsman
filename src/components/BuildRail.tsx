@@ -47,7 +47,7 @@ import { RailButton, type RailTool } from "./ToolRail";
 
 /** The building itself: walls and what's set into them. */
 const SHELL_TOOLS: RailTool[] = [
-  { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls, fences and columns · press W again for the next type, ⇧W to go back", Icon: WallIcon },
+  { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls, room lines, fences and columns · press W again for the next type, ⇧W to go back", Icon: WallIcon },
   { id: "door", label: "Door", shortcut: "D", tip: "Add doors · press D again for the next type, ⇧D to go back", Icon: DoorIcon },
   { id: "window", label: "Window", shortcut: "S", tip: "Add windows · press S again for the next type, ⇧S to go back", Icon: WindowIcon },
   { id: "stair", label: "Stair", shortcut: "T", tip: "Add stairs up to the floor above · press T again for the next type, ⇧T to go back", Icon: StairIcon },
@@ -339,6 +339,8 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
               ? "It stands where you click."
               : type.corner
                 ? "It fits into the nearest corner of the wall you click by."
+                : type.lLegIn
+                  ? "Its back finds the nearest wall; in a corner, its return goes along the other wall. Flip it for the return on the other side."
                 : type.wallGapIn
                   ? `It stands ${type.wallGapIn}" off the nearest wall.`
                   : sharesChimney(kind)
@@ -358,7 +360,7 @@ const WALL_PRESET_TYPES: { id: WallBuild | "column"; label: string; description:
     : { id, label: id === "framed" ? "Wall" : WALL_BUILDS[id].label, description: WALL_BUILDS[id].description }
 );
 
-/** What the Wall tool draws next: a framed, concrete or masonry wall, a half wall, a fence, or a column. */
+/** What the Wall tool draws next: a framed, concrete or masonry wall, a half wall, a room line, a fence, or a column. */
 function WallPanel() {
   const preset = usePlanStore((s) => s.wallPreset);
   const setWallPreset = usePlanStore((s) => s.setWallPreset);
@@ -424,7 +426,7 @@ function WallPanel() {
       )}
       <Note>
         <span className="font-semibold text-slate-700">
-          {build === "framed" ? "Framed wall." : build === "half" || build === "fence" ? `${info.name}.` : `${info.name}, ${thickness}".`}
+          {build === "framed" ? "Framed wall." : build === "half" || build === "fence" || build === "line" ? `${info.name}.` : `${info.name}, ${thickness}".`}
         </span>{" "}
         {info.description}
         {build === "framed" && (

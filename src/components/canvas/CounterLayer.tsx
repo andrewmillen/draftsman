@@ -1,13 +1,43 @@
 "use client";
 
-import { Group, Line, Shape } from "react-konva";
+import { Circle, Group, Line, Shape } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import { BLUE_PENCIL, GRAPHITE, INK, PAPER, drawInkLine } from "@/lib/drafting";
 import type { Counter, CounterKind, Floor, Point } from "@/lib/types";
-import { counterFront, counterOutline } from "@/lib/counters";
+import { counterEdge, counterFront, counterOutline, sharedEnds } from "@/lib/counters";
 import { PIXELS_PER_FOOT, worldToScreen } from "@/lib/units";
 
-type DrawOptions = { toScreen: (p: Point) => Point; pxPerFoot: number; color?: string; seed: string };
+type DrawOptions = {
+  toScreen: (p: Point) => Point;
+  pxPerFoot: number;
+  color?: string;
+  seed: string;
+  /** Stretches of its ends that another run butts against: left undrawn, so the two read as one. */
+  shared?: [Point, Point][];
+};
+
+/** What's left of the segment a–b with the stretches lying along it taken out. */
+function without(a: Point, b: Point, gaps: [Point, Point][]): [Point, Point][] {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  if (len < 1e-9) return [];
+  const u = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+  const cuts = gaps
+    .filter(([p, q]) => Math.abs((p.x - a.x) * u.y - (p.y - a.y) * u.x) < 0.01 && Math.abs((q.x - a.x) * u.y - (q.y - a.y) * u.x) < 0.01)
+    .map(([p, q]) => {
+      const s = (p.x - a.x) * u.x + (p.y - a.y) * u.y;
+      const t = (q.x - a.x) * u.x + (q.y - a.y) * u.y;
+      return [Math.min(s, t), Math.max(s, t)] as const;
+    })
+    .sort((x, y) => x[0] - y[0]);
+  const out: [Point, Point][] = [];
+  let at = 0;
+  for (const [lo, hi] of cuts) {
+    if (lo > at + 0.01) out.push([{ x: a.x + u.x * at, y: a.y + u.y * at }, { x: a.x + u.x * Math.min(lo, len), y: a.y + u.y * Math.min(lo, len) }]);
+    at = Math.max(at, hi);
+  }
+  if (at < len - 0.01) out.push([{ x: a.x + u.x * at, y: a.y + u.y * at }, b]);
+  return out;
+}
 
 /**
  * A counter run in plan. Base cabinets: the countertop's front edge and ends in ink, filled with
@@ -16,15 +46,21 @@ type DrawOptions = { toScreen: (p: Point) => Point; pxPerFoot: number; color?: s
  */
 export function drawCounter(
   ctx: CanvasRenderingContext2D,
-  c: Pick<Counter, "kind" | "points" | "depth">,
-  { toScreen, pxPerFoot, color, seed }: DrawOptions
+  c: Pick<Counter, "kind" | "points" | "depth" | "angledCorner">,
+  { toScreen, pxPerFoot, color, seed, shared = [] }: DrawOptions
 ) {
   if (c.points.length < 2) return;
   const back = c.points.map(toScreen);
-  const front = counterFront(c.points, c.depth).map(toScreen);
+  const frontWorld = counterEdge(c);
+  const front = frontWorld.map(toScreen);
   const width = Math.max(0.9, Math.min(1.3, pxPerFoot * 0.05));
-  // The front edge, and an end at each end of the run.
-  const edges: [Point, Point][] = [[back[0], front[0]], ...front.slice(0, -1).map((p, i) => [p, front[i + 1]] as [Point, Point]), [front[front.length - 1], back[back.length - 1]]];
+  // The front edge, and an end at each end of the run (less what another run butts against).
+  const ends = (a: Point, b: Point) => without(a, b, shared).map(([p, q]) => [toScreen(p), toScreen(q)] as [Point, Point]);
+  const edges: [Point, Point][] = [
+    ...ends(c.points[0], frontWorld[0]),
+    ...front.slice(0, -1).map((p, i) => [p, front[i + 1]] as [Point, Point]),
+    ...ends(frontWorld[frontWorld.length - 1], c.points[c.points.length - 1]),
+  ];
 
   if (c.kind === "base") {
     const outline = counterOutline(c).map(toScreen);
@@ -72,9 +108,10 @@ export function CounterDrawings({
       listening={false}
       sceneFunc={(context) => {
         const ctx = context._context;
-        for (const c of floor.counters) {
-          if (c.kind !== kind) continue;
+        const runs = floor.counters.filter((c) => c.kind === kind);
+        for (const c of runs) {
           drawCounter(ctx, c, {
+            shared: kind === "base" ? sharedEnds(c, runs) : [],
             toScreen: (p) => worldToScreen(p, zoom, pan),
             pxPerFoot: PIXELS_PER_FOOT * zoom,
             color: selectedIds.has(c.id) ? BLUE_PENCIL : undefined,
@@ -165,6 +202,82 @@ export function CounterDraft({
           ctx.restore();
         }}
       />
+    </Group>
+  );
+}
+
+/**
+ * Knobs on the two ends of a selected run: drag one along the wall (and round its corners) to
+ * lengthen or shorten the run from that end.
+ */
+export function CounterEndHandles({
+  counter,
+  zoom,
+  pan,
+  onStart,
+  onDrag,
+  onEnd,
+}: {
+  counter: Pick<Counter, "points" | "depth">;
+  zoom: number;
+  pan: Point;
+  /** Which end: 0 for where its points start, 1 for where they end. */
+  onStart: (end: 0 | 1) => void;
+  /** The pointer on screen, and whether ⌘ is held (no snapping). */
+  onDrag: (pointer: Point, free: boolean) => void;
+  onEnd: () => void;
+}) {
+  const front = counterFront(counter.points, counter.depth);
+  const n = counter.points.length;
+  const knobs = ([0, 1] as const).map((end) => {
+    const back = counter.points[end === 0 ? 0 : n - 1];
+    const fr = front[end === 0 ? 0 : n - 1];
+    return { end, at: worldToScreen({ x: (back.x + fr.x) / 2, y: (back.y + fr.y) / 2 }, zoom, pan) };
+  });
+  const setCursor = (e: KonvaEventObject<MouseEvent>, cursor: string) => {
+    const container = e.target.getStage()?.container();
+    if (container) container.style.cursor = cursor;
+  };
+  function begin(e: KonvaEventObject<MouseEvent>, end: 0 | 1) {
+    if (e.evt.button !== 0) return;
+    // Keep the press from reaching the canvas (which would pan, deselect, or place).
+    e.cancelBubble = true;
+    const container = e.target.getStage()?.container();
+    if (!container) return;
+    onStart(end);
+    container.style.cursor = "grabbing";
+    const move = (ev: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      onDrag({ x: ev.clientX - rect.left, y: ev.clientY - rect.top }, ev.metaKey || ev.ctrlKey);
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      container.style.cursor = "";
+      onEnd();
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }
+  return (
+    <Group>
+      {knobs.map(({ end, at }) => (
+        <Group key={end}>
+          <Circle x={at.x} y={at.y} radius={5.5} fill={PAPER} stroke={BLUE_PENCIL} strokeWidth={1.5} listening={false} />
+          {/* A bigger, invisible target than the knob you see. */}
+          <Circle
+            name="counter-end"
+            x={at.x}
+            y={at.y}
+            radius={11}
+            fill="#000"
+            opacity={0}
+            onMouseDown={(e) => begin(e, end)}
+            onMouseEnter={(e) => setCursor(e, "pointer")}
+            onMouseLeave={(e) => setCursor(e, "")}
+          />
+        </Group>
+      ))}
     </Group>
   );
 }

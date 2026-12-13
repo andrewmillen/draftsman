@@ -16,9 +16,10 @@ export type WallType = "exterior" | "interior";
 
 /**
  * What a wall is built of. Framed walls take their thickness from being exterior or interior;
- * the rest have their own (see wallTypes.ts). A half wall is a framed pony wall, 42" high.
+ * the rest have their own (see wallTypes.ts). A half wall is a framed pony wall, 42" high. A
+ * room line isn't built at all: it divides an open space into rooms (kitchen, dining, living).
  */
-export type WallBuild = "framed" | "concrete" | "masonry" | "half" | "fence";
+export type WallBuild = "framed" | "concrete" | "masonry" | "half" | "fence" | "line";
 
 export type Wall = {
   id: string;
@@ -61,7 +62,8 @@ export type FloorFinish = {
 };
 
 /** "opening" is a doorway with no door: a cased opening or archway. */
-export type DoorStyle = "single" | "double" | "french" | "pocket" | "opening";
+/** A bifold's panels are hinged to each other and fold back to the jamb; wide ones are a pair. */
+export type DoorStyle = "single" | "double" | "french" | "pocket" | "bifold" | "opening";
 
 /**
  * How a window opens. Only casements swing (outward, hinged at a side), so only they draw a
@@ -93,6 +95,11 @@ export type Opening = {
   style?: DoorStyle;
   /** Windows only. Defaults to "double-hung". */
   windowStyle?: WindowStyle;
+  /**
+   * Fixed and double-hung windows. How many units are joined side by side in the opening
+   * (mulled), splitting its width equally, with a mullion at each joint. Defaults to 1.
+   */
+  units?: number;
 };
 
 /**
@@ -120,6 +127,8 @@ export type FixtureKind =
   | "coffee-table"
   | "dining-table"
   | "desk"
+  | "desk-l"
+  | "bookshelf"
   | "post"
   | "steel-column"
   | "concrete-column"
@@ -166,6 +175,11 @@ export type Counter = {
   kind: CounterKind;
   points: Point[];
   depth: number;
+  /**
+   * Its inside corners cut on the diagonal, as a diagonal corner cabinet (a corner sink's) is:
+   * the cabinet's size along each wall, in inches (36 or 42). Square when not set.
+   */
+  angledCorner?: number;
 };
 
 export type Floor = {

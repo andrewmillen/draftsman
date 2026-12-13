@@ -51,6 +51,7 @@ export default function Toolbar({ designId }: { designId: string }) {
   const activeFloorId = usePlanStore((s) => s.activeFloorId);
   const setActiveFloor = usePlanStore((s) => s.setActiveFloor);
   const addFloor = usePlanStore((s) => s.addFloor);
+  const addFloorBelow = usePlanStore((s) => s.addFloorBelow);
   const sunOn = usePlanStore((s) => s.sunOn);
   const toggleSun = usePlanStore((s) => s.toggleSun);
   const sortedFloors = [...floors].sort((a, b) => a.level - b.level);
@@ -77,10 +78,13 @@ export default function Toolbar({ designId }: { designId: string }) {
         </IconButton>
       </div>
 
-      {/* Floors, as a segmented control. */}
+      {/* Floors, as a segmented control, lowest on the left: add one below on the left, above on the right. */}
       <div
         className={`pointer-events-auto absolute left-1/2 top-0 flex h-12 -translate-x-1/2 items-center gap-1 p-1.5 ${FLOATING_SURFACE}`}
       >
+        <IconButton label="Add a floor below (a basement)" onClick={addFloorBelow}>
+          <PlusIcon size={18} />
+        </IconButton>
         <div className="flex items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
           {sortedFloors.map((floor) => {
             const active = floor.id === activeFloorId;

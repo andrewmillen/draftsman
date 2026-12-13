@@ -61,9 +61,22 @@ export const WALL_BUILDS: Record<
     thicknessesIn: [4],
     defaultIn: 4,
   },
+  line: {
+    label: "Room line",
+    name: "Room line",
+    description:
+      "No wall at all: it splits an open space into rooms, like a kitchen, dining room and living room that run together. Drawn dashed; you walk straight across it.",
+    thicknessesIn: [0],
+    defaultIn: 0,
+  },
 };
 
-export const WALL_BUILD_ORDER: WallBuild[] = ["framed", "concrete", "masonry", "half", "fence"];
+export const WALL_BUILD_ORDER: WallBuild[] = ["framed", "concrete", "masonry", "half", "line", "fence"];
+
+/** A room line: bounds rooms, but nothing's built there, so it has no faces, doors or windows. */
+export function isRoomLine(wall: Pick<Wall, "build">): boolean {
+  return wall.build === "line";
+}
 
 /** What a wall is built of. */
 export function wallBuild(wall: Pick<Wall, "build">): WallBuild {
@@ -85,7 +98,7 @@ export function wallThickness(wall: Pick<Wall, "build" | "thickness">, type: Wal
 export function wallLabel(wall: Pick<Wall, "build" | "thickness" | "type">): string {
   const build = wallBuild(wall);
   if (build === "framed") return wall.type === "interior" ? "Interior 2x4" : "Exterior 2x6";
-  if (build === "half" || build === "fence") return WALL_BUILDS[build].name;
+  if (build === "half" || build === "fence" || build === "line") return WALL_BUILDS[build].name;
   return `${WALL_BUILDS[build].label} ${Math.round(wall.thickness * 12 * 2) / 2}"`;
 }
 
