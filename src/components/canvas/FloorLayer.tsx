@@ -253,3 +253,130 @@ export default function FloorLayer({ floor, zoom, pan }: { floor: Floor; zoom: n
     </Group>
   );
 }
+
+/** Outdoors: what a patio, deck, porch or path is laid with. */
+export type GroundPattern = "deck" | "pavers" | "concrete" | "gravel";
+
+const DECK_BOARD = 0.5; // a 5½" board and its gap
+const PAVER = { along: 1.5, across: 1 }; // 12" × 18" pavers in running bond
+
+/** Deck boards come 8' to 16' long, in 2' steps, butted end to end. */
+function deckJoints(bounds: Frame["bounds"]) {
+  return (row: number) => {
+    const joints: number[] = [];
+    let u = bounds.u0 - hash(row, 11) * 16;
+    let i = 0;
+    while (u < bounds.u1) {
+      joints.push(u);
+      u += 8 + Math.floor(hash(row, i++, 5) * 5) * 2;
+    }
+    return joints;
+  };
+}
+
+function drawPavers(f: Frame) {
+  const { ctx, bounds, scale } = f;
+  const rowStep = thinning(PAVER.across, scale);
+  for (let k = Math.floor(bounds.v0 / PAVER.across); k * PAVER.across <= bounds.v1; k += rowStep) {
+    line(ctx, bounds.u0, k * PAVER.across, bounds.u1, k * PAVER.across);
+  }
+  if (rowStep > 1 || thinning(PAVER.along, scale) > 1) return;
+  for (let k = Math.floor(bounds.v0 / PAVER.across); k * PAVER.across <= bounds.v1; k++) {
+    const shift = (((k % 2) + 2) % 2) * (PAVER.along / 2);
+    for (let u = Math.floor(bounds.u0 / PAVER.along) * PAVER.along - shift; u <= bounds.u1; u += PAVER.along) {
+      line(ctx, u, k * PAVER.across, u, (k + 1) * PAVER.across);
+    }
+  }
+}
+
+/** Gravel: a close scatter of dots and little pebbles. */
+function drawGravel(f: Frame) {
+  const { ctx, bounds, scale } = f;
+  const base = 2.5 / 12;
+  const cell = base * 2 ** Math.max(0, Math.ceil(Math.log2(4.5 / (base * scale))));
+  const dot = 1.1 / scale;
+  for (let i = Math.floor(bounds.u0 / cell); i * cell <= bounds.u1; i++) {
+    for (let j = Math.floor(bounds.v0 / cell); j * cell <= bounds.v1; j++) {
+      const x = (i + hash(i, j, 21)) * cell;
+      const y = (j + hash(i, j, 22)) * cell;
+      if (hash(i, j, 23) < 0.22) {
+        const r = (1.3 + hash(i, j, 24) * 1.2) / scale;
+        ctx.moveTo(x + r, y);
+        ctx.ellipse(x, y, r, r * 0.75, hash(i, j, 25) * Math.PI, 0, Math.PI * 2);
+      } else {
+        ctx.rect(x, y, dot, dot);
+      }
+    }
+  }
+}
+
+/**
+ * A patio's, deck's or path's surface, inside `points` (plan feet): boards and pavers run at
+ * `theta` (radians) from `points[0]`; concrete and gravel are scattered, pinned to the plan.
+ */
+export function drawGroundPattern(
+  ctx: CanvasRenderingContext2D,
+  points: Point[],
+  pattern: GroundPattern,
+  zoom: number,
+  pan: Point,
+  theta = floorDirection(points)
+) {
+  if (points.length < 3) return;
+  const scale = PIXELS_PER_FOOT * zoom;
+  const directional = pattern === "deck" || pattern === "pavers";
+  const angle = directional ? theta : 0;
+  const origin = directional ? points[0] : { x: 0, y: 0 };
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const local = points.map((p) => {
+    const dx = p.x - origin.x;
+    const dy = p.y - origin.y;
+    return { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
+  });
+  const us = local.map((p) => p.x);
+  const vs = local.map((p) => p.y);
+  const frame: Frame = {
+    ctx,
+    scale,
+    local,
+    bounds: { u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs), v1: Math.max(...vs) },
+  };
+  const screen = points.map((p) => worldToScreen(p, zoom, pan));
+  ctx.save();
+  ctx.beginPath();
+  screen.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.clip();
+  const o = worldToScreen(origin, zoom, pan);
+  ctx.translate(o.x, o.y);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+  ctx.beginPath();
+  ctx.lineWidth = LINE_PX / scale;
+  ctx.strokeStyle = GRAPHITE;
+  ctx.globalAlpha *= 0.5;
+  switch (pattern) {
+    case "deck":
+      drawPlanks(frame, DECK_BOARD, deckJoints(frame.bounds));
+      ctx.stroke();
+      break;
+    case "pavers":
+      drawPavers(frame);
+      ctx.stroke();
+      break;
+    case "concrete":
+      ctx.fillStyle = GRAPHITE;
+      ctx.globalAlpha *= 0.9;
+      drawStipple(frame, "concrete");
+      ctx.fill();
+      break;
+    case "gravel":
+      ctx.fillStyle = GRAPHITE;
+      ctx.globalAlpha *= 0.9;
+      drawGravel(frame);
+      ctx.fill();
+      break;
+  }
+  ctx.restore();
+}

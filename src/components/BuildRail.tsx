@@ -23,6 +23,7 @@ import {
   type PlacingCategory,
 } from "@/lib/fixtures";
 import { RISERS, isStair } from "@/lib/stairs";
+import { OUTDOOR_KINDS, OUTDOOR_MATERIALS, PATH_WIDTHS_IN, SURFACE_KINDS, outdoorMaterial } from "@/lib/outdoors";
 import { WALL_PRESET_ORDER, presetFixtureSize, presetWallThicknessIn } from "@/lib/store";
 import type { Tool, WallBuild } from "@/lib/types";
 import { WALL_BUILDS } from "@/lib/wallTypes";
@@ -31,6 +32,9 @@ import {
   CounterIcon,
   FireplaceIcon,
   FurnitureIcon,
+  LandscapeIcon,
+  OutdoorKindIcon,
+  PatioIcon,
   CounterKindIcon,
   DoorIcon,
   DoorStyleIcon,
@@ -60,6 +64,11 @@ const FITTING_TOOLS: RailTool[] = [
   { id: "fireplace", label: "Fireplace", shortcut: "E", tip: "Add a fireplace or wood stove, with its hearth · press E again for the next type, ⇧E to go back", Icon: FireplaceIcon },
   { id: "furniture", label: "Furniture", shortcut: "F", tip: "Add beds, sofas, tables and chairs · press F again for the next type, ⇧F to go back", Icon: FurnitureIcon },
 ];
+/** Outside the house. */
+const EXTERIOR_TOOLS: RailTool[] = [
+  { id: "patio", label: "Patio", shortcut: "P", tip: "Draw patios, decks and porches · press P again for the next type, ⇧P to go back", Icon: PatioIcon },
+  { id: "landscape", label: "Landscape", shortcut: "L", tip: "Add trees and shrubs, or draw a path · press L again for the next type, ⇧L to go back", Icon: LandscapeIcon },
+];
 
 /** Each placing tool's panel: its title and the key that steps through it. */
 const PLACING: Record<PlacingCategory, { title: string; key: string }> = {
@@ -68,6 +77,7 @@ const PLACING: Record<PlacingCategory, { title: string; key: string }> = {
   fireplace: { title: "Fireplace to place", key: "E" },
   furniture: { title: "Furniture to place", key: "F" },
   stair: { title: "Stair to place", key: "T" },
+  landscape: { title: "Landscape to place", key: "L" },
 };
 
 /** The Counter tool's types. */
@@ -88,12 +98,15 @@ export default function BuildRail() {
   const wallsLocked = usePlanStore((s) => s.layers.walls.locked);
   // A door or window you just placed has its own menu, which also sets the next one: step aside.
   const editingOne = usePlanStore(
-    (s) => s.selectedOpeningId !== null || s.selectedFixtureId !== null || s.selectedCounterId !== null
+    (s) => s.selectedOpeningId !== null || s.selectedFixtureId !== null || s.selectedCounterId !== null || s.selectedOutdoorId !== null
   );
+  const outdoorsLocked = usePlanStore((s) => s.layers.outdoors.locked || !s.layers.outdoors.visible);
   const fixturesLocked = usePlanStore((s) => s.layers.fixtures.locked || !s.layers.fixtures.visible);
   const furnitureLocked = usePlanStore((s) => s.layers.furniture.locked || !s.layers.furniture.visible);
   const lockedNote = (id: Tool) =>
-    id === "furniture"
+    id === "patio" || id === "landscape"
+      ? outdoorsLocked && "outdoors is locked or hidden"
+      : id === "furniture"
       ? furnitureLocked && "furniture is locked or hidden"
       : id === "bath" || id === "counter" || id === "appliance" || id === "fireplace"
         ? fixturesLocked && "fixtures are locked or hidden"
@@ -102,7 +115,7 @@ export default function BuildRail() {
     <RailButton
       key={t.id}
       tool={t}
-      active={tool === t.id}
+      active={tool === t.id || (t.id === "landscape" && tool === "path")}
       locked={Boolean(lockedNote(t.id))}
       lockedNote={lockedNote(t.id) || undefined}
       tooltipSide="left"
@@ -121,10 +134,14 @@ export default function BuildRail() {
       )}
       {tool === "furniture" && !editingOne && !furnitureLocked && <FixturePanel category="furniture" />}
       {tool === "counter" && !editingOne && !fixturesLocked && <CounterPanel />}
+      {tool === "patio" && !editingOne && !outdoorsLocked && <PatioPanel />}
+      {(tool === "landscape" || tool === "path") && !editingOne && !outdoorsLocked && <LandscapePanel />}
       <nav aria-label="Building tools" className={`flex flex-col gap-0.5 p-1.5 ${FLOATING_SURFACE}`}>
         {SHELL_TOOLS.map(button)}
         <span role="separator" className="mx-2 my-1 h-px bg-slate-200" />
         {FITTING_TOOLS.map(button)}
+        <span role="separator" className="mx-2 my-1 h-px bg-slate-200" />
+        {EXTERIOR_TOOLS.map(button)}
       </nav>
     </div>
   );
@@ -488,6 +505,131 @@ function CounterPanel() {
             : "Hung on the wall above the counter. They're above where a plan is cut, so they're drawn dashed."}
           <span className="mt-1.5 block">Its ends catch on corners and on the edges of doors and windows.</span>
         </Note>
+      )}
+    </PanelShell>
+  );
+}
+
+/** Material chips for an outdoor kind that comes in more than one. */
+function MaterialChips({ kind }: { kind: keyof typeof OUTDOOR_KINDS }) {
+  const preset = usePlanStore((s) => s.outdoorPreset);
+  const setOutdoorPreset = usePlanStore((s) => s.setOutdoorPreset);
+  const materials = OUTDOOR_KINDS[kind].materials;
+  if (materials.length < 2) return null;
+  const current = outdoorMaterial({ kind, material: preset.materials[kind] });
+  return (
+    <>
+      <WidthLabel label="Made of" plain />
+      <div className="flex flex-wrap gap-1">
+        {materials.map((m) => (
+          <Chip key={m} active={m === current} onClick={() => setOutdoorPreset({ material: [kind, m] })}>
+            {OUTDOOR_MATERIALS[m].label}
+          </Chip>
+        ))}
+      </div>
+    </>
+  );
+}
+
+const SURFACE_TYPES = SURFACE_KINDS.map((id) => ({ id, label: OUTDOOR_KINDS[id].label, description: OUTDOOR_KINDS[id].description }));
+
+/** What the Patio tool draws next: a patio, deck or porch, and what it's made of. */
+function PatioPanel() {
+  const preset = usePlanStore((s) => s.outdoorPreset);
+  const setOutdoorPreset = usePlanStore((s) => s.setOutdoorPreset);
+  const kind = preset.surface;
+  return (
+    <PanelShell title="Outside to draw" cycleKey="P">
+      <TypeGrid
+        types={SURFACE_TYPES}
+        value={kind}
+        columns={3}
+        onPick={(surface) => setOutdoorPreset({ surface })}
+        icon={(k) => <OutdoorKindIcon kind={k} size={30} />}
+      />
+      <MaterialChips kind={kind} />
+      <Note>
+        <span className="font-semibold text-slate-700">{OUTDOOR_KINDS[kind].label}.</span> {OUTDOOR_KINDS[kind].description}
+        <span className="mt-1.5 block">
+          Drag out a rectangle, or click each corner and click the first again (or press <Kbd>Enter</Kbd>) to finish. Corners
+          catch on the house&apos;s walls and corners, and square up with the one before.
+        </span>
+      </Note>
+    </PanelShell>
+  );
+}
+
+const LANDSCAPE_TYPES = [
+  ...kindsIn("landscape").map((t) => ({ id: t.id as string, label: t.label, description: t.description })),
+  { id: "path", label: "Path", description: OUTDOOR_KINDS.path.description },
+];
+
+/** What the Landscape tool puts down next: a tree or a shrub (and its size), or a path. */
+function LandscapePanel() {
+  const tool = usePlanStore((s) => s.tool);
+  const setTool = usePlanStore((s) => s.setTool);
+  const preset = usePlanStore((s) => s.fixturePreset);
+  const setFixturePreset = usePlanStore((s) => s.setFixturePreset);
+  const outdoorPreset = usePlanStore((s) => s.outdoorPreset);
+  const setOutdoorPreset = usePlanStore((s) => s.setOutdoorPreset);
+  const plant = preset.kinds.landscape;
+  const value = tool === "path" ? "path" : plant;
+  const type = fixtureType(plant);
+  const size = presetFixtureSize(preset, plant);
+
+  return (
+    <PanelShell title={PLACING.landscape.title} cycleKey="L">
+      <TypeGrid
+        types={LANDSCAPE_TYPES}
+        value={value}
+        columns={3}
+        onPick={(id) => {
+          if (id === "path") {
+            setTool("path");
+            return;
+          }
+          setTool("landscape");
+          setFixturePreset({ kind: id as typeof plant });
+        }}
+        icon={(k) => (k === "path" ? <OutdoorKindIcon kind="path" size={30} /> : <FixtureKindIcon kind={k} size={30} />)}
+      />
+      {tool === "path" ? (
+        <>
+          <WidthLabel label="Width" plain />
+          <div className="flex flex-wrap gap-1">
+            {PATH_WIDTHS_IN.map((w) => (
+              <Chip key={w} active={w === outdoorPreset.pathWidthIn} onClick={() => setOutdoorPreset({ pathWidthIn: w })}>
+                {formatFeetInches(w / 12)}
+              </Chip>
+            ))}
+          </div>
+          <MaterialChips kind="path" />
+          <Note>
+            <span className="font-semibold text-slate-700">Path, {formatFeetInches(outdoorPreset.pathWidthIn / 12)} wide.</span>{" "}
+            Click along its middle, a point at each bend, then click the last point again (or press <Kbd>Enter</Kbd>) to finish.
+          </Note>
+        </>
+      ) : (
+        <>
+          <WidthLabel label="Spread" />
+          <div className="flex flex-wrap gap-1">
+            {type.sizes.map((s) => (
+              <Chip
+                key={s.widthIn}
+                active={s.widthIn === size.widthIn}
+                onClick={() => setFixturePreset({ kind: plant, size: s })}
+              >
+                {fixtureSizeLabel(plant, s)}
+              </Chip>
+            ))}
+          </div>
+          <Note>
+            <span className="font-semibold text-slate-700">
+              {type.label}, {fixtureSizeLabel(plant, size)} across.
+            </span>{" "}
+            {type.description} It stands where you click.
+          </Note>
+        </>
       )}
     </PanelShell>
   );

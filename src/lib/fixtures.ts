@@ -30,18 +30,24 @@ export type FixtureSize = { widthIn: number; depthIn: number };
  * (E), Furniture (F) or Stairs (T). Islands are casework, placed with the Counter tool (C); columns are
  * structure, placed with the Wall tool (W).
  */
-export type FixtureCategory = "bath" | "appliance" | "fireplace" | "casework" | "furniture" | "structure" | "stair";
+export type FixtureCategory = "bath" | "appliance" | "fireplace" | "casework" | "furniture" | "structure" | "stair" | "landscape";
 /** The categories with a tool of their own, each remembering what it places next. */
-export type PlacingCategory = "bath" | "appliance" | "fireplace" | "furniture" | "stair";
-export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "fireplace", "furniture", "stair"];
+export type PlacingCategory = "bath" | "appliance" | "fireplace" | "furniture" | "stair" | "landscape";
+export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "fireplace", "furniture", "stair", "landscape"];
 
 /**
  * Which layer a kind is drawn on: furniture has its own, to hide for a clean plan; columns and
- * stairs go with the walls, as part of the building.
+ * stairs go with the walls, as part of the building; trees and shrubs with the rest outdoors.
  */
-export function fixtureLayer(kind: FixtureKind): "fixtures" | "furniture" | "walls" {
+export function fixtureLayer(kind: FixtureKind): "fixtures" | "furniture" | "walls" | "outdoors" {
   const category = fixtureType(kind).category;
+  if (category === "landscape") return "outdoors";
   return category === "furniture" ? "furniture" : category === "structure" || category === "stair" ? "walls" : "fixtures";
+}
+
+/** A tree or a shrub: round, drawn from above, and standing wherever it's put. */
+export function isPlant(kind: FixtureKind): boolean {
+  return fixtureType(kind).category === "landscape";
 }
 
 type FixtureType = {
@@ -340,6 +346,24 @@ export const FIXTURE_TYPES: FixtureType[] = [
     sizes: [24, 36, 48].map((widthIn) => ({ widthIn, depthIn: 12 })),
   },
   {
+    id: "tree",
+    label: "Tree",
+    category: "landscape",
+    description: "A tree, drawn as its canopy from above with the trunk at its middle. Its size is the spread of its branches when grown. Keep big trees 10' or more from the house.",
+    sizes: [10, 15, 20, 30].map((ft) => ({ widthIn: ft * 12, depthIn: ft * 12 })),
+    sizeNames: { 120: "10'", 180: "15'", 240: "20'", 360: "30'" },
+    freeStanding: true,
+  },
+  {
+    id: "shrub",
+    label: "Shrub",
+    category: "landscape",
+    description: "A shrub or bush, as wide as it grows. A row of them makes a hedge.",
+    sizes: [2, 3, 4, 6].map((ft) => ({ widthIn: ft * 12, depthIn: ft * 12 })),
+    sizeNames: { 24: "2'", 36: "3'", 48: "4'", 72: "6'" },
+    freeStanding: true,
+  },
+  {
     id: "fireplace",
     label: "Masonry",
     name: "Masonry fireplace",
@@ -484,6 +508,8 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   desk: { widthIn: 48, depthIn: 24 },
   "desk-l": { widthIn: 60, depthIn: 60 },
   bookshelf: { widthIn: 36, depthIn: 12 },
+  tree: { widthIn: 180, depthIn: 180 },
+  shrub: { widthIn: 36, depthIn: 36 },
   post: { widthIn: 5.5, depthIn: 5.5 },
   "steel-column": { widthIn: 3.5, depthIn: 3.5 },
   "concrete-column": { widthIn: 12, depthIn: 12 },
@@ -501,6 +527,7 @@ export const DEFAULT_PLACING_KINDS: Record<PlacingCategory, FixtureKind> = {
   fireplace: "fireplace",
   furniture: "bed",
   stair: "stair",
+  landscape: "tree",
 };
 
 export function fixtureType(kind: FixtureKind): FixtureType {
@@ -631,6 +658,12 @@ export function fixtureCorners(f: Pick<Fixture, "center" | "rotation" | "width" 
  */
 export function fixtureOutline(f: Pick<Fixture, "kind" | "center" | "rotation" | "width" | "depth" | "mirrored">): Point[] {
   if (isStair(f.kind)) return stairPlan(f).outline.map(([u, v]) => fixturePoint(f, f.mirrored ? -u : u, v));
+  if (isPlant(f.kind)) {
+    return Array.from({ length: 24 }, (_, i) => {
+      const t = (i / 24) * Math.PI * 2;
+      return { x: f.center.x + (Math.cos(t) * f.width) / 2, y: f.center.y + (Math.sin(t) * f.depth) / 2 };
+    });
+  }
   const leg = lLeg(f);
   if (leg !== null) {
     const m = f.mirrored ? -1 : 1;
@@ -913,7 +946,7 @@ export function backAgainstWall(floor: Floor, f: Fixture): boolean {
  */
 export function canFlipFixture(floor: Floor, f: Fixture, axis: FlipAxis): boolean {
   // A corner fireplace fits its corner one way only.
-  if (fixtureType(f.kind).category === "structure" || fixtureType(f.kind).corner) return false;
+  if (fixtureType(f.kind).category === "structure" || fixtureType(f.kind).corner || isPlant(f.kind)) return false;
   if (!backAgainstWall(floor, f)) return true;
   const { facing } = fixtureAxes(f.rotation);
   return Math.abs(axis === "horizontal" ? facing.x : facing.y) < 0.5;

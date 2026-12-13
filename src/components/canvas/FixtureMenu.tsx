@@ -225,7 +225,7 @@ export default function FixtureMenu({
         </div>
       )}
 
-      {fixtureLayer(fixture.kind) !== "furniture" && (
+      {fixtureLayer(fixture.kind) !== "furniture" && fixtureLayer(fixture.kind) !== "outdoors" && (
         <Row label="Angle">
           <AngleField key={fixture.rotation} degrees={fixture.rotation} onChange={onAngle} />
         </Row>

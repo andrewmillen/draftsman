@@ -523,6 +523,19 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <rect x="16" y="15" width="8" height="8" rx="2" {...thin} />
         </>
       )}
+      {kind === "tree" && (
+        <>
+          <path d={scallopPath(16, 16, 12.5, 10)} />
+          <circle cx="16" cy="16" r="1.6" {...thin} />
+          <path d="M16 14.4V8.5M17.5 16.8l4.6 3M14.5 16.8l-4.6 3M17.4 15.2l4.6-2.6" {...thin} />
+        </>
+      )}
+      {kind === "shrub" && (
+        <>
+          <path d={scallopPath(16, 16, 9.5, 12)} />
+          <path d={scallopPath(16, 16, 5, 7)} {...thin} opacity={0.6} />
+        </>
+      )}
       {kind === "bookshelf" && (
         <>
           <rect x="2.5" y="11" width="27" height="10" rx="0.5" />
@@ -789,3 +802,76 @@ export const InfoIcon = (p: IconProps) => (
     <path d="M12 11v5M12 8h.01" />
   </Svg>
 );
+
+/** A scalloped ring (a tree's canopy or a shrub from above) as an SVG path. */
+export function scallopPath(cx: number, cy: number, r: number, lobes: number): string {
+  const pts = Array.from({ length: lobes }, (_, i) => {
+    const t = (i / lobes) * Math.PI * 2 - Math.PI / 2;
+    return [cx + Math.cos(t) * r, cy + Math.sin(t) * r] as const;
+  });
+  const chord = 2 * r * Math.sin(Math.PI / lobes);
+  const bulge = (chord / 2) * 1.08;
+  const f = (n: number) => n.toFixed(2);
+  return `M${f(pts[0][0])} ${f(pts[0][1])}${pts
+    .map((_, i) => {
+      const [x, y] = pts[(i + 1) % lobes];
+      return `A${f(bulge)} ${f(bulge)} 0 0 1 ${f(x)} ${f(y)}`;
+    })
+    .join("")}Z`;
+}
+
+/** A patio off the house, paved: the Patio tool. */
+export const PatioIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M2.5 3.5h19" strokeWidth={2.4} opacity={0.35} />
+    <path d="M4 6.5h16v13H4Z" />
+    <path d="M4 11h16M4 15.5h16M10 6.5V11M16 11v4.5M10 15.5v4" strokeWidth={1.1} />
+  </Svg>
+);
+
+/** A tree from above, its canopy and trunk: the Landscape tool. */
+export const LandscapeIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d={scallopPath(12, 12, 8.2, 9)} />
+    <circle cx="12" cy="12" r="1.3" strokeWidth={1.25} />
+    <path d="M12 10.7V7M13.2 12.6l3 2M10.8 12.6l-3 2" strokeWidth={1.1} />
+  </Svg>
+);
+
+/** Each patio, deck, porch or path, from above, for picking one. */
+export function OutdoorKindIcon({ kind, size = 28, className }: { kind: string; size?: number; className?: string }) {
+  const thin = { strokeWidth: 1.1 };
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
+      {kind !== "path" && <path d="M2 3h28" strokeWidth={2.6} opacity={0.35} />}
+      {kind === "patio" && (
+        <>
+          <rect x="4" y="5.5" width="24" height="22" />
+          <path d="M4 11h24M4 16.5h24M4 22h24M12 5.5V11M20 11v5.5M12 16.5V22M20 22v5.5" {...thin} />
+        </>
+      )}
+      {kind === "deck" && (
+        <>
+          <rect x="4" y="5.5" width="24" height="22" />
+          <path d="M4 9.2h24M4 12.9h24M4 16.6h24M4 20.3h24M4 24h24M15 5.5v3.7M21 12.9v3.7M10 20.3v3.7" {...thin} />
+        </>
+      )}
+      {kind === "porch" && (
+        <>
+          <rect x="3" y="5.5" width="26" height="16" />
+          <path d="M3 9.5h26M3 13.5h26M3 17.5h26" {...thin} opacity={0.6} />
+          <rect x="4.2" y="17.8" width="2.8" height="2.8" fill="currentColor" stroke="none" />
+          <rect x="25" y="17.8" width="2.8" height="2.8" fill="currentColor" stroke="none" />
+          <path d="M1.5 4.5v19h29v-19" {...thin} strokeDasharray="2.4 1.8" />
+        </>
+      )}
+      {kind === "path" && (
+        <>
+          <path d="M3 24.5l8.5-9.5h17.5" />
+          <path d="M7 29l8-9h14" />
+          <path d="M6.6 21l3.3 3M11.3 15.2l1.7 4.7M18 15v5M24 15v5" {...thin} />
+        </>
+      )}
+    </svg>
+  );
+}

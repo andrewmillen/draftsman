@@ -6,7 +6,7 @@ import type { KonvaEventObject } from "konva/lib/Node";
 import type Konva from "konva";
 import { usePlanStore, useActiveFloor, useFloorBelow } from "@/lib/store";
 import { nanoid } from "nanoid";
-import type { Counter, CounterKind, Fixture, FixtureKind, Floor, Opening, Point, Tool } from "@/lib/types";
+import type { Counter, CounterKind, Fixture, FixtureKind, Floor, Opening, Outdoor, OutdoorKind, Point, Tool } from "@/lib/types";
 import { roomLineJoints, seriesJoints, wallInSeries, type ExtrudeIds } from "@/lib/planOps";
 import { PIXELS_PER_FOOT, formatFeetInches, screenToWorld, worldToScreen } from "@/lib/units";
 import { snapOff } from "@/lib/keys";
@@ -74,6 +74,19 @@ import FixtureMenu from "./FixtureMenu";
 import RotateHandle from "./RotateHandle";
 import CounterHits, { CounterDraft, CounterDrawings, CounterEndHandles } from "./CounterLayer";
 import CounterMenu, { counterKind } from "./CounterMenu";
+import { OutdoorDraft, OutdoorDrawings, OutdoorHandles, OutdoorHits, OutdoorSides } from "./OutdoorLayer";
+import OutdoorMenu from "./OutdoorMenu";
+import {
+  OUTDOOR_KINDS,
+  SURFACE_KINDS,
+  cleanPoints,
+  isSurface,
+  outdoorMaterial,
+  outdoorPolygons,
+  snapOutdoorMove,
+  snapOutdoorPoint,
+  type OutdoorSnap,
+} from "@/lib/outdoors";
 import { counterFront, counterLength, counterOnLoop, faceNear, loopLength, loopPoint, projectToLoop, traceRun, unwrapLoop } from "@/lib/counters";
 import {
   canFlipFixture,
@@ -97,6 +110,7 @@ import {
   setInto,
   stepFixtureSize,
   fixtureLayer,
+  isPlant,
   fixturePoint,
   fixtureType,
   COUNTER_DEPTH_IN,
@@ -145,9 +159,25 @@ function selectedCounterNow(): Counter | null {
   return floor?.counters.find((c) => c.id === state.selectedCounterId) ?? null;
 }
 
+/** The selected patio, deck, porch or path, if one is (read fresh from the store). */
+function selectedOutdoorNow(): Outdoor | null {
+  const state = usePlanStore.getState();
+  if (!state.selectedOutdoorId) return null;
+  const floor = state.floors.find((f) => f.id === state.activeFloorId);
+  return floor?.outdoors?.find((o) => o.id === state.selectedOutdoorId) ?? null;
+}
+
+/** A rectangle's four corners, from two opposite ones. */
+function rectCorners({ start, end }: { start: Point; end: Point }): Point[] {
+  return [start, { x: end.x, y: start.y }, end, { x: start.x, y: end.y }];
+}
+
+/** What the Landscape tool's key steps through: its plants, then paths. */
+const LANDSCAPE_ORDER = ["tree", "shrub", "path"] as const;
+
 /** The key that places (and steps through) a fixture's kind: B, A, F; an island's is C. */
-const CATEGORY_KEY = { bath: "B", appliance: "A", fireplace: "E", furniture: "F", casework: "C", structure: "W", stair: "T" } as const;
-const KEY_TOOLS = { b: "bath", a: "appliance", e: "fireplace", f: "furniture", t: "stair" } as const;
+const CATEGORY_KEY = { bath: "B", appliance: "A", fireplace: "E", furniture: "F", casework: "C", structure: "W", stair: "T", landscape: "L" } as const;
+const KEY_TOOLS = { b: "bath", a: "appliance", e: "fireplace", f: "furniture", t: "stair", l: "landscape" } as const;
 
 const COUNTER_KIND_ORDER = ["base", "upper", "island"] as const;
 /** How deep each kind of run is, in feet. */
@@ -271,6 +301,10 @@ function contextualHint({
       if (selectedOpening === "window")
         return "S for the next type, Tab for the next width · Drag or arrow keys slide it · Click another wall to add another window";
       return hasWalls ? `Click a wall to add a ${placing} · Snaps to center and even spacing, ⌘ for free` : "Draw some walls first (W)";
+    case "patio":
+    case "landscape":
+    case "path":
+      return "";
     case "multiselect":
       if (wallsLocked) return "Walls are locked · Unlock them under View → Layers to select them";
       if (multiCount > 0) return "Delete or X removes them · Shift-drag or Shift-click to add more · Esc to clear";
@@ -391,22 +425,54 @@ export default function PlanCanvas() {
   const deleteCounter = usePlanStore((s) => s.deleteCounter);
   const selectedCounterId = usePlanStore((s) => s.selectedCounterId);
   const selectCounter = usePlanStore((s) => s.selectCounter);
+  const outdoorPreset = usePlanStore((s) => s.outdoorPreset);
+  const setOutdoorPreset = usePlanStore((s) => s.setOutdoorPreset);
+  const addOutdoor = usePlanStore((s) => s.addOutdoor);
+  const updateOutdoor = usePlanStore((s) => s.updateOutdoor);
+  const deleteOutdoor = usePlanStore((s) => s.deleteOutdoor);
+  const selectedOutdoorId = usePlanStore((s) => s.selectedOutdoorId);
+  const selectOutdoor = usePlanStore((s) => s.selectOutdoor);
   // Fixtures can be placed, picked and moved while their layer is shown and unlocked.
   const fixturesEditable = layers.fixtures.visible && !layers.fixtures.locked;
   const furnitureEditable = layers.furniture.visible && !layers.furniture.locked;
+  const outdoorsEditable = layers.outdoors.visible && !layers.outdoors.locked;
   /** Whether a fixture of this kind can be picked and moved (its layer is shown and unlocked). */
   const canEditKind = (kind: FixtureKind) => {
     const layer = fixtureLayer(kind);
-    return layer === "furniture" ? furnitureEditable : layer === "walls" ? canEditWalls : fixturesEditable;
+    return layer === "furniture"
+      ? furnitureEditable
+      : layer === "walls"
+        ? canEditWalls
+        : layer === "outdoors"
+          ? outdoorsEditable
+          : fixturesEditable;
   };
   // The tool's own layer: furniture for Furniture; fixtures for Bath, Appliances and Counters.
   const placingCategory = toolCategory(tool);
   // The Wall tool set to columns places them like fixtures.
   const columnMode = tool === "wall" && wallPreset.build === "column";
   const toolLayer =
-    placingCategory === "furniture" ? "furniture" : placingCategory === "stair" ? "walls" : placingCategory || tool === "counter" ? "fixtures" : null;
+    placingCategory === "landscape" || tool === "patio" || tool === "path"
+      ? "outdoors"
+      : placingCategory === "furniture"
+        ? "furniture"
+        : placingCategory === "stair"
+          ? "walls"
+          : placingCategory || tool === "counter"
+            ? "fixtures"
+            : null;
   const toolEditable =
-    toolLayer === "furniture" ? furnitureEditable : toolLayer === "fixtures" ? fixturesEditable : toolLayer === "walls" ? canEditWalls : true;
+    toolLayer === "furniture"
+      ? furnitureEditable
+      : toolLayer === "fixtures"
+        ? fixturesEditable
+        : toolLayer === "walls"
+          ? canEditWalls
+          : toolLayer === "outdoors"
+            ? outdoorsEditable
+            : true;
+  // The Patio tool, and Landscape set to paths, draw an outline or a line, a click at a time.
+  const outdoorKindNow: OutdoorKind | null = tool === "patio" ? outdoorPreset.surface : tool === "path" ? "path" : null;
   // Placing a sink, range or dishwasher: an island takes one, rather than catching the click.
   const placingKindNow = placingCategory ? fixturePreset.kinds[placingCategory] : null;
   const intoIslands = placingKindNow !== null && !!fixtureType(placingKindNow).inCounter;
@@ -908,6 +974,11 @@ export default function PlanCanvas() {
       handled = nudgeFixtures(dx, dy);
       handled = nudgeOpenings(dx, dy) || handled;
       handled = nudgeWalls(dx, dy) || handled;
+      const o = selectedOutdoorNow();
+      if (o) {
+        updateOutdoor(o.id, { points: o.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) });
+        handled = true;
+      }
     });
     return handled;
   }
@@ -1044,6 +1115,172 @@ export default function PlanCanvas() {
   if (counterDraftKey !== draftKey) {
     setCounterDraftKey(draftKey);
     setCounterDraft(null);
+  }
+
+  // A patio, deck, porch or path being drawn: the points clicked so far, the snapped cursor, and
+  // a rectangle being dragged out. Switching tools (or what the tool draws) puts down what's been
+  // drawn, as Esc does; changing floors drops it.
+  const [outdoorDraft, setOutdoorDraft] = useState<Point[] | null>(null);
+  const outdoorActionsRef = useRef({
+    drafting: () => false as boolean,
+    finish: () => {},
+    carryOver: () => {},
+    back: () => {},
+  });
+  const [outdoorCursor, setOutdoorCursor] = useState<OutdoorSnap | null>(null);
+  const [outdoorRect, setOutdoorRect] = useState<{ start: Point; end: Point } | null>(null);
+  const outdoorKey = `${outdoorKindNow}:${activeFloor.id}`;
+  const [outdoorDraftKey, setOutdoorDraftKey] = useState(outdoorKey);
+  if (outdoorDraftKey !== outdoorKey) {
+    setOutdoorDraftKey(outdoorKey);
+    setOutdoorRect(null);
+    setOutdoorCursor(null);
+  }
+  // Runs before outdoorActionsRef is refreshed below, so it still holds the last render's
+  // actions: those know what the draft was being drawn as.
+  useEffect(() => {
+    outdoorActionsRef.current.carryOver();
+  }, [outdoorKey]);
+  const drawingOutdoor = outdoorKindNow !== null && outdoorsEditable && !spaceHeld;
+
+  /** Where a click for the patio or path being drawn lands (see snapOutdoorPoint). */
+  function outdoorSnapAt(pointer: Point, free: boolean, draft: Point[] | null): OutdoorSnap {
+    const last = draft?.[draft.length - 1];
+    const closable = outdoorKindNow !== null && isSurface(outdoorKindNow) && draft !== null && draft.length >= 3;
+    return snapOutdoorPoint(activeFloor, screenToWorld(pointer, zoom, pan), {
+      tolerance: snapTolerance,
+      grid: showGrid ? gridSize : null,
+      anchors: last ? [last] : [],
+      first: closable ? draft[0] : null,
+      free,
+    });
+  }
+
+  /** Puts down the one being drawn, if there's enough of it, and (unless told not to) selects it. */
+  function finishOutdoor(points: Point[], select = true) {
+    const kind = outdoorKindNow;
+    setOutdoorDraft(null);
+    if (!kind) return;
+    const surface = isSurface(kind);
+    const clean = cleanPoints(points, surface);
+    if (clean.length < (surface ? 3 : 2)) return;
+    const material = outdoorMaterial({ kind, material: outdoorPreset.materials[kind] });
+    const added = addOutdoor({ kind, points: clean, material, ...(surface ? {} : { width: outdoorPreset.pathWidthIn / 12 }) });
+    if (select) selectOutdoor(added.id);
+  }
+
+  /** A patio becomes a deck (say), keeping what it's made of if a deck can be. */
+  function setSurfaceKind(o: Outdoor, kind: (typeof SURFACE_KINDS)[number]) {
+    const state = usePlanStore.getState();
+    const material =
+      o.material && OUTDOOR_KINDS[kind].materials.includes(o.material)
+        ? o.material
+        : outdoorMaterial({ kind, material: state.outdoorPreset.materials[kind] });
+    updateOutdoor(o.id, { kind, material });
+    if (state.tool === "patio") setOutdoorPreset({ surface: kind });
+  }
+
+  /**
+   * P again. With a patio, deck or porch selected, it becomes the next kind; with the Patio tool
+   * out, the next one it draws. ⇧P goes back.
+   */
+  function cycleSurfaceKind(step: 1 | -1 = 1): boolean {
+    const state = usePlanStore.getState();
+    const n = SURFACE_KINDS.length;
+    const selected = selectedOutdoorNow();
+    if (selected && isSurface(selected.kind)) {
+      setSurfaceKind(selected, SURFACE_KINDS[(SURFACE_KINDS.indexOf(selected.kind) + step + n) % n]);
+      return true;
+    }
+    if (state.tool !== "patio") return false;
+    setOutdoorPreset({ surface: SURFACE_KINDS[(SURFACE_KINDS.indexOf(state.outdoorPreset.surface) + step + n) % n] });
+    return true;
+  }
+
+  /** L again: a tree, a shrub, then a path, and round. */
+  function cycleLandscape(step: 1 | -1 = 1) {
+    const state = usePlanStore.getState();
+    const current: string = state.tool === "path" ? "path" : state.fixturePreset.kinds.landscape;
+    const n = LANDSCAPE_ORDER.length;
+    const at = Math.max(0, LANDSCAPE_ORDER.findIndex((k) => k === current));
+    const next = LANDSCAPE_ORDER[(at + step + n) % n];
+    if (next === "path") {
+      setTool("path");
+      return;
+    }
+    if (state.tool !== "landscape") setTool("landscape");
+    setFixturePreset({ kind: next });
+  }
+
+  // Reshaping a patio or path by a corner, or moving the whole of it.
+  const outdoorEdit = useRef<{ id: string; index: number; closed: boolean; points: Point[] } | null>(null);
+  const outdoorMove = useRef<{ outdoor: Outdoor; origin: Point[] } | null>(null);
+  const [outdoorGesture, setOutdoorGesture] = useState(false);
+
+  function startOutdoorCorner(o: Outdoor, index: number, insert: boolean) {
+    beginBatch();
+    const points = [...o.points];
+    if (insert) {
+      const a = points[index - 1];
+      const b = points[index % points.length];
+      points.splice(index, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      updateOutdoor(o.id, { points });
+    }
+    outdoorEdit.current = { id: o.id, index, closed: isSurface(o.kind), points };
+    setOutdoorGesture(true);
+  }
+
+  function dragOutdoorCorner(pointer: Point, free: boolean) {
+    const edit = outdoorEdit.current;
+    if (!edit) return;
+    const { points, index, closed } = edit;
+    const n = points.length;
+    // Square up with the corners either side of it.
+    const anchors = [
+      closed ? points[(index - 1 + n) % n] : points[index - 1],
+      closed ? points[(index + 1) % n] : points[index + 1],
+    ].filter((p): p is Point => Boolean(p));
+    const snap = snapOutdoorPoint(activeFloor, screenToWorld(pointer, zoom, pan), {
+      tolerance: snapTolerance,
+      grid: showGrid ? gridSize : null,
+      anchors,
+      excludeId: edit.id,
+      free,
+    });
+    edit.points = points.map((p, i) => (i === index ? snap.point : p));
+    setDragGuides(snap.guides);
+    updateOutdoor(edit.id, { points: edit.points });
+  }
+
+  function endOutdoorCorner() {
+    const edit = outdoorEdit.current;
+    outdoorEdit.current = null;
+    setOutdoorGesture(false);
+    setDragGuides([]);
+    if (!edit) return;
+    // A corner dropped onto its neighbour merges with it.
+    const clean = cleanPoints(edit.points, edit.closed);
+    if (clean.length !== edit.points.length && clean.length >= (edit.closed ? 3 : 2)) updateOutdoor(edit.id, { points: clean });
+    endBatch();
+  }
+
+  function startOutdoorMove(o: Outdoor) {
+    beginBatch();
+    outdoorMove.current = { outdoor: o, origin: o.points };
+    setOutdoorGesture(true);
+  }
+
+  function dragOutdoor(delta: Point, free: boolean) {
+    const move = outdoorMove.current;
+    if (!move) return;
+    const d = snapOutdoorMove(activeFloor, move.outdoor, move.origin, delta, snapTolerance, free);
+    updateOutdoor(move.outdoor.id, { points: move.origin.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) });
+  }
+
+  function endOutdoorMove() {
+    if (outdoorMove.current) endBatch();
+    outdoorMove.current = null;
+    setOutdoorGesture(false);
   }
 
   /**
@@ -1200,7 +1437,10 @@ export default function PlanCanvas() {
   const zoomActionsRef = useRef({ zoomBy, resetZoom, fitToPlan });
   const cycleRef = useRef(cycleOpeningType);
   const widthCycleRef = useRef(cycleOpeningWidth);
+
   const fixtureActionsRef = useRef({
+    surface: cycleSurfaceKind,
+    landscape: cycleLandscape,
     cycle: cycleFixtureKind,
     size: cycleFixtureSize,
     rotate: rotateFixture,
@@ -1214,7 +1454,24 @@ export default function PlanCanvas() {
     zoomActionsRef.current = { zoomBy, resetZoom, fitToPlan };
     cycleRef.current = cycleOpeningType;
     widthCycleRef.current = cycleOpeningWidth;
+    outdoorActionsRef.current = {
+      drafting: () => outdoorDraft !== null,
+      finish: () => {
+        if (outdoorDraft) finishOutdoor(outdoorDraft);
+      },
+      // Put down as it is, without selecting it (Esc, or another tool): on a different floor
+      // now, it's dropped.
+      carryOver: () => {
+        if (!outdoorDraft) return;
+        if (usePlanStore.getState().activeFloorId === activeFloor.id) finishOutdoor(outdoorDraft, false);
+        else setOutdoorDraft(null);
+      },
+      // Takes back the last point; the only one, and the drawing's dropped.
+      back: () => setOutdoorDraft((d) => (d && d.length > 1 ? d.slice(0, -1) : null)),
+    };
     fixtureActionsRef.current = {
+      surface: cycleSurfaceKind,
+      landscape: cycleLandscape,
       cycle: cycleFixtureKind,
       size: cycleFixtureSize,
       rotate: rotateFixture,
@@ -1246,6 +1503,8 @@ export default function PlanCanvas() {
       f: "furniture",
       c: "counter",
       t: "stair",
+      p: "patio",
+      l: "landscape",
     };
 
     function onKeyDown(e: KeyboardEvent) {
@@ -1333,9 +1592,22 @@ export default function PlanCanvas() {
         return;
       }
 
+      if (e.key === "Enter" && !mod && outdoorActionsRef.current.drafting()) {
+        e.preventDefault();
+        outdoorActionsRef.current.finish();
+        return;
+      }
+      if ((e.key === "Backspace" || e.key === "Delete") && outdoorActionsRef.current.drafting()) {
+        e.preventDefault();
+        outdoorActionsRef.current.back();
+        return;
+      }
+
       if (e.key === "Escape") {
         endChain();
         setCounterDraft(null);
+        outdoorActionsRef.current.carryOver();
+        setOutdoorRect(null);
         selectWall(null);
       } else if (e.key === "Delete" || e.key === "Backspace" || (key === "x" && !mod && !e.altKey && !e.shiftKey)) {
         // X too, so deleting stays under the left hand (⌘X is left alone).
@@ -1355,6 +1627,9 @@ export default function PlanCanvas() {
         } else if (usePlanStore.getState().selectedCounterId) {
           e.preventDefault();
           usePlanStore.getState().deleteCounter(usePlanStore.getState().selectedCounterId!);
+        } else if (usePlanStore.getState().selectedOutdoorId) {
+          e.preventDefault();
+          usePlanStore.getState().deleteOutdoor(usePlanStore.getState().selectedOutdoorId!);
         }
       } else if (e.shiftKey && !mod && (key === "h" || key === "v") && selectedOpeningId) {
         // Flip horizontally / vertically, as in Figma. Mapped through the wall's direction so it
@@ -1400,8 +1675,21 @@ export default function PlanCanvas() {
             return;
           }
           // B, A or F again, or with one of its kind selected, steps through that set's types.
+          // P again steps what the Patio tool draws; with a patio selected, it changes that one.
+          if (shortcutTool === "patio") {
+            const o = selectedOutdoorNow();
+            if (current === "patio" || (o && isSurface(o.kind))) {
+              if (!e.repeat) fixtureActionsRef.current.surface(step);
+              return;
+            }
+          }
           const category = KEY_TOOLS[key as keyof typeof KEY_TOOLS];
           const picked = selectedFixtureNow();
+          // L again: tree, shrub, path (with a tree or shrub selected, it switches that one).
+          if (shortcutTool === "landscape" && (current === "landscape" || current === "path") && !(picked && isPlant(picked.kind))) {
+            if (!e.repeat) fixtureActionsRef.current.landscape(step);
+            return;
+          }
           if (category && (current === category || (picked && fixtureType(picked.kind).category === category))) {
             if (!e.repeat) fixtureActionsRef.current.cycle(category, step);
             return;
@@ -1581,6 +1869,24 @@ export default function PlanCanvas() {
       return;
     }
 
+    // With the Patio tool, a drag draws a rectangle (unless an outline's already under way).
+    if (drawingOutdoor && tool === "patio" && down && !outdoorDraft && e.evt.buttons & 1) {
+      if (outdoorRect || distance(pointer, down.pos) > PAN_DRAG_THRESHOLD_PX) {
+        draggedRef.current = true;
+        const free = snapOff(e.evt);
+        const start = outdoorRect?.start ?? outdoorSnapAt(down.pos, free, null).point;
+        const end = snapOutdoorPoint(activeFloor, screenToWorld(pointer, zoom, pan), {
+          tolerance: snapTolerance,
+          grid: showGrid ? gridSize : null,
+          anchors: [start],
+          free,
+        });
+        setOutdoorRect({ start, end: end.point });
+        setOutdoorCursor(end);
+        return;
+      }
+    }
+
     // A left-button drag starting on empty canvas becomes a pan once it
     // moves far enough to not just be click jitter.
     if (down?.targetIsEmpty && e.evt.buttons & 1) {
@@ -1596,6 +1902,7 @@ export default function PlanCanvas() {
     }
 
     lastPointerRef.current = pointer;
+    if (drawingOutdoor) setOutdoorCursor(outdoorSnapAt(pointer, snapOff(e.evt), outdoorDraft));
     if (drawingTool && !canEditWalls) return;
     if (tool === "wall" && !columnMode) setHoverTarget(snapAt(pointer, chainStart, e.evt.shiftKey));
     if (tool === "door" || tool === "window" || tool === "counter" || placingCategory || tool === "wall") {
@@ -1619,6 +1926,18 @@ export default function PlanCanvas() {
     const down = mouseDownRef.current;
     const stage = e.target.getStage();
     const pointer = stage ? getPointer(stage) : null;
+
+    // A rectangle dragged out with the Patio tool.
+    if (outdoorRect) {
+      const { start, end } = outdoorRect;
+      setOutdoorRect(null);
+      mouseDownRef.current = null;
+      draggedRef.current = false;
+      if (Math.abs(end.x - start.x) >= 0.5 && Math.abs(end.y - start.y) >= 0.5) {
+        finishOutdoor(rectCorners({ start, end }));
+      }
+      return;
+    }
 
     if (tool === "multiselect" && !wasPanning && down && pointer && canEditWalls) {
       if (marquee) {
@@ -1664,6 +1983,20 @@ export default function PlanCanvas() {
             } else if (placed) {
               setChainStart({ point: end.point, nodeId: placed.endNodeId, wallId: null });
             }
+          }
+        }
+      } else if (outdoorKindNow) {
+        // Each click puts down a corner (a point, on a path). Back on the first corner, or on
+        // the last point again (a double-click), finishes it.
+        if (drawingOutdoor) {
+          const snap = outdoorSnapAt(pointer, snapOff(e.evt), outdoorDraft);
+          if (!outdoorDraft) {
+            selectOutdoor(null);
+            setOutdoorDraft([snap.point]);
+          } else if (snap.closes || distance(snap.point, outdoorDraft[outdoorDraft.length - 1]) < 1e-3) {
+            finishOutdoor(outdoorDraft);
+          } else {
+            setOutdoorDraft([...outdoorDraft, snap.point]);
           }
         }
       } else if (tool === "door" || tool === "window") {
@@ -1867,7 +2200,62 @@ export default function PlanCanvas() {
   const liveIssues = (floor: typeof activeFloor) => checkFloor(floor, floorBelow).filter((i) => !ignoredIssues.includes(i.id));
 
   const selectedOpening = activeFloor.openings.find((o) => o.id === selectedOpeningId);
-  const hint = contextualHint({
+  const selectedOutdoor = activeFloor.outdoors?.find((o) => o.id === selectedOutdoorId) ?? null;
+  const outdoorHint = (() => {
+    if (toolLayer === "outdoors" && !outdoorsEditable) return "Outdoors is locked or hidden · Turn it back on under View → Layers";
+    if (tool === "patio") {
+      const i = SURFACE_KINDS.indexOf(outdoorPreset.surface);
+      const name = OUTDOOR_KINDS[outdoorPreset.surface].label.toLowerCase();
+      const next = OUTDOOR_KINDS[SURFACE_KINDS[(i + 1) % SURFACE_KINDS.length]].label.toLowerCase();
+      if (outdoorRect) return "Let go to finish · It catches on the house's corners and walls, ⌘ for free";
+      if (outdoorDraft)
+        return outdoorDraft.length >= 3
+          ? "Click the next corner · Click the first corner (or press Enter) to finish · ⌫ takes back a corner, Esc to stop"
+          : "Click the next corner · It squares up with the last one · ⌫ takes back a corner, Esc to stop";
+      if (selectedOutdoor) return "P for the next type · Drag a corner to reshape it · Click or drag elsewhere to draw another";
+      return `Drag out a ${name}, or click its first corner · Catches on the house's walls and corners, ⌘ for free · P for a ${next}`;
+    }
+    if (tool === "path") {
+      if (outdoorDraft) return "Click at the next bend · Click the last point again (or press Enter) to finish · ⌫ takes one back, Esc to stop";
+      if (selectedOutdoor) return "Drag a point to reshape it · Click elsewhere to start another path · L for a tree";
+      return `Click to start a ${formatFeetInches(outdoorPreset.pathWidthIn / 12)} path, along its middle · L for a tree`;
+    }
+    if (tool === "landscape" && !selectedFixture) {
+      const kind = fixturePreset.kinds.landscape;
+      return `Click to add a ${fixtureSizeLabel(kind, presetFixtureSize(fixturePreset, kind))} ${fixtureType(kind).label.toLowerCase()} · Tab for the next size · L for ${
+        kind === "tree" ? "a shrub" : "a path"
+      }`;
+    }
+    if (tool === "select" && selectedOutdoor)
+      return `${isSurface(selectedOutdoor.kind) ? "P for the next type · " : ""}Drag to move it, a corner to reshape it · Double-click a corner to take it out · X removes`;
+    return null;
+  })();
+  const outdoorMenuTarget = (() => {
+    if (!selectedOutdoor || outdoorGesture || outdoorDraft || !(tool === "select" || tool === "patio" || tool === "path")) return null;
+    const pts = outdoorPolygons(selectedOutdoor)
+      .flat()
+      .map((p) => worldToScreen(p, zoom, pan));
+    if (pts.length === 0) return null;
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const box = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+    const mid = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 };
+    // Off the side away from the house, so the menu doesn't cover it.
+    const corners = Object.values(activeFloor.nodes).map((n) => worldToScreen(n.point, zoom, pan));
+    const house = corners.length
+      ? {
+          x: (Math.min(...corners.map((c) => c.x)) + Math.max(...corners.map((c) => c.x))) / 2,
+          y: (Math.min(...corners.map((c) => c.y)) + Math.max(...corners.map((c) => c.y))) / 2,
+        }
+      : { x: mid.x, y: mid.y - 1 };
+    const dx = mid.x - house.x;
+    const dy = mid.y - house.y;
+    const facing = Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx) || 1, y: 0 } : { x: 0, y: Math.sign(dy) || 1 };
+    const anchor =
+      facing.x !== 0 ? { x: facing.x > 0 ? box.x1 : box.x0, y: mid.y } : { x: mid.x, y: facing.y > 0 ? box.y1 : box.y0 };
+    return { outdoor: selectedOutdoor, anchor, facing };
+  })();
+  const hint = outdoorHint ?? contextualHint({
     tool,
     drafting,
     selectedWall: Boolean(visibleSelectedWallId),
@@ -2070,6 +2458,25 @@ export default function PlanCanvas() {
           onDelete={() => deleteCounter(counterMenuTarget.counter.id)}
         />
       )}
+      {outdoorMenuTarget && (
+        <OutdoorMenu
+          key={outdoorMenuTarget.outdoor.id}
+          outdoor={outdoorMenuTarget.outdoor}
+          anchor={outdoorMenuTarget.anchor}
+          facing={outdoorMenuTarget.facing}
+          container={size}
+          onKind={(kind) => setSurfaceKind(outdoorMenuTarget.outdoor, kind)}
+          onMaterial={(material) => {
+            updateOutdoor(outdoorMenuTarget.outdoor.id, { material });
+            setOutdoorPreset({ material: [outdoorMenuTarget.outdoor.kind, material] });
+          }}
+          onWidth={(width) => {
+            updateOutdoor(outdoorMenuTarget.outdoor.id, { width });
+            setOutdoorPreset({ pathWidthIn: Math.round(width * 12) });
+          }}
+          onDelete={() => deleteOutdoor(outdoorMenuTarget.outdoor.id)}
+        />
+      )}
       {roomMenuTarget && (
         <RoomMenu
           key={roomMenuTarget.room.id}
@@ -2117,6 +2524,19 @@ export default function PlanCanvas() {
           <Layer listening={false}>
             {sunOn && <SunShadow floor={activeFloor} zoom={zoom} pan={pan} />}
             {showFloorBelow && floorBelow && <WallLayer floor={floorBelow} zoom={zoom} pan={pan} ghost />}
+            {/* Outside, at grade: paths, patios, decks and porches, then trees and shrubs. */}
+            {layers.outdoors.visible && (
+              <>
+                <OutdoorDrawings floor={activeFloor} zoom={zoom} pan={pan} font={font} selectedId={selectedOutdoorId} />
+                <FixtureDrawings
+                  floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => fixtureLayer(f.kind) === "outdoors") }}
+                  zoom={zoom}
+                  pan={pan}
+                  font={font}
+                  selectedIds={fixtureIds}
+                />
+              </>
+            )}
             {layers.floors.visible && <FloorLayer floor={activeFloor} zoom={zoom} pan={pan} />}
             <RoomHighlight floor={activeFloor} zoom={zoom} pan={pan} roomId={visibleSelectedRoomId} />
             {/* Stairs up from the floor below arrive here: each shown in its opening, as the way down. */}
@@ -2203,6 +2623,17 @@ export default function PlanCanvas() {
 
           {/* Interaction: hit areas and handles for walls (and, beneath them, dimensions to click). */}
           <Layer>
+            {outdoorsEditable && tool === "select" && (
+              <OutdoorHits
+                floor={activeFloor}
+                zoom={zoom}
+                pan={pan}
+                onSelect={selectOutdoor}
+                onMoveStart={startOutdoorMove}
+                onMove={dragOutdoor}
+                onMoveEnd={endOutdoorMove}
+              />
+            )}
             {showDimensions && !layers.dimensions.locked && canEditWalls && tool === "select" && !editingRun && (
               <DimensionHits
                 runs={dimensionRuns(activeFloor, zoom, pan)}
@@ -2351,7 +2782,7 @@ export default function PlanCanvas() {
               <CounterHits floor={activeFloor} zoom={zoom} pan={pan} onSelect={selectCounter} />
             )}
 
-            {tool !== "wall" && tool !== "multiselect" && !drawingRuns && (
+            {tool !== "wall" && tool !== "multiselect" && !drawingRuns && !drawingOutdoor && (
               <FixtureHits
                 floor={{
                   ...activeFloor,
@@ -2409,6 +2840,19 @@ export default function PlanCanvas() {
                   counterEndDrag.current = null;
                   setCounterEndPointer(null);
                 }}
+              />
+            )}
+
+            {/* A selected patio's or path's corners, to reshape it. */}
+            {selectedOutdoor && outdoorsEditable && (tool === "select" || tool === "patio" || tool === "path") && !outdoorDraft && (
+              <OutdoorHandles
+                outdoor={selectedOutdoor}
+                zoom={zoom}
+                pan={pan}
+                onStart={(index, insert) => startOutdoorCorner(selectedOutdoor, index, insert)}
+                onDrag={dragOutdoorCorner}
+                onEnd={endOutdoorCorner}
+                onRemove={(index) => updateOutdoor(selectedOutdoor.id, { points: selectedOutdoor.points.filter((_, i) => i !== index) })}
               />
             )}
 
@@ -2472,6 +2916,30 @@ export default function PlanCanvas() {
 
             {fixtureGhost && (
               <FixtureGhost fixture={fixtureGhost.fixture} zoom={zoom} pan={pan} floating={fixtureGhost.floating} font={font} />
+            )}
+
+            {drawingOutdoor && outdoorKindNow && (outdoorDraft || outdoorRect || outdoorCursor) && (
+              <Group>
+                <SmartGuides guides={outdoorCursor?.guides ?? []} zoom={zoom} pan={pan} />
+                <OutdoorDraft
+                  floor={activeFloor}
+                  kind={outdoorKindNow}
+                  material={outdoorMaterial({ kind: outdoorKindNow, material: outdoorPreset.materials[outdoorKindNow] })}
+                  width={outdoorPreset.pathWidthIn / 12}
+                  points={outdoorRect ? rectCorners(outdoorRect) : (outdoorDraft ?? [])}
+                  cursor={outdoorRect ? null : (outdoorCursor?.point ?? null)}
+                  closes={!outdoorRect && Boolean(outdoorCursor?.closes)}
+                  zoom={zoom}
+                  pan={pan}
+                  font={font}
+                />
+                {outdoorRect && (
+                  <OutdoorSides outdoor={{ id: "rect", kind: outdoorKindNow, points: rectCorners(outdoorRect) }} zoom={zoom} pan={pan} font={font} />
+                )}
+              </Group>
+            )}
+            {selectedOutdoor && !outdoorDraft && (tool === "select" || tool === "patio" || tool === "path") && (
+              <OutdoorSides outdoor={selectedOutdoor} zoom={zoom} pan={pan} font={font} />
             )}
 
             {drawingRuns && (counterDraftRun || counterStartMark) && (

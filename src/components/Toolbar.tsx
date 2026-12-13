@@ -30,6 +30,7 @@ import {
   WallIcon,
   FixtureIcon,
   FurnitureIcon,
+  LandscapeIcon,
 } from "./ui/Icons";
 import { FLOATING_SURFACE, IconButton, POPOVER_SURFACE, SwitchRow, Tooltip } from "./ui/primitives";
 import IssuesHub from "./IssuesHub";
@@ -168,6 +169,7 @@ const LAYER_ICONS: Record<LayerId, React.ReactNode> = {
   walls: <WallIcon size={18} />,
   fixtures: <FixtureIcon size={18} />,
   furniture: <FurnitureIcon size={18} />,
+  outdoors: <LandscapeIcon size={18} />,
   floors: <FloorIcon size={18} />,
   rooms: <RoomLabelIcon size={18} />,
   dimensions: <DimensionIcon size={18} />,

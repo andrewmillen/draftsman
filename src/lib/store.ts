@@ -1,6 +1,24 @@
 import { nanoid } from "nanoid";
 import { create, type StateCreator, type StoreApi } from "zustand";
-import type { Counter, CounterKind, DoorStyle, Fixture, FixtureKind, Floor, FloorFinish, Opening, Point, Tool, WallBuild, WallType, WindowStyle } from "./types";
+import type {
+  Counter,
+  CounterKind,
+  DoorStyle,
+  Fixture,
+  FixtureKind,
+  Floor,
+  FloorFinish,
+  Opening,
+  Outdoor,
+  OutdoorKind,
+  OutdoorMaterial,
+  Point,
+  Tool,
+  WallBuild,
+  WallType,
+  WindowStyle,
+} from "./types";
+import { DEFAULT_PATH_WIDTH_IN, OUTDOOR_KINDS, PATH_WIDTHS_IN, SURFACE_KINDS, type SurfaceKind } from "./outdoors";
 import { DEFAULT_LAYERS, type LayerId, type LayerState } from "./layers";
 import type { SnapTarget } from "./geometry";
 import {
@@ -120,6 +138,8 @@ export type PlanState = {
   selectedRoomId: string | null;
   selectedFixtureId: string | null;
   selectedCounterId: string | null;
+  /** A patio, deck, porch or path. */
+  selectedOutdoorId: string | null;
   /** What's picked with the Multi-select tool. */
   multiSelection: MultiSelection;
   /** The kind of door and window the Door and Window tools place next. */
@@ -130,6 +150,8 @@ export type PlanState = {
   counterPreset: CounterPreset;
   /** What the Wall tool draws next: a wall of some build, or a column. */
   wallPreset: WallPreset;
+  /** What the Patio tool draws next, what each kind is made of, and how wide a path is. */
+  outdoorPreset: OutdoorPreset;
   /** A plan was just opened without a saved view: frame it once the canvas knows its size. */
   fitPending: boolean;
 
@@ -211,6 +233,9 @@ export type PlanState = {
   addCounter: (input: Omit<Counter, "id">) => Counter;
   updateCounter: (id: string, patch: Partial<Omit<Counter, "id">>) => void;
   deleteCounter: (id: string) => void;
+  addOutdoor: (input: Omit<Outdoor, "id">) => Outdoor;
+  updateOutdoor: (id: string, patch: Partial<Omit<Outdoor, "id">>) => void;
+  deleteOutdoor: (id: string) => void;
 
   // Site
   /** Turns the north arrow (degrees clockwise from up). An undoable plan change. */
@@ -228,6 +253,7 @@ export type PlanState = {
   selectRoom: (id: string | null) => void;
   selectFixture: (id: string | null) => void;
   selectCounter: (id: string | null) => void;
+  selectOutdoor: (id: string | null) => void;
   setMultiSelection: (selection: MultiSelection) => void;
   /** Deletes everything in the multi-selection, as one undo step. */
   deleteSelection: () => void;
@@ -246,6 +272,7 @@ export type PlanState = {
   setFixturePreset: (patch: { kind?: FixtureKind; size?: FixtureSize; rotation?: number }) => void;
   setWallPreset: (patch: { build?: WallBuild | "column"; thicknessIn?: number; column?: FixtureKind }) => void;
   setCounterPreset: (patch: Partial<CounterPreset>) => void;
+  setOutdoorPreset: (patch: { surface?: SurfaceKind; material?: [OutdoorKind, OutdoorMaterial]; pathWidthIn?: number }) => void;
   toggleNorthArrow: () => void;
   toggleSun: () => void;
   setSite: (site: Site) => void;
@@ -269,6 +296,7 @@ export type PersistedPlan = Pick<
   | "fixturePreset"
   | "counterPreset"
   | "wallPreset"
+  | "outdoorPreset"
   | "showNorthArrow"
   | "site"
   | "sunStudy"
@@ -299,6 +327,13 @@ export type FixturePatch = Partial<Omit<Fixture, "id">>;
 /** The Counter tool's types: runs of base or upper cabinets drawn along walls, or an island. */
 export type CounterPreset = { kind: CounterKind | "island" };
 const DEFAULT_COUNTER_PRESET: CounterPreset = { kind: "base" };
+
+export type OutdoorPreset = {
+  surface: SurfaceKind;
+  materials: Partial<Record<OutdoorKind, OutdoorMaterial>>;
+  pathWidthIn: number;
+};
+const DEFAULT_OUTDOOR_PRESET: OutdoorPreset = { surface: "patio", materials: {}, pathWidthIn: DEFAULT_PATH_WIDTH_IN };
 
 export type FixturePreset = {
   /** What each tool places next. */
@@ -346,7 +381,9 @@ export function presetWallThicknessIn(preset: WallPreset, build: WallBuild): num
 
 /** The tool that places a category of fixture, and the other way round. */
 export function toolCategory(tool: Tool): PlacingCategory | null {
-  return tool === "bath" || tool === "appliance" || tool === "fireplace" || tool === "furniture" || tool === "stair" ? tool : null;
+  return tool === "bath" || tool === "appliance" || tool === "fireplace" || tool === "furniture" || tool === "stair" || tool === "landscape"
+    ? tool
+    : null;
 }
 
 /**
@@ -379,6 +416,7 @@ const NO_SELECTION = {
   selectedRoomId: null,
   selectedFixtureId: null,
   selectedCounterId: null,
+  selectedOutdoorId: null,
   multiSelection: EMPTY_SELECTION,
 } as const;
 
@@ -388,7 +426,7 @@ function validSelection(
   activeFloorId: string,
   selection: Pick<
     PlanState,
-    "selectedWallId" | "selectedOpeningId" | "selectedRoomId" | "selectedFixtureId" | "selectedCounterId" | "multiSelection"
+    "selectedWallId" | "selectedOpeningId" | "selectedRoomId" | "selectedFixtureId" | "selectedCounterId" | "selectedOutdoorId" | "multiSelection"
   >
 ) {
   const floor = floors.find((f) => f.id === activeFloorId);
@@ -398,6 +436,7 @@ function validSelection(
     selectedRoomId: r,
     selectedFixtureId: x,
     selectedCounterId: c,
+    selectedOutdoorId: od,
     multiSelection: m,
   } = selection;
   const counters = new Set(floor?.counters.map((i) => i.id));
@@ -410,6 +449,7 @@ function validSelection(
     selectedRoomId: r && floor?.rooms.some((i) => i.id === r) ? r : null,
     selectedFixtureId: x && fixtures.has(x) ? x : null,
     selectedCounterId: c && counters.has(c) ? c : null,
+    selectedOutdoorId: od && floor?.outdoors?.some((o) => o.id === od) ? od : null,
     multiSelection:
       m.walls.length + m.openings.length + m.fixtures.length + m.counters.length === 0
         ? m
@@ -859,6 +899,37 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         selectedCounterId: state.selectedCounterId === id ? null : state.selectedCounterId,
       })),
 
+    addOutdoor: (input) => {
+      const outdoor: Outdoor = { id: nanoid(), ...input };
+      set((state) =>
+        commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, outdoors: [...(f.outdoors ?? []), outdoor] }))
+        )
+      );
+      return outdoor;
+    },
+
+    updateOutdoor: (id, patch) =>
+      set((state) =>
+        commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({
+            ...f,
+            outdoors: (f.outdoors ?? []).map((o) => (o.id === id ? { ...o, ...patch } : o)),
+          }))
+        )
+      ),
+
+    deleteOutdoor: (id) =>
+      set((state) => ({
+        ...commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, outdoors: (f.outdoors ?? []).filter((o) => o.id !== id) }))
+        ),
+        selectedOutdoorId: state.selectedOutdoorId === id ? null : state.selectedOutdoorId,
+      })),
+
     setNorthAngle: (degrees) =>
       set((state) => {
         const northAngle = normalizeDegrees(degrees);
@@ -898,6 +969,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
     selectRoom: (id) => set({ ...NO_SELECTION, selectedRoomId: id }),
     selectFixture: (id) => set({ ...NO_SELECTION, selectedFixtureId: id }),
     selectCounter: (id) => set({ ...NO_SELECTION, selectedCounterId: id }),
+    selectOutdoor: (id) => set({ ...NO_SELECTION, selectedOutdoorId: id }),
     setMultiSelection: (selection) => set({ ...NO_SELECTION, multiSelection: selection }),
 
     deleteSelection: () =>
@@ -928,6 +1000,8 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         // Likewise a fixture, when fixtures are locked or hidden.
         if (id === "fixtures" && (layers.fixtures.locked || !layers.fixtures.visible)) return { layers, selectedFixtureId: null, selectedCounterId: null };
         if (id === "furniture" && (layers.furniture.locked || !layers.furniture.visible)) return { layers, selectedFixtureId: null };
+        if (id === "outdoors" && (layers.outdoors.locked || !layers.outdoors.visible))
+          return { layers, selectedFixtureId: null, selectedOutdoorId: null };
         // And a room being named, when room labels are hidden or locked.
         if (id === "rooms" && (layers.rooms.locked || !layers.rooms.visible)) return { layers, selectedRoomId: null };
         return { layers };
@@ -950,6 +1024,14 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         return { fixturePreset: next };
       }),
     setCounterPreset: (patch) => set((state) => ({ counterPreset: { ...state.counterPreset, ...patch } })),
+    setOutdoorPreset: ({ surface, material, pathWidthIn }) =>
+      set((state) => {
+        const next = { ...state.outdoorPreset, materials: { ...state.outdoorPreset.materials } };
+        if (surface) next.surface = surface;
+        if (material && OUTDOOR_KINDS[material[0]].materials.includes(material[1])) next.materials[material[0]] = material[1];
+        if (pathWidthIn !== undefined) next.pathWidthIn = pathWidthIn;
+        return { outdoorPreset: next };
+      }),
     setWallPreset: ({ build, thicknessIn, column }) =>
       set((state) => {
         const next = { ...state.wallPreset, thicknessIn: { ...state.wallPreset.thicknessIn } };
@@ -1023,6 +1105,7 @@ export function blankPlan(): PersistedPlan {
     openingPresets: DEFAULT_PRESETS,
     fixturePreset: DEFAULT_FIXTURE_PRESET,
     counterPreset: DEFAULT_COUNTER_PRESET,
+    outdoorPreset: DEFAULT_OUTDOOR_PRESET,
     wallPreset: DEFAULT_WALL_PRESET,
     showNorthArrow: true,
     site: null,
@@ -1048,6 +1131,7 @@ export function toPersisted(state: PlanState): PersistedPlan {
     fixturePreset: state.fixturePreset,
     counterPreset: state.counterPreset,
     wallPreset: state.wallPreset,
+    outdoorPreset: state.outdoorPreset,
     showNorthArrow: state.showNorthArrow,
     site: state.site,
     sunStudy: state.sunStudy,
@@ -1081,6 +1165,9 @@ export function restorePlan(persisted: unknown): PersistedPlan {
       openings: Array.isArray(f.openings) ? f.openings : [],
       fixtures: Array.isArray(f.fixtures) ? f.fixtures : [],
       counters: Array.isArray(f.counters) ? f.counters : [],
+      outdoors: Array.isArray(f.outdoors)
+        ? f.outdoors.filter((o) => o && o.kind in OUTDOOR_KINDS && Array.isArray(o.points) && o.points.length >= (o.kind === "path" ? 2 : 3))
+        : [],
     }))
     .map(weldFloor)
     // Rooms are worked out afresh, so plans saved before a fix to finding them get it too
@@ -1134,6 +1221,16 @@ export function restorePlan(persisted: unknown): PersistedPlan {
         : {},
     column: COLUMN_KINDS.includes(savedWall?.column as FixtureKind) ? savedWall!.column : "post",
   };
+  const savedOutdoor = saved.outdoorPreset;
+  const outdoorPreset: OutdoorPreset = {
+    surface: SURFACE_KINDS.includes(savedOutdoor?.surface as SurfaceKind) ? savedOutdoor!.surface : "patio",
+    materials: Object.fromEntries(
+      Object.entries(savedOutdoor?.materials ?? {}).filter(
+        ([k, m]) => k in OUTDOOR_KINDS && OUTDOOR_KINDS[k as OutdoorKind].materials.includes(m as OutdoorMaterial)
+      )
+    ),
+    pathWidthIn: PATH_WIDTHS_IN.includes(savedOutdoor?.pathWidthIn as number) ? savedOutdoor!.pathWidthIn : DEFAULT_PATH_WIDTH_IN,
+  };
   const ignoredIssues = Array.isArray(saved.ignoredIssues) ? saved.ignoredIssues.filter((x) => typeof x === "string") : [];
   const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
   const zoom = typeof saved.zoom === "number" && Number.isFinite(saved.zoom) ? saved.zoom : blank.zoom;
@@ -1150,6 +1247,7 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     fixturePreset,
     counterPreset,
     wallPreset,
+    outdoorPreset,
     showNorthArrow: bool(saved.showNorthArrow, true),
     site: readSite(saved.site),
     sunStudy: {

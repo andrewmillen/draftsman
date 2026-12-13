@@ -19,6 +19,7 @@ import {
   fixtureNoun,
   fixtureOutline,
   fixturePieces,
+  isPlant,
   lLeg,
   fixturePoint,
   fixtureType,
@@ -1196,7 +1197,9 @@ function stairChecks(floor: Floor, geos: OpeningGeo[], below: Floor | null): Iss
  * Everything worth flagging on a floor: what won't work first, then what's worth a look. `below`
  * is the floor under it, whose stairs come up through this one.
  */
-export function checkFloor(floor: Floor, below: Floor | null = null): Issue[] {
+export function checkFloor(plan: Floor, below: Floor | null = null): Issue[] {
+  // Trees and shrubs are outside, drawn as how far they'll spread: they don't get in the way.
+  const floor = plan.fixtures.some((f) => isPlant(f.kind)) ? { ...plan, fixtures: plan.fixtures.filter((f) => !isPlant(f.kind)) } : plan;
   const geos = floor.openings.map((o) => openingGeo(floor, o)).filter(Boolean) as OpeningGeo[];
   const all = [
     ...pocketChecks(floor, geos),

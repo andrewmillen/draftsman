@@ -12,6 +12,7 @@ import {
   POCHE,
   drawInkLine,
   hatchPolygons,
+  seededRandom,
   stipplePolygons,
 } from "@/lib/drafting";
 import type { Fixture, Floor, Point } from "@/lib/types";
@@ -606,6 +607,46 @@ export function drawFixture(
       box(cu - seat / 2, front - 7 * IN, cu + seat / 2, front - 7 * IN + seat, "chair", { width: fine, color: light });
       line([cu - seat / 2 + 1.5 * IN, front - 7 * IN + seat - 2 * IN], [cu + seat / 2 - 1.5 * IN, front - 7 * IN + seat - 2 * IN], light, fine, "rail");
       path([[-W, -D], [W, -D], [W, front], [-W + leg, front], [-W + leg, D], [-W, D]], ink, heavy, PAPER);
+      break;
+    }
+    case "tree":
+    case "shrub": {
+      // From above: the canopy's scalloped edge, as a landscape drawing shows it.
+      const tree = f.kind === "tree";
+      const R = Math.min(W, D);
+      const around = Math.PI * 2 * R;
+      const lobes = Math.round(Math.max(tree ? 9 : 8, Math.min(tree ? 18 : 16, around / (tree ? 2.6 : 0.9))));
+      const rand = seededRandom(f.id);
+      const bumps = Array.from({ length: lobes }, () => 0.85 + rand() * 0.3);
+      const scallop = (radius: number, depth: number, lobesN = lobes): Local[] =>
+        Array.from({ length: lobesN * 8 }, (_, i) => {
+          const t = (i / (lobesN * 8)) * Math.PI * 2;
+          const lobe = Math.floor(i / 8);
+          const k = Math.abs(Math.sin(((i % 8) / 8) * Math.PI));
+          const r = radius * (1 - depth + depth * k * (bumps[lobe % bumps.length] ?? 1));
+          return [Math.cos(t) * r, Math.sin(t) * r];
+        });
+      ctx.save();
+      ctx.globalAlpha *= tree ? 0.55 : 0.8;
+      path(scallop(R, tree ? 0.1 : 0.14), "rgba(0,0,0,0)", 1, PAPER);
+      ctx.restore();
+      path(scallop(R, tree ? 0.1 : 0.14), light, heavy * 0.9);
+      if (tree) {
+        // The trunk, and its main limbs reaching out under the leaves.
+        const trunk = Math.max(3 * IN, R * 0.06);
+        path(ellipse(0, 0, trunk, trunk, 18), light, fine, PAPER);
+        const limbs = 5 + Math.floor(rand() * 3);
+        for (let i = 0; i < limbs; i++) {
+          const t = (i / limbs) * Math.PI * 2 + rand() * 0.6;
+          const reach = R * (0.45 + rand() * 0.2);
+          line([Math.cos(t) * trunk, Math.sin(t) * trunk], [Math.cos(t) * reach, Math.sin(t) * reach], light, fine * 0.8, `limb${i}`, 0.7);
+        }
+      } else {
+        ctx.save();
+        ctx.globalAlpha *= 0.55;
+        path(scallop(R * 0.55, 0.18, Math.max(5, Math.round(lobes * 0.6))), light, fine * 0.8);
+        ctx.restore();
+      }
       break;
     }
     case "bookshelf": {

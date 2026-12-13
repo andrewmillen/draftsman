@@ -135,6 +135,20 @@ export function computeDimensionStrings(floor: Floor): DimensionString[] {
       }
     }
 
+    // A deck or porch built onto this side: the strings go out past it, clear of its drawing.
+    // (A patio or path is flatwork on the ground, dimensioned on its own.)
+    for (const o of floor.outdoors ?? []) {
+      if (o.kind !== "deck" && o.kind !== "porch") continue;
+      const a = o.points.map(along);
+      const c = o.points.map(cross);
+      const overlaps = Math.min(...a) < hi - EPS && Math.max(...a) > lo + EPS;
+      const near = Math.min(...c.map((v) => (v - face) * outward));
+      const far = Math.max(...c.map((v) => (v - face) * outward));
+      if (overlaps && near < 1 && far > 0 && (face + outward * far - clear) * outward > 0) {
+        clear = face + outward * far;
+      }
+    }
+
     // The overall ends are the outside corners. Corner nodes sit half a wall in from them, so
     // fold those into the ends rather than ticking a few inches of wall thickness.
     const nearEnd = (at: number) => at - lo < maxThickness / 2 + MERGE || hi - at < maxThickness / 2 + MERGE;

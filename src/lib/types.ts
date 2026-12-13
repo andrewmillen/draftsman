@@ -129,6 +129,8 @@ export type FixtureKind =
   | "desk"
   | "desk-l"
   | "bookshelf"
+  | "tree"
+  | "shrub"
   | "post"
   | "steel-column"
   | "concrete-column"
@@ -193,6 +195,23 @@ export type Floor = {
   openings: Opening[];
   fixtures: Fixture[];
   counters: Counter[];
+  /** Patios, decks, porches and paths, outside. (Trees and shrubs are fixtures.) */
+  outdoors?: Outdoor[];
+};
+
+/** What's built outside: a patio, deck or porch (an outline) or a path (a line, with a width). */
+export type OutdoorKind = "patio" | "deck" | "porch" | "path";
+/** What it's paved, decked or laid with. */
+export type OutdoorMaterial = "concrete" | "pavers" | "gravel" | "boards" | "stones";
+
+export type Outdoor = {
+  id: string;
+  kind: OutdoorKind;
+  /** A patio, deck or porch: its outline's corners, in order. A path: the points along its middle. */
+  points: Point[];
+  material?: OutdoorMaterial;
+  /** A path's width (feet). */
+  width?: number;
 };
 
 /** "multiselect" drags a box to pick several things at once. */
@@ -207,4 +226,7 @@ export type Tool =
   | "appliance"
   | "fireplace"
   | "furniture"
-  | "stair";
+  | "stair"
+  | "patio"
+  | "landscape"
+  | "path";
