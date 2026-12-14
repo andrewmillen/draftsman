@@ -34,6 +34,8 @@ import {
   FixtureIcon,
   FurnitureIcon,
   LandscapeIcon,
+  SketchIcon,
+  IsolateIcon,
 } from "./ui/Icons";
 import { FLOATING_SURFACE, IconButton, POPOVER_SURFACE, SwitchRow, Tooltip } from "./ui/primitives";
 import IssuesHub from "./IssuesHub";
@@ -164,6 +166,7 @@ function floorContents(floor: Floor): string | null {
     [floor.openings.length, "door or window", "doors and windows"],
     [floor.fixtures.length + floor.counters.length, "fixture or piece of furniture", "fixtures and pieces of furniture"],
     [floor.outdoors?.length ?? 0, "patio or path", "patios and paths"],
+    [floor.sketch?.length ?? 0, "sketch line", "sketch lines"],
   ] as const;
   const said = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
   if (said.length === 0) return null;
@@ -332,6 +335,7 @@ const LAYER_ICONS: Record<LayerId, React.ReactNode> = {
   floors: <FloorIcon size={18} />,
   rooms: <RoomLabelIcon size={18} />,
   dimensions: <DimensionIcon size={18} />,
+  sketch: <SketchIcon size={18} />,
 };
 
 /** One layer: what's on it, and buttons to hide and lock it. */
@@ -474,6 +478,8 @@ function ViewMenu() {
   const toggleFloorBelow = usePlanStore((s) => s.toggleFloorBelow);
   const showNorthArrow = usePlanStore((s) => s.showNorthArrow);
   const toggleNorthArrow = usePlanStore((s) => s.toggleNorthArrow);
+  const sketchView = usePlanStore((s) => s.sketchView);
+  const setSketchView = usePlanStore((s) => s.setSketchView);
 
   useEffect(() => {
     if (!open) return;
@@ -530,6 +536,13 @@ function ViewMenu() {
             label="North arrow"
             checked={showNorthArrow}
             onChange={toggleNorthArrow}
+          />
+          <SwitchRow
+            icon={<IsolateIcon size={18} />}
+            label="See-through"
+            description="Dim the plan to trace the sketch (⇧Q)"
+            checked={sketchView === "through"}
+            onChange={() => setSketchView(sketchView === "through" ? "plan" : "through")}
           />
         </div>
       )}

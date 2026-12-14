@@ -75,6 +75,8 @@ import RotateHandle from "./RotateHandle";
 import CounterHits, { CounterDraft, CounterDrawings, CounterEndHandles } from "./CounterLayer";
 import CounterMenu, { counterKind } from "./CounterMenu";
 import { OutdoorDraft, OutdoorDrawings, OutdoorHandles, OutdoorHits, OutdoorSides } from "./OutdoorLayer";
+import { EraserRing, SketchDrawing } from "./SketchLayer";
+import { sketchStrokes, straighten, strokeEndNear, strokesAlong, strokesNear } from "@/lib/sketch";
 import OutdoorMenu from "./OutdoorMenu";
 import {
   OUTDOOR_KINDS,
@@ -304,6 +306,7 @@ function contextualHint({
     case "patio":
     case "landscape":
     case "path":
+    case "sketch":
       return "";
     case "multiselect":
       if (wallsLocked) return "Walls are locked · Unlock them under View → Layers to select them";
@@ -1143,6 +1146,44 @@ export default function PlanCanvas() {
   }, [outdoorKey]);
   const drawingOutdoor = outdoorKindNow !== null && outdoorsEditable && !spaceHeld;
 
+  // The sketch: the stroke being drawn (and where it went straight, while ⇧ is held), the strokes
+  // the eraser has gone over, and the eraser's last position. Dropped with the tool or floor.
+  const sketchMode = usePlanStore((s) => s.sketchMode);
+  const sketchView = usePlanStore((s) => s.sketchView);
+  const sketchOnly = sketchView === "only";
+  const seeThrough = sketchView === "through" && layers.sketch.visible;
+  const addSketchStroke = usePlanStore((s) => s.addSketchStroke);
+  const deleteSketchStrokes = usePlanStore((s) => s.deleteSketchStrokes);
+  const [sketchLive, setSketchLive] = useState<{ points: Point[]; straightFrom: number | null } | null>(null);
+  const [erasing, setErasing] = useState<Set<string> | null>(null);
+  const [eraserAt, setEraserAt] = useState<Point | null>(null);
+  const sketchKey = `${tool}:${sketchMode}:${activeFloor.id}`;
+  const [sketchDraftKey, setSketchDraftKey] = useState(sketchKey);
+  if (sketchDraftKey !== sketchKey) {
+    setSketchDraftKey(sketchKey);
+    setSketchLive(null);
+    setErasing(null);
+    setEraserAt(null);
+  }
+  const sketching = tool === "sketch" && !layers.sketch.locked && !spaceHeld;
+  /** The eraser's reach, and how near a line's end a new one starts on it (screen px). */
+  const ERASER_PX = 9;
+  const JOIN_PX = 9;
+  const pxToFeet = (px: number) => px / (PIXELS_PER_FOOT * zoom);
+
+  /** A stroke goes on with the cursor at `at`: straight from where ⇧ went down while it's held, freehand otherwise. */
+  function extendSketch(live: { points: Point[]; straightFrom: number | null }, at: Point, straight: boolean) {
+    if (straight) {
+      const from = live.straightFrom ?? live.points.length - 1;
+      const kept = live.points.slice(0, from + 1);
+      return { points: [...kept, straighten(kept[from], at)], straightFrom: from };
+    }
+    // Let go of ⇧: the straight run stays as it is, and the pencil carries on from its end.
+    const last = live.points[live.points.length - 1];
+    if (Math.hypot(at.x - last.x, at.y - last.y) < pxToFeet(1.5)) return { points: live.points, straightFrom: null };
+    return { points: [...live.points, at], straightFrom: null };
+  }
+
   /** Where a click for the patio or path being drawn lands (see snapOutdoorPoint). */
   function outdoorSnapAt(pointer: Point, free: boolean, draft: Point[] | null): OutdoorSnap {
     const last = draft?.[draft.length - 1];
@@ -1654,6 +1695,14 @@ export default function PlanCanvas() {
         // R: a quarter turn. ⇧R: 15°, and it may be held down to keep turning.
         if (e.repeat && !e.shiftKey) return;
         fixtureActionsRef.current.rotate(e.shiftKey ? 15 : 90);
+      } else if (key === "q" && !mod && !e.altKey) {
+        // Q: the sketch pencil (again: the eraser, and back). ⇧Q: the sketch on its own, or not.
+        if (e.repeat) return;
+        endChain();
+        const s = usePlanStore.getState();
+        if (e.shiftKey) s.cycleSketchView();
+        else if (s.tool === "sketch") s.setSketchMode(s.sketchMode === "pencil" ? "eraser" : "pencil");
+        else setTool("sketch");
       } else if (e.shiftKey && !mod && !e.altKey && key === "v") {
         // ⇧V: Multi-select (with a door or window selected, ⇧V flips it instead, above).
         if (e.repeat || usePlanStore.getState().layers.walls.locked) return;
@@ -1842,6 +1891,21 @@ export default function PlanCanvas() {
     // Middle-click or holding Space always pans immediately, even if the drag starts on a wall.
     if (isMiddleButton || spaceHeld) {
       beginPan(pointer);
+      return;
+    }
+
+    // The sketch pencil draws wherever it goes down (drag the background with Space, or scroll, to pan).
+    if (sketching && e.evt.button === 0) {
+      mouseDownRef.current = null;
+      const at = screenToWorld(pointer, zoom, pan);
+      if (sketchMode === "eraser") {
+        setErasing(new Set(strokesNear(activeFloor, at, pxToFeet(ERASER_PX))));
+        setEraserAt(at);
+        return;
+      }
+      // Starting on the end of another line carries it on, so outlines join up.
+      const start = strokeEndNear(activeFloor, at, pxToFeet(JOIN_PX)) ?? at;
+      setSketchLive({ points: [start], straightFrom: e.evt.shiftKey ? 0 : null });
     }
   }
 
@@ -1856,6 +1920,20 @@ export default function PlanCanvas() {
         x: panOriginRef.current.x + (pointer.x - panStartRef.current.x),
         y: panOriginRef.current.y + (pointer.y - panStartRef.current.y),
       });
+      return;
+    }
+
+    if (sketching) {
+      const at = screenToWorld(pointer, zoom, pan);
+      if (sketchMode === "eraser") {
+        if (erasing && e.evt.buttons & 1) {
+          const more = strokesAlong(activeFloor, eraserAt ?? at, at, pxToFeet(ERASER_PX));
+          if (more.some((id) => !erasing.has(id))) setErasing(new Set([...erasing, ...more]));
+        }
+        setEraserAt(at);
+        return;
+      }
+      if (sketchLive && e.evt.buttons & 1) setSketchLive(extendSketch(sketchLive, at, e.evt.shiftKey));
       return;
     }
 
@@ -1926,6 +2004,21 @@ export default function PlanCanvas() {
     const down = mouseDownRef.current;
     const stage = e.target.getStage();
     const pointer = stage ? getPointer(stage) : null;
+
+    // A sketch stroke put down, or the lines the eraser went over rubbed out (one undo step each).
+    if (sketchLive || erasing) {
+      if (sketchLive) {
+        const at = pointer ? screenToWorld(pointer, zoom, pan) : null;
+        const points = at ? extendSketch(sketchLive, at, e.evt.shiftKey).points : sketchLive.points;
+        const [first] = points;
+        const reach = Math.max(...points.map((p) => Math.hypot(p.x - first.x, p.y - first.y)));
+        if (points.length >= 2 && reach >= pxToFeet(2)) addSketchStroke(points);
+      }
+      if (erasing) deleteSketchStrokes([...erasing]);
+      setSketchLive(null);
+      setErasing(null);
+      return;
+    }
 
     // A rectangle dragged out with the Patio tool.
     if (outdoorRect) {
@@ -2255,7 +2348,21 @@ export default function PlanCanvas() {
       facing.x !== 0 ? { x: facing.x > 0 ? box.x1 : box.x0, y: mid.y } : { x: mid.x, y: facing.y > 0 ? box.y1 : box.y0 };
     return { outdoor: selectedOutdoor, anchor, facing };
   })();
-  const hint = outdoorHint ?? contextualHint({
+  const sketchHint =
+    tool !== "sketch"
+      ? null
+      : layers.sketch.locked
+        ? "The sketch is locked · Unlock it under View → Layers to draw"
+        : sketchMode === "eraser"
+          ? "Drag across lines to rub them out · Q for the pencil"
+          : sketchLive
+            ? sketchLive.straightFrom !== null
+              ? "Straight, level, plumb or at 45° · Let go of ⇧ to carry on freehand"
+              : "Hold ⇧ to go straight from here"
+            : `Draw anywhere · Hold ⇧ for a straight line · Q for the eraser · ⇧Q for ${
+                sketchView === "plan" ? "see-through" : sketchView === "through" ? "the sketch alone" : "the plan"
+              }`;
+  const hint = sketchHint ?? outdoorHint ?? contextualHint({
     tool,
     drafting,
     selectedWall: Boolean(visibleSelectedWallId),
@@ -2345,11 +2452,17 @@ export default function PlanCanvas() {
   const snapIndicator =
     tool === "wall" && hoverTarget && (hoverTarget.nodeId || hoverTarget.wallId) ? hoverTarget : null;
 
+  const sketchLayer = layers.sketch.visible ? (
+    <Layer listening={false}>
+      <SketchDrawing strokes={sketchStrokes(activeFloor)} live={sketchLive?.points ?? null} erasing={erasing} zoom={zoom} pan={pan} />
+    </Layer>
+  ) : null;
+
   const cursorClass = isPanning
     ? "cursor-grabbing"
     : spaceHeld
       ? "cursor-grab"
-      : tool === "wall" || tool === "door" || tool === "window" || tool === "counter" || placingCategory
+      : tool === "wall" || tool === "door" || tool === "window" || tool === "counter" || placingCategory || sketching
         ? "cursor-crosshair"
         : "cursor-default";
 
@@ -2521,7 +2634,9 @@ export default function PlanCanvas() {
           )}
 
           {/* The drawing itself: the floor below as if through tracing paper, this floor's walls, then room lettering. */}
-          <Layer listening={false}>
+          <DimmableLayer dimmed={seeThrough}>
+            {!sketchOnly && (
+              <>
             {sunOn && <SunShadow floor={activeFloor} zoom={zoom} pan={pan} />}
             {showFloorBelow && floorBelow && <WallLayer floor={floorBelow} zoom={zoom} pan={pan} ghost />}
             {/* Outside, at grade: paths, patios, decks and porches, then trees and shrubs. */}
@@ -2538,6 +2653,14 @@ export default function PlanCanvas() {
               </>
             )}
             {layers.floors.visible && <FloorLayer floor={activeFloor} zoom={zoom} pan={pan} />}
+              </>
+            )}
+          </DimmableLayer>
+          {/* The sketch: on the ground and floors, under everything built (or on its own). */}
+          {!seeThrough && sketchLayer}
+          <DimmableLayer dimmed={seeThrough}>
+            {!sketchOnly && (
+              <>
             <RoomHighlight floor={activeFloor} zoom={zoom} pan={pan} roomId={visibleSelectedRoomId} />
             {/* Stairs up from the floor below arrive here: each shown in its opening, as the way down. */}
             {floorBelow && <StairsFromBelow below={floorBelow} zoom={zoom} pan={pan} font={font} part="body" />}
@@ -2619,10 +2742,15 @@ export default function PlanCanvas() {
                 highlight={editingRun?.key ?? (tool === "select" ? hoveredRun : null)}
               />
             )}
-          </Layer>
+              </>
+            )}
+          </DimmableLayer>
+          {/* Seen through: the sketch over the dimmed plan, to trace. */}
+          {seeThrough && sketchLayer}
 
           {/* Interaction: hit areas and handles for walls (and, beneath them, dimensions to click). */}
-          <Layer>
+          {/* The pencil only draws: nothing under it is picked up while sketching. */}
+          <Layer visible={!sketchOnly} listening={!sketchOnly && tool !== "sketch"}>
             {outdoorsEditable && tool === "select" && (
               <OutdoorHits
                 floor={activeFloor}
@@ -2881,7 +3009,10 @@ export default function PlanCanvas() {
 
           {/* Overlays: issue clouds, guides, and previews of what a click would add. */}
           <Layer listening={false}>
-            <IssueLayer zoom={zoom} pan={pan} />
+            {!sketchOnly && <IssueLayer zoom={zoom} pan={pan} />}
+            {sketching && sketchMode === "eraser" && eraserAt && (
+              <EraserRing at={eraserAt} radiusPx={ERASER_PX} zoom={zoom} pan={pan} />
+            )}
 
             <Group>
               {draggingOpening && <SpacingGuides guides={openingGuides} zoom={zoom} pan={pan} />}
@@ -3094,5 +3225,25 @@ export default function PlanCanvas() {
         </Stage>
       )}
     </div>
+  );
+}
+
+/** How much of the plan shows in see-through: enough to work on, faint enough to see the sketch past it. */
+const SEE_THROUGH_OPACITY = 0.75;
+
+/**
+ * A drawing layer that can be dimmed as a whole. The canvas itself is faded, rather than every
+ * shape in it, so overlapping shapes (a floor and the walls round it) don't show through each other.
+ */
+function DimmableLayer({ dimmed, children }: { dimmed: boolean; children: React.ReactNode }) {
+  const ref = useRef<Konva.Layer>(null);
+  useEffect(() => {
+    const canvas = ref.current?.getCanvas()._canvas;
+    if (canvas) canvas.style.opacity = dimmed ? String(SEE_THROUGH_OPACITY) : "";
+  }, [dimmed]);
+  return (
+    <Layer ref={ref} listening={false}>
+      {children}
+    </Layer>
   );
 }

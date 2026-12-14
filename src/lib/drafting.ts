@@ -18,6 +18,8 @@ export type Palette = {
   PAPER: string;
   BLUE_PENCIL: string;
   BLUE_PENCIL_FILL: string;
+  /** The sketch: rough red pencil under the plan. */
+  RED_PENCIL: string;
   GUIDE: string;
   /** A placement that isn't allowed. */
   BLOCKED: string;
@@ -41,6 +43,7 @@ export const PALETTES: Record<SheetStyle, Palette> = {
     PAPER: "#fbfaf7",
     BLUE_PENCIL: "#3d7cc9",
     BLUE_PENCIL_FILL: "#d6e4f5",
+    RED_PENCIL: "#c93a2c",
     GUIDE: "#e0457b",
     BLOCKED: "#c2412d",
     // Faint graphite graph paper: there to measure against, quiet enough that the plan reads first.
@@ -61,6 +64,7 @@ export const PALETTES: Record<SheetStyle, Palette> = {
     // Blue pencil vanishes on a blueprint; picked things are marked up in yellow instead.
     BLUE_PENCIL: "#ffd166",
     BLUE_PENCIL_FILL: "rgba(255, 209, 102, 0.22)",
+    RED_PENCIL: "#ff8f7a",
     GUIDE: "#ff8fb4",
     BLOCKED: "#ff8a75",
     GRID_MINOR: "rgba(255, 255, 255, 0.06)",
@@ -83,6 +87,7 @@ export let POCHE = PALETTES.paper.POCHE;
 export let PAPER = PALETTES.paper.PAPER;
 export let BLUE_PENCIL = PALETTES.paper.BLUE_PENCIL;
 export let BLUE_PENCIL_FILL = PALETTES.paper.BLUE_PENCIL_FILL;
+export let RED_PENCIL = PALETTES.paper.RED_PENCIL;
 /** Smart guides (alignment while placing). Not a drawing color: it never prints. */
 export let GUIDE = PALETTES.paper.GUIDE;
 export let BLOCKED = PALETTES.paper.BLOCKED;
@@ -103,6 +108,7 @@ export function setSheetStyle(style: SheetStyle) {
   PAPER = p.PAPER;
   BLUE_PENCIL = p.BLUE_PENCIL;
   BLUE_PENCIL_FILL = p.BLUE_PENCIL_FILL;
+  RED_PENCIL = p.RED_PENCIL;
   GUIDE = p.GUIDE;
   BLOCKED = p.BLOCKED;
   GRID_MINOR = p.GRID_MINOR;

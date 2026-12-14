@@ -13,6 +13,7 @@ import type {
   OutdoorKind,
   OutdoorMaterial,
   Point,
+  SketchStroke,
   Tool,
   WallBuild,
   WallType,
@@ -154,6 +155,13 @@ export type PlanState = {
   outdoorPreset: OutdoorPreset;
   /** A plan was just opened without a saved view: frame it once the canvas knows its size. */
   fitPending: boolean;
+  /** What the Sketch tool does: draw with the pencil, or rub strokes out. */
+  sketchMode: "pencil" | "eraser";
+  /**
+   * How the sketch is seen against the plan: under it as usual, over a dimmed plan
+   * ("see-through", for tracing it with any tool), or on its own (only while sketching).
+   */
+  sketchView: SketchView;
 
   /** Swaps in another plan: a fresh start, with no undo history or selection carried over. */
   loadPlan: (plan: PersistedPlan, options?: { fit?: boolean }) => void;
@@ -239,6 +247,18 @@ export type PlanState = {
   updateOutdoor: (id: string, patch: Partial<Omit<Outdoor, "id">>) => void;
   deleteOutdoor: (id: string) => void;
 
+  // Sketch (each floor's own)
+  addSketchStroke: (points: Point[]) => void;
+  /** Rubs out strokes, as one undo step. */
+  deleteSketchStrokes: (ids: string[]) => void;
+  /** Rubs out the whole sketch on this floor. Undoable. */
+  clearSketch: () => void;
+  setSketchMode: (mode: "pencil" | "eraser") => void;
+  /** Sets how the sketch is seen. "only" switches to the Sketch tool; anything but "plan" shows the sketch. */
+  setSketchView: (view: SketchView) => void;
+  /** ⇧Q: the next view. Sketching, plan → see-through → sketch only; with another tool, plan ↔ see-through. */
+  cycleSketchView: () => void;
+
   // Site
   /** Turns the north arrow (degrees clockwise from up). An undoable plan change. */
   setNorthAngle: (degrees: number) => void;
@@ -286,6 +306,8 @@ export type PlanState = {
 };
 
 /** The subset of state that's saved with a plan. Undo history and selection stay in memory. */
+export type SketchView = "plan" | "through" | "only";
+
 export type PersistedPlan = Pick<
   PlanState,
   | "floors"
@@ -491,6 +513,8 @@ const planStore: StateCreator<PlanState> = (set, get) => {
     gridSize: DEFAULT_GRID_SIZE,
     fitPending: false,
     sunOn: false,
+    sketchMode: "pencil",
+    sketchView: "plan",
     ...NO_SELECTION,
 
     loadPlan: (plan, options) => {
@@ -502,6 +526,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         past: [],
         future: [],
         sunOn: false,
+        sketchView: "plan",
         // An empty plan opens ready to draw; one with walls opens ready to look around.
         tool: empty ? "wall" : "select",
         fitPending: !!options?.fit && !empty,
@@ -955,6 +980,50 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         selectedOutdoorId: state.selectedOutdoorId === id ? null : state.selectedOutdoorId,
       })),
 
+    addSketchStroke: (points) => {
+      const stroke: SketchStroke = { id: nanoid(), points };
+      set((state) =>
+        commit(state, mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, sketch: [...(f.sketch ?? []), stroke] })))
+      );
+    },
+
+    deleteSketchStrokes: (ids) =>
+      set((state) => {
+        if (ids.length === 0) return {};
+        const gone = new Set(ids);
+        return commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, sketch: (f.sketch ?? []).filter((s) => !gone.has(s.id)) }))
+        );
+      }),
+
+    clearSketch: () =>
+      set((state) => {
+        const floor = state.floors.find((f) => f.id === state.activeFloorId);
+        if (!floor?.sketch?.length) return {};
+        return commit(state, mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, sketch: [] })));
+      }),
+
+    setSketchMode: (sketchMode) => set({ sketchMode }),
+
+    setSketchView: (view) =>
+      set((state) => ({
+        sketchView: view,
+        // Sketch only is for drawing on it; the plan's tools need the plan.
+        ...(view === "only" && state.tool !== "sketch" ? { tool: "sketch" as const, ...NO_SELECTION } : {}),
+        // Looking for a hidden sketch would show nothing.
+        ...(view !== "plan" && !state.layers.sketch.visible
+          ? { layers: { ...state.layers, sketch: { ...state.layers.sketch, visible: true } } }
+          : {}),
+      })),
+
+    cycleSketchView: () => {
+      const { tool, sketchView, setSketchView } = get();
+      const order: SketchView[] = tool === "sketch" ? ["plan", "through", "only"] : ["plan", "through"];
+      const i = order.indexOf(sketchView);
+      setSketchView(order[(i + 1) % order.length]);
+    },
+
     setNorthAngle: (degrees) =>
       set((state) => {
         const northAngle = normalizeDegrees(degrees);
@@ -1014,7 +1083,18 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         return { ...commit(state, floors), ...NO_SELECTION };
       }),
 
-    setTool: (tool) => set({ tool, ...NO_SELECTION }),
+    setTool: (tool) =>
+      set((state) => ({
+        tool,
+        ...NO_SELECTION,
+        // The plan comes back for any other tool, since it's what they work on: seen through, over
+        // the sketch, so it can still be traced.
+        sketchView: tool !== "sketch" && state.sketchView === "only" ? "through" : state.sketchView,
+        // Sketching on a hidden sketch would draw blind.
+        ...(tool === "sketch" && !state.layers.sketch.visible
+          ? { layers: { ...state.layers, sketch: { ...state.layers.sketch, visible: true } } }
+          : {}),
+      })),
     toggleGrid: () => set((state) => ({ showGrid: !state.showGrid })),
     toggleFloorBelow: () => set((state) => ({ showFloorBelow: !state.showFloorBelow })),
     setLayer: (id, patch) =>
@@ -1029,6 +1109,8 @@ const planStore: StateCreator<PlanState> = (set, get) => {
           return { layers, selectedFixtureId: null, selectedOutdoorId: null };
         // And a room being named, when room labels are hidden or locked.
         if (id === "rooms" && (layers.rooms.locked || !layers.rooms.visible)) return { layers, selectedRoomId: null };
+        // Hiding the sketch while it's all that's shown brings the plan back.
+        if (id === "sketch" && !layers.sketch.visible) return { layers, sketchView: "plan" };
         return { layers };
       }),
     setDoorPreset: (patch) =>
@@ -1192,6 +1274,9 @@ export function restorePlan(persisted: unknown): PersistedPlan {
       counters: Array.isArray(f.counters) ? f.counters : [],
       outdoors: Array.isArray(f.outdoors)
         ? f.outdoors.filter((o) => o && o.kind in OUTDOOR_KINDS && Array.isArray(o.points) && o.points.length >= (o.kind === "path" ? 2 : 3))
+        : [],
+      sketch: Array.isArray(f.sketch)
+        ? f.sketch.filter((s) => s && typeof s.id === "string" && Array.isArray(s.points) && s.points.length >= 2)
         : [],
     }))
     .map(weldFloor)

@@ -875,3 +875,28 @@ export function OutdoorKindIcon({ kind, size = 28, className }: { kind: string; 
     </svg>
   );
 }
+
+/** The Sketch tool: a pencil, and the loose line it's just drawn. */
+export const SketchIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M16.5 3.5 20 7l-9 9-4.2 1.1L8 13l8.5-9.5Z" />
+    <path d="m14.5 5.7 3.5 3.5" />
+    <path d="M3 20.5c1.6-1.3 3-1.6 4.3-.9 1.4.8 2.6.9 4.2-.2 1.3-.9 2.6-1 4.3-.3" strokeWidth={1.5} />
+  </Svg>
+);
+
+/** A block eraser, tipped over. */
+export const EraserIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="m13.8 4.2 6 6a1.5 1.5 0 0 1 0 2.1L12 20H7.5l-3.3-3.3a1.5 1.5 0 0 1 0-2.1l9.5-9.5a1.5 1.5 0 0 1 2.1 0Z" />
+    <path d="m8.8 9.2 8 8M12 20h8" />
+  </Svg>
+);
+
+/** A sheet on its own, the rest put away: the sketch shown alone. */
+export const IsolateIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="4.5" y="4.5" width="15" height="15" rx="2" strokeDasharray="2.2 2.6" />
+    <path d="M8 15c1.2-2.3 2.4-3.3 3.7-2.9 1.3.4 2.3-.3 4.3-3.1" />
+  </Svg>
+);

@@ -197,7 +197,12 @@ export type Floor = {
   counters: Counter[];
   /** Patios, decks, porches and paths, outside. (Trees and shrubs are fixtures.) */
   outdoors?: Outdoor[];
+  /** A rough sketch in red pencil, to plan the floor over: just lines, nothing built. */
+  sketch?: SketchStroke[];
 };
+
+/** One pencil stroke of a floor's sketch: the points it passes through, in feet. */
+export type SketchStroke = { id: string; points: Point[] };
 
 /** What's built outside: a patio, deck or porch (an outline) or a path (a line, with a width). */
 export type OutdoorKind = "patio" | "deck" | "porch" | "path";
@@ -229,4 +234,5 @@ export type Tool =
   | "stair"
   | "patio"
   | "landscape"
-  | "path";
+  | "path"
+  | "sketch";
