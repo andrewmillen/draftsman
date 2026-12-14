@@ -5,8 +5,23 @@ const EDGE_MARGIN = 8;
 const TOP_MARGIN = 68;
 
 /**
+ * Experiment: a selected thing's menu docks in the bottom left corner of the canvas, in line
+ * with the tool rail above it, rather than beside the thing. False puts menus back beside it.
+ */
+export const DOCK_MENUS = true;
+/** The docked corner's inset from the left and the bottom, as the floating islands' (Tailwind's 4). */
+export const DOCK_INSET = 16;
+/** The widest a docked menu gets (the wall's bar, with its join button): the hint keeps right of it. */
+export const DOCK_RESERVE = DOCK_INSET + 380 + 12;
+
+/** Where a docked panel of this size sits: bottom left, but never up under the header. */
+export function dockedPanel(container: { width: number; height: number }, size: { width: number; height: number }) {
+  return { left: DOCK_INSET, top: Math.max(TOP_MARGIN, container.height - size.height - DOCK_INSET) };
+}
+
+/**
  * Picks the first candidate side where the whole panel fits in the container, falling back to
- * the first candidate nudged inside the edges.
+ * the first candidate nudged inside the edges. (Or, with DOCK_MENUS, the bottom left corner.)
  */
 export function placePanel({
   anchor,
@@ -19,6 +34,7 @@ export function placePanel({
   size: { width: number; height: number };
   candidates: { dir: Point; distance: number }[];
 }): { left: number; top: number } {
+  if (DOCK_MENUS) return dockedPanel(container, size);
   const boxFor = ({ dir, distance }: { dir: Point; distance: number }) => {
     const x = anchor.x + dir.x * distance;
     const y = anchor.y + dir.y * distance;

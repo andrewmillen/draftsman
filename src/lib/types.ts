@@ -63,7 +63,7 @@ export type FloorFinish = {
 
 /** "opening" is a doorway with no door: a cased opening or archway. */
 /** A bifold's panels are hinged to each other and fold back to the jamb; wide ones are a pair. */
-export type DoorStyle = "single" | "double" | "french" | "pocket" | "bifold" | "opening";
+export type DoorStyle = "single" | "double" | "french" | "slider" | "pocket" | "bifold" | "opening";
 
 /**
  * How a window opens. Only casements swing (outward, hinged at a side), so only they draw a
@@ -116,6 +116,7 @@ export type FixtureKind =
   | "range"
   | "fridge"
   | "dishwasher"
+  | "bar-fridge"
   | "washer"
   | "dryer"
   | "island"
@@ -162,6 +163,13 @@ export type Fixture = {
   depth: number;
   /** Mirrored left to right: which end a tub's drain is at, or which way a stair turns. */
   mirrored?: boolean;
+  /**
+   * A masonry fireplace: whether its chimney stands outside, past the wall behind it, or rises
+   * inside. Unset, it's outside when that wall is an exterior one (see outsideChimney).
+   */
+  chimney?: "inside" | "outside";
+  /** A U stair: the open well between its two flights (feet), its box that much wider. None when unset. */
+  well?: number;
 };
 
 /** Base cabinets with a countertop, or wall (upper) cabinets above them. */

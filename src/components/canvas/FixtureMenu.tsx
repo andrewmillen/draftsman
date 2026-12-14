@@ -13,11 +13,11 @@ import {
   type FixtureSize,
   type FlipAxis,
 } from "@/lib/fixtures";
-import { isStair, stairTurn, stairWidth, turnsCorner } from "@/lib/stairs";
+import { STAIR_WELLS_IN, isStair, stairTurn, stairWidth, turnsCorner } from "@/lib/stairs";
 import { formatFeetInches } from "@/lib/units";
 import type { Issue } from "@/lib/checks";
 import IssueNotes from "../IssueNotes";
-import { placePanel } from "./placePanel";
+import { DOCK_MENUS, placePanel } from "./placePanel";
 import { Chip, IconButton, POPOVER_SURFACE, Row } from "../ui/primitives";
 import { FixtureKindIcon, FlipHorizontalIcon, FlipVerticalIcon, ReverseIcon, TrashIcon } from "../ui/Icons";
 
@@ -45,6 +45,9 @@ export default function FixtureMenu({
   floorAbove,
   floorBelow,
   onMoveFloor,
+  chimney,
+  onChimney,
+  onWell,
   onAngle,
   onAngleStart,
   onAngleEnd,
@@ -74,6 +77,11 @@ export default function FixtureMenu({
   floorBelow: string | null;
   /** A stair: start it on the next floor down or up instead, in the same spot. */
   onMoveFloor: (direction: "below" | "above") => void;
+  /** A U stair: the open well between its flights, in inches (0 for none). */
+  onWell: (wellIn: number) => void;
+  /** A masonry fireplace against a wall: where its chimney is now, or null for anything else. */
+  chimney: "inside" | "outside" | null;
+  onChimney: (chimney: "inside" | "outside") => void;
   /** Turns it to an exact angle, in degrees. */
   onAngle: (degrees: number) => void;
   /** A slider drag starts and ends: everything between is one undo step. */
@@ -133,7 +141,9 @@ export default function FixtureMenu({
   };
   // After a slider drag: the same side of the fixture, pushed out just enough to clear it as
   // it's now turned. Dropped (back to the usual placement) if it has moved or there's no room.
+  // (Docked, it stays in its corner anyway.)
   const heldSpot = (() => {
+    if (DOCK_MENUS) return null;
     if (pinned && pinned.key === shapeKey) return pinned;
     if (!held) return null;
     if (sliding) return held;
@@ -231,6 +241,21 @@ export default function FixtureMenu({
         </Row>
       )}
 
+      {chimney && (
+        <Row label="Chimney">
+          <Chip active={chimney === "inside"} onClick={() => onChimney("inside")} title="Rising inside, up through the floors above">
+            Inside
+          </Chip>
+          <Chip
+            active={chimney === "outside"}
+            onClick={() => onChimney("outside")}
+            title="Standing outside, past the wall behind it, as on an exterior wall"
+          >
+            Outside
+          </Chip>
+        </Row>
+      )}
+
       {(canFlip.horizontal || canFlip.vertical) && (
         <Row label="Flip">
           <Chip disabled={!canFlip.horizontal} onClick={() => onFlip("horizontal")} title="Flip horizontally (⇧H)">
@@ -266,6 +291,21 @@ export default function FixtureMenu({
               Halfway
             </Chip>
           )}
+        </Row>
+      )}
+
+      {fixture.kind === "stair-u" && (
+        <Row label="Gap">
+          {STAIR_WELLS_IN.map((w) => (
+            <Chip
+              key={w}
+              active={Math.round((fixture.well ?? 0) * 12) === w}
+              onClick={() => onWell(w)}
+              title={w === 0 ? "The two flights side by side, with one wall or rail between them" : `An open well ${w}" wide between the two flights`}
+            >
+              {w === 0 ? "None" : `${w}"`}
+            </Chip>
+          ))}
         </Row>
       )}
 

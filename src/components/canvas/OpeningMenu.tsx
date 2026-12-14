@@ -36,7 +36,7 @@ export type FlipAxis = "horizontal" | "vertical";
  * moves the hinge to the other jamb and flipping vertically swings it to the other side of the
  * wall. On a wall that runs up-down, it's the other way around.
  */
-export function flipPart(axis: FlipAxis, frame: OpeningFrame): "hinge" | "swing" {
+export function flipPart(axis: FlipAxis, frame: Pick<OpeningFrame, "dir">): "hinge" | "swing" {
   const wallRunsHorizontally = Math.abs(frame.dir.x) >= Math.abs(frame.dir.y);
   return (axis === "horizontal") === wallRunsHorizontally ? "hinge" : "swing";
 }
@@ -54,7 +54,8 @@ export function canFlip(part: "hinge" | "swing", opening: Opening): boolean {
   }
   if (opening.style === "opening") return false;
   if (part === "hinge") return !isPair(opening);
-  return swings(opening.style);
+  // A slider doesn't swing, but which side its sliding panel runs on does flip.
+  return swings(opening.style) || opening.style === "slider";
 }
 
 type OpeningMenuProps = {
@@ -118,15 +119,20 @@ export default function OpeningMenu({
   const maxFitIn = Math.floor(frame.wallLength * 12);
 
   const setWidth = (inches: number) =>
-    onUpdate({ width: inches / 12, offset: clampOpeningOffset(opening.offset, inches / 12, frame.wallLength) });
+    onUpdate({
+      width: inches / 12,
+      offset: clampOpeningOffset(opening.offset, inches / 12, frame.wallLength),
+      // Too narrow now to split so many ways: as many units as still fit.
+      ...(units > 1 && inches / units < MIN_UNIT_WIDTH_IN && { units: Math.max(1, Math.floor(inches / MIN_UNIT_WIDTH_IN)) }),
+    });
 
   const setStyle = (next: DoorStyle) => {
-    const inches = nearestStandardWidth(next, widthIn);
+    const inches = nearestStandardWidth(next, widthIn, style);
     onUpdate({ style: next, width: inches / 12, offset: clampOpeningOffset(opening.offset, inches / 12, frame.wallLength) });
   };
 
   const setWindowStyle = (next: WindowStyle) => {
-    const inches = nearestStandardWindowWidth(next, widthIn);
+    const inches = nearestStandardWindowWidth(next, widthIn, windowStyle);
     onUpdate({ windowStyle: next, width: inches / 12, offset: clampOpeningOffset(opening.offset, inches / 12, frame.wallLength) });
   };
 

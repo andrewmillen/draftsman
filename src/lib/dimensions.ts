@@ -3,6 +3,7 @@ import { pointAlongSegment, wallPolygon } from "./geometry";
 import { bayDepth } from "./catalog";
 import { wallEnds } from "./wallAxis";
 import { isRoomLine } from "./wallTypes";
+import { fixturePoint, outsideChimney, sharedChimneys } from "./fixtures";
 
 /**
  * Exterior dimension strings, laid out the way a residential plan is dimensioned for the
@@ -36,7 +37,7 @@ const EPS = 1e-4;
 /** Ticks closer than this (feet) are the same point. */
 const MERGE = 1 / 48;
 
-export function computeDimensionStrings(floor: Floor): DimensionString[] {
+export function computeDimensionStrings(floor: Floor, below: Floor[] = []): DimensionString[] {
   // Room lines aren't built, so the framer has nothing to measure to.
   const walls = floor.walls
     .filter((wall) => !isRoomLine(wall))
@@ -53,6 +54,17 @@ export function computeDimensionStrings(floor: Floor): DimensionString[] {
   const minY = Math.min(...corners.map((p) => p.y));
   const maxY = Math.max(...corners.map((p) => p.y));
   const maxThickness = Math.max(...walls.map((w) => w.wall.thickness));
+  // Chimneys standing outside, this floor's and those rising past it from the floors below:
+  // the corners of each, outside the wall.
+  const stacks = [floor, ...below].flatMap((fl) => {
+    const shared = sharedChimneys(fl.fixtures);
+    return fl.fixtures.flatMap((f) => {
+      const stack = outsideChimney(fl, f, shared.has(f.id));
+      if (!stack) return [];
+      const W = f.width / 2;
+      return [[fixturePoint(f, -W, stack.far), fixturePoint(f, W, stack.far), fixturePoint(f, -W, stack.outside), fixturePoint(f, W, stack.outside)]];
+    });
+  });
 
   // Where a room line meets a wall, the wall is split in two but carries straight on: no
   // corner, nothing for the framer to measure to.
@@ -141,6 +153,18 @@ export function computeDimensionStrings(floor: Floor): DimensionString[] {
       if (o.kind !== "deck" && o.kind !== "porch") continue;
       const a = o.points.map(along);
       const c = o.points.map(cross);
+      const overlaps = Math.min(...a) < hi - EPS && Math.max(...a) > lo + EPS;
+      const near = Math.min(...c.map((v) => (v - face) * outward));
+      const far = Math.max(...c.map((v) => (v - face) * outward));
+      if (overlaps && near < 1 && far > 0 && (face + outward * far - clear) * outward > 0) {
+        clear = face + outward * far;
+      }
+    }
+
+    // Likewise a chimney standing outside this side.
+    for (const pts of stacks) {
+      const a = pts.map(along);
+      const c = pts.map(cross);
       const overlaps = Math.min(...a) < hi - EPS && Math.max(...a) > lo + EPS;
       const near = Math.min(...c.map((v) => (v - face) * outward));
       const far = Math.max(...c.map((v) => (v - face) * outward));

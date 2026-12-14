@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Counter, CounterKind, Point } from "@/lib/types";
-import { formatFeetInches, parseFeetInches } from "@/lib/units";
+import { arrowStepIn, formatFeetInches, parseFeetInches } from "@/lib/units";
 import { ANGLED_CORNER_SIZES_IN, BASE_DEPTHS_IN, UPPER_DEPTHS_IN, angledCorners, counterLength } from "@/lib/counters";
 import { COUNTER_DEPTH_IN, UPPER_DEPTH_IN } from "@/lib/fixtures";
 import { placePanel } from "./placePanel";
@@ -31,18 +31,24 @@ export function counterKind(kind: CounterKind) {
   return COUNTER_KINDS.find((k) => k.id === kind) ?? COUNTER_KINDS[0];
 }
 
+/** The shallowest and deepest a run can be typed (feet). */
+const MIN_DEPTH_FT = 6 / 12;
+const MAX_DEPTH_FT = 10;
+
 /** Inches, to the nearest ¼", for a chip. */
 const inches = (feet: number) => `${Math.round(feet * 48) / 4}"`;
 
 /** The depth box: shows the run's depth, and takes a typed one (inches unless it says feet). */
 function DepthInput({ depth, onDepth }: { depth: number; onDepth: (feet: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const read = (text: string) => {
+    const plain = /^\s*\d+(\.\d+)?\s*$/.test(text);
+    const feet = plain ? Number(text) / 12 : parseFeetInches(text);
+    return feet !== null && feet >= MIN_DEPTH_FT && feet <= MAX_DEPTH_FT ? feet : null;
+  };
   const apply = () => {
-    if (draft !== null) {
-      const plain = /^\s*\d+(\.\d+)?\s*$/.test(draft);
-      const feet = plain ? Number(draft) / 12 : parseFeetInches(draft);
-      if (feet !== null && feet >= 6 / 12 && feet <= 10) onDepth(feet);
-    }
+    const feet = draft !== null ? read(draft) : null;
+    if (feet !== null) onDepth(feet);
     setDraft(null);
   };
   return (
@@ -55,13 +61,23 @@ function DepthInput({ depth, onDepth }: { depth: number; onDepth: (feet: number)
       onChange={(e) => setDraft(e.target.value)}
       onBlur={apply}
       onKeyDown={(e) => {
+        // ↑ / ↓: an inch deeper or shallower (⇧ a foot), straight away.
+        const step = arrowStepIn(e);
+        if (step !== null) {
+          e.preventDefault();
+          const from = (draft !== null ? read(draft) : null) ?? depth;
+          const next = Math.min(MAX_DEPTH_FT, Math.max(MIN_DEPTH_FT, from + step / 12));
+          setDraft(String(Math.round(next * 48) / 4));
+          onDepth(next);
+          return;
+        }
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         if (e.key === "Escape") {
           setDraft(null);
           requestAnimationFrame(() => (e.target as HTMLInputElement).blur());
         }
       }}
-      title="Type a depth in inches, like 50"
+      title="Type a depth in inches, like 50 · ↑ / ↓ an inch, ⇧ a foot"
       aria-label="Depth"
       className="h-7 w-14 rounded-lg bg-slate-100 px-2 font-hand text-sm text-slate-900 outline-none focus:bg-white focus:ring-2 focus:ring-brand-200"
     />

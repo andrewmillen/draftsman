@@ -205,7 +205,7 @@ function DoorSwing({
   fine: number;
 }) {
   const style = opening.style ?? "single";
-  if (style === "opening" || style === "pocket") return null;
+  if (style === "opening" || style === "pocket" || style === "slider") return null;
   const side = opening.swing ?? 1;
   const n = { x: -u.y * side, y: u.x * side };
   if (style === "bifold") {

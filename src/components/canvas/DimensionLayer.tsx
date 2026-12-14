@@ -7,8 +7,12 @@ import { computeDimensionStrings, type DimensionString } from "@/lib/dimensions"
 import { BLUE_PENCIL, GRAPHITE, INK, LETTER_SPACING_EM, drawInkLine } from "@/lib/drafting";
 import { formatFeetInches, worldToScreen } from "@/lib/units";
 
+const NO_FLOORS: Floor[] = [];
+
 type DimensionLayerProps = {
   floor: Floor;
+  /** The floors below, whose chimneys standing outside rise past this one (the strings go round them). */
+  below?: Floor[];
   zoom: number;
   pan: Point;
   font: string;
@@ -44,8 +48,8 @@ const MIN_FONT_PX = 9;
  * to the walls, and hand-lettered feet and inches over each run. Offsets are in screen px, so
  * the strings hug the drawing at any zoom.
  */
-export default function DimensionLayer({ floor, zoom, pan, font, highlight = null }: DimensionLayerProps) {
-  const strings = useMemo(() => computeDimensionStrings(floor), [floor]);
+export default function DimensionLayer({ floor, below = NO_FLOORS, zoom, pan, font, highlight = null }: DimensionLayerProps) {
+  const strings = useMemo(() => computeDimensionStrings(floor, below), [floor, below]);
   if (strings.length === 0) return null;
   return (
     <Shape
@@ -72,8 +76,8 @@ function frame(s: DimensionString, zoom: number, pan: Point) {
 }
 
 /** Every run of every string, with where it sits on screen: for clicking a dimension to edit it. */
-export function dimensionRuns(floor: Floor, zoom: number, pan: Point): DimensionRun[] {
-  return computeDimensionStrings(floor).flatMap((s) => {
+export function dimensionRuns(floor: Floor, zoom: number, pan: Point, below: Floor[] = []): DimensionRun[] {
+  return computeDimensionStrings(floor, below).flatMap((s) => {
     const { horizontal, sAlong, tierCross } = frame(s, zoom, pan);
     return s.tiers.flatMap((tier, i) =>
       tier.slice(0, -1).map((a, k) => {

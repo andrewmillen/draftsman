@@ -88,8 +88,10 @@ export function NoteHits({
   draggable,
   onPick,
   onEdit,
+  onStart,
   onDrag,
   onDrop,
+  onEnd,
 }: {
   list: Note[];
   zoom: number;
@@ -98,9 +100,13 @@ export function NoteHits({
   draggable: boolean;
   onPick: (note: Note) => void;
   onEdit: (note: Note) => void;
+  /** A drag begins (before it's moved). */
+  onStart?: (note: Note) => void;
   /** Where it's been dragged to, to the inch. */
   onDrag: (id: string, at: Point) => void;
   onDrop: (id: string, at: Point) => void;
+  /** A drag is over, dropped or not. */
+  onEnd?: () => void;
 }) {
   const grab = useRef<{ pointer: Point; at: Point } | null>(null);
   const placed = (e: KonvaEventObject<DragEvent>, note: Note): Point | null => {
@@ -140,7 +146,10 @@ export function NoteHits({
             }}
             onClick={() => (draggable ? onPick(note) : onEdit(note))}
             onDblClick={() => onEdit(note)}
-            onDragStart={() => onPick(note)}
+            onDragStart={() => {
+              onPick(note);
+              onStart?.(note);
+            }}
             onDragMove={(e) => {
               e.target.position({ x: a.x - 5, y: a.y - 4 });
               const at = placed(e, note);
@@ -151,6 +160,7 @@ export function NoteHits({
               const at = placed(e, note);
               grab.current = null;
               if (at) onDrop(note.id, at);
+              onEnd?.();
             }}
           />
         );

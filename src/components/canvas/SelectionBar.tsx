@@ -1,13 +1,17 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { Floor, Point } from "@/lib/types";
 import type { MultiSelection } from "@/lib/store";
 import { worldToScreen } from "@/lib/units";
 import { swingReach } from "@/lib/catalog";
 import { fixtureCorners } from "@/lib/fixtures";
 import { counterOutline } from "@/lib/counters";
-import { TrashIcon } from "../ui/Icons";
+import { CopyIcon, ScissorsIcon, TrashIcon } from "../ui/Icons";
 import { FLOATING_SURFACE, Tooltip } from "../ui/primitives";
+
+const BUTTON =
+  "flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200";
 
 /** Keeps the bar below the header islands. */
 const MIN_TOP_PX = 68;
@@ -17,22 +21,39 @@ function plural(n: number, one: string, many = `${one}s`) {
 }
 
 /**
- * The floating bar over a multi-selection: what's picked, and a button to delete it all. Doors
- * and windows in a picked wall are counted, since they go with it.
+ * The floating bar over a multi-selection: what's picked, and buttons to copy, cut or delete it
+ * all. Doors and windows in a picked wall are counted, since they go with it.
  */
 export default function SelectionBar({
   floor,
   selection,
   zoom,
   pan,
+  onCopy,
+  onCut,
   onDelete,
 }: {
   floor: Floor;
   selection: MultiSelection;
   zoom: number;
   pan: Point;
+  onCopy: () => void;
+  onCut: () => void;
   onDelete: () => void;
 }) {
+  // "Copied" for a moment after copying, since nothing on the plan changes to show it.
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1400);
+    return () => clearTimeout(t);
+  }, [copied]);
+  // A new pick is a new thing to copy.
+  const [picked, setPicked] = useState(selection);
+  if (picked !== selection) {
+    setPicked(selection);
+    setCopied(false);
+  }
   const walls = new Set(selection.walls);
   const openings = floor.openings.filter((o) => selection.openings.includes(o.id) || walls.has(o.wallId));
   const fixtures = floor.fixtures.filter((f) => selection.fixtures.includes(f.id));
@@ -91,6 +112,24 @@ export default function SelectionBar({
     >
       <span className="whitespace-nowrap text-xs font-semibold text-slate-700">{summary}</span>
       <span className="mx-1.5 h-5 w-px bg-slate-200" />
+      <Tooltip label="Copy, to paste on any floor" shortcut="⌘C">
+        <button
+          onClick={() => {
+            onCopy();
+            setCopied(true);
+          }}
+          className={BUTTON}
+        >
+          <CopyIcon size={16} />
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </Tooltip>
+      <Tooltip label="Cut, to paste on another floor" shortcut="⌘X">
+        <button onClick={onCut} className={BUTTON}>
+          <ScissorsIcon size={16} />
+          Cut
+        </button>
+      </Tooltip>
       <Tooltip label="Delete" shortcut="⌫ / X">
         <button
           onClick={onDelete}

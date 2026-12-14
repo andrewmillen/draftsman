@@ -3,8 +3,9 @@
 import { useState } from "react";
 import type { Point, Wall, WallBuild, WallType } from "@/lib/types";
 import { WALL_BUILDS, WALL_TYPES, wallBuild, wallLabel } from "@/lib/wallTypes";
-import { formatFeetInches, parseFeetInches } from "@/lib/units";
+import { arrowStepIn, formatFeetInches, parseFeetInches } from "@/lib/units";
 import { JoinWallsIcon, TrashIcon } from "../ui/Icons";
+import { DOCK_MENUS, dockedPanel } from "./placePanel";
 import { Chip, FLOATING_SURFACE, IconButton, POPOVER_SURFACE, Row } from "../ui/primitives";
 
 /**
@@ -54,8 +55,13 @@ export default function WallToolbar({
   };
 
   const width = onJoin || joinBlocked ? 380 : 340;
-  const left = Math.min(Math.max(anchor.x - width / 2, 8), container.width - width - 8);
-  const top = Math.min(Math.max(anchor.y - 48, 68), container.height - 56); // clear of the header
+  // Beside the wall, clear of the header (or docked in the bottom left corner, with DOCK_MENUS).
+  const { left, top } = DOCK_MENUS
+    ? dockedPanel(container, { width, height: 40 })
+    : {
+        left: Math.min(Math.max(anchor.x - width / 2, 8), container.width - width - 8),
+        top: Math.min(Math.max(anchor.y - 48, 68), container.height - 56),
+      };
   // The menu drops below the bar unless that would run off the bottom.
   const opensUp = top + 56 + 300 > container.height;
 
@@ -76,13 +82,22 @@ export default function WallToolbar({
           onChange={(e) => setDraft(e.target.value)}
           onBlur={apply}
           onKeyDown={(e) => {
+            // ↑ / ↓: an inch longer or shorter (⇧ a foot), straight away.
+            const step = arrowStepIn(e);
+            if (step !== null) {
+              e.preventDefault();
+              const next = Math.max(0.5, (parsed !== null && !invalid ? parsed : length) + step / 12);
+              setDraft(formatFeetInches(next));
+              onLength(next);
+              return;
+            }
             if (e.key === "Enter") (e.target as HTMLInputElement).blur();
             if (e.key === "Escape") {
               setDraft(null);
               requestAnimationFrame(() => (e.target as HTMLInputElement).blur());
             }
           }}
-          title={`Type a length like 12'6", 12 6 or 12.5`}
+          title={`Type a length like 12'6", 12 6 or 12.5 · ↑ / ↓ an inch, ⇧ a foot`}
           aria-invalid={invalid}
           className={`h-8 w-full min-w-0 rounded-lg px-2 font-hand text-[15px] text-slate-900 outline-none transition-colors hover:bg-slate-100 focus:bg-white focus:ring-2 ${
             invalid ? "focus:ring-red-200" : "focus:ring-brand-200"
@@ -90,7 +105,9 @@ export default function WallToolbar({
         />
       </label>
       <span className="h-5 w-px bg-slate-200" />
-      <div className="relative shrink-0">
+      {/* Docked in the corner, its menu lines up with the bar's left end (beside the button, it
+          would run off the left of the screen); beside the wall, with the button's right. */}
+      <div className={DOCK_MENUS ? "shrink-0" : "relative shrink-0"}>
         <button
           onClick={() => setMenuOpen((o) => !o)}
           aria-haspopup="menu"
@@ -108,7 +125,7 @@ export default function WallToolbar({
         {menuOpen && (
           <div
             role="menu"
-            className={`absolute right-0 z-30 w-[330px] p-3 text-slate-700 ${POPOVER_SURFACE} ${
+            className={`absolute ${DOCK_MENUS ? "left-0" : "right-0"} z-30 w-[330px] p-3 text-slate-700 ${POPOVER_SURFACE} ${
               opensUp ? "bottom-full mb-2" : "top-full mt-2"
             }`}
           >

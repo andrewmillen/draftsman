@@ -191,9 +191,11 @@ const kindName = (o: Opening) =>
       ? "cased opening"
       : o.style === "pocket"
         ? "pocket door"
-        : o.style === "bifold"
-          ? "bifold door"
-          : "door";
+        : o.style === "slider"
+          ? "sliding door"
+          : o.style === "bifold"
+            ? "bifold door"
+            : "door";
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const roomLabel = (room: Room) => (room.name?.trim() ? room.name.trim() : "this room");

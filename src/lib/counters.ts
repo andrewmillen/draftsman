@@ -1,6 +1,7 @@
 import type { Counter, Floor, Point, Room } from "./types";
 import { roomAt } from "./rooms";
 import { wallShift } from "./wallAxis";
+import { isRoomLine, wallBuild } from "./wallTypes";
 
 /**
  * Counter runs. A run is traced along the inside faces of a room's walls, so it turns their
@@ -37,29 +38,42 @@ function signedArea(points: Point[]): number {
   return a / 2;
 }
 
+/** A wall walked one way: from node `a` to node `b`. */
+type Edge = { a: string; b: string; wallId: string };
+
 /**
- * The inside faces of a room's walls, as a closed loop, ordered so the room is on the +normal
- * side ((-dy, dx)) of each stretch. Each wall is set in by half its own thickness from where its body sits.
+ * A room's walls in order round it, each walked so the room is on its +normal side
+ * ((-dy, dx)). Null if a corner's missing.
  */
-export function roomInterior(floor: Floor, room: Room): Point[] {
+function roomCycle(floor: Floor, room: Room): Edge[] | null {
   const n = room.nodeIds.length;
   const pts = room.nodeIds.map((id) => floor.nodes[id]?.point);
-  if (n < 3 || pts.some((p) => !p)) return [];
-  const thickness = room.wallIds.map((id) => floor.walls.find((w) => w.id === id)?.thickness ?? 0.5);
-  const shifts = room.wallIds.map((id) => wallShift(floor, id));
+  if (n < 3 || pts.some((p) => !p)) return null;
   // Room on the left of each edge.
   const reversed = signedArea(pts as Point[]) < 0;
   const order = reversed ? [...Array(n).keys()].reverse() : [...Array(n).keys()];
-  const centers = order.map((i) => (pts as Point[])[i]);
-  // Edge i runs centers[i] -> centers[i + 1]. room.wallIds[k] joins nodeIds[k] -> nodeIds[k + 1],
-  // so going the other way round, the edge leaving node a for node b is wall b.
-  const edgeWall = centers.map((_, i) => (reversed ? order[(i + 1) % n] : order[i]));
-  const lines = centers.map((a, i) => {
-    const b = centers[(i + 1) % n];
+  // room.wallIds[k] joins nodeIds[k] -> nodeIds[k + 1], so going the other way round, the edge
+  // leaving node a for node b is wall b.
+  return order.map((i, k) => {
+    const next = order[(k + 1) % n];
+    return { a: room.nodeIds[i], b: room.nodeIds[next], wallId: room.wallIds[reversed ? next : i] };
+  });
+}
+
+/**
+ * The faces along a walk of walls, as a closed loop: each wall's face on its +normal side, half
+ * its thickness out from its line (and over with it if it sits off its line), joined where they
+ * meet. Where the walk doubles back, round the end of a wall, the face turns across its end.
+ */
+function facesLoop(floor: Floor, edges: Edge[]): Point[] {
+  const n = edges.length;
+  const lines = edges.map(({ a: from, b: to, wallId }) => {
+    const a = floor.nodes[from].point;
+    const b = floor.nodes[to].point;
     const nrm = unitNormal(a, b);
-    const h = thickness[edgeWall[i]] / 2;
-    // The wall's face: half its thickness in from its line, and over with it if it sits off its line.
-    const off = { x: nrm.x * h + shifts[edgeWall[i]].x, y: nrm.y * h + shifts[edgeWall[i]].y };
+    const h = (floor.walls.find((w) => w.id === wallId)?.thickness ?? 0.5) / 2;
+    const shift = wallShift(floor, wallId);
+    const off = { x: nrm.x * h + shift.x, y: nrm.y * h + shift.y };
     return { p: { x: a.x + off.x, y: a.y + off.y }, d: sub(b, a), q: { x: b.x + off.x, y: b.y + off.y } };
   });
   const loop: Point[] = [];
@@ -68,9 +82,87 @@ export function roomInterior(floor: Floor, room: Room): Point[] {
     const cur = lines[i];
     const at = meet(prev.p, prev.d, cur.p, cur.d);
     if (at) loop.push(at);
-    else loop.push(prev.q, cur.p); // straight on: a jog where the thickness changes
+    else loop.push(prev.q, cur.p); // straight on: a jog where the thickness changes; or back, round a wall's end
   }
   return loop.filter((p, i) => Math.hypot(p.x - loop[(i + 1) % loop.length].x, p.y - loop[(i + 1) % loop.length].y) > 1e-6);
+}
+
+/**
+ * The inside faces of a room's walls, as a closed loop, ordered so the room is on the +normal
+ * side ((-dy, dx)) of each stretch. Each wall is set in by half its own thickness from where its body sits.
+ */
+export function roomInterior(floor: Floor, room: Room): Point[] {
+  const cycle = roomCycle(floor, room);
+  return cycle ? facesLoop(floor, cycle) : [];
+}
+
+const TAU = Math.PI * 2;
+
+/**
+ * The faces a counter run can follow round a room: its walls' inside faces (as roomInterior),
+ * and round any wall that juts into it from one of them with a free end, a half wall at a
+ * peninsula say: out along one face, across its end, and back along the other.
+ */
+export function roomFaces(floor: Floor, room: Room): Point[] {
+  const cycle = roomCycle(floor, room);
+  if (!cycle) return [];
+
+  // Walls that close no room: what's left when loose ends are pruned away is all in loops.
+  // (Fences don't count; nor do room lines, which have no faces to run along.)
+  const solid = floor.walls.filter((w) => w.startNodeId !== w.endNodeId && wallBuild(w) !== "fence");
+  let looped = solid;
+  for (;;) {
+    const degree = new Map<string, number>();
+    for (const w of looped) {
+      degree.set(w.startNodeId, (degree.get(w.startNodeId) ?? 0) + 1);
+      degree.set(w.endNodeId, (degree.get(w.endNodeId) ?? 0) + 1);
+    }
+    const next = looped.filter((w) => (degree.get(w.startNodeId) ?? 0) > 1 && (degree.get(w.endNodeId) ?? 0) > 1);
+    if (next.length === looped.length) break;
+    looped = next;
+  }
+  const inLoop = new Set(looped.map((w) => w.id));
+  const loose = new Map<string, { to: string; wallId: string }[]>();
+  for (const w of solid) {
+    if (inLoop.has(w.id) || isRoomLine(w) || !floor.nodes[w.startNodeId] || !floor.nodes[w.endNodeId]) continue;
+    for (const [from, to] of [
+      [w.startNodeId, w.endNodeId],
+      [w.endNodeId, w.startNodeId],
+    ]) {
+      if (!loose.has(from)) loose.set(from, []);
+      loose.get(from)!.push({ to, wallId: w.id });
+    }
+  }
+  if (loose.size === 0) return facesLoop(floor, cycle);
+
+  const at = (id: string) => floor.nodes[id].point;
+  const angle = (from: string, to: string) => Math.atan2(at(to).y - at(from).y, at(to).x - at(from).x);
+  const turn = (a: number) => ((a % TAU) + TAU) % TAU;
+  const used = new Set<string>();
+  const edges: Edge[] = [];
+  // At node v, reached from `back`'s way: out and back along each loose wall on the room's side,
+  // the first one round from `back` first, up to `limit` round.
+  const detour = (v: string, back: number, limit: number) => {
+    const out = (loose.get(v) ?? [])
+      .filter((e) => !used.has(e.wallId))
+      .map((e) => ({ ...e, round: turn(back - angle(v, e.to)) }))
+      .filter((e) => e.round > 1e-9 && e.round < limit - 1e-9)
+      .sort((x, y) => x.round - y.round);
+    for (const e of out) {
+      if (used.has(e.wallId)) continue;
+      used.add(e.wallId);
+      edges.push({ a: v, b: e.to, wallId: e.wallId });
+      detour(e.to, angle(e.to, v), TAU);
+      edges.push({ a: e.to, b: v, wallId: e.wallId });
+    }
+  };
+  cycle.forEach((edge, k) => {
+    edges.push(edge);
+    const next = cycle[(k + 1) % cycle.length];
+    const back = angle(edge.b, edge.a);
+    detour(edge.b, back, turn(back - angle(next.a, next.b)) || TAU);
+  });
+  return facesLoop(floor, edges);
 }
 
 function perimeterLengths(loop: Point[]): { cum: number[]; total: number } {
@@ -159,7 +251,7 @@ export function traceRun(loop: Point[], from: number, to: number): Point[] {
 export function faceNear(floor: Floor, p: Point, reach: number): { loop: Point[]; s: number } | null {
   const room = roomAt(floor, p);
   if (!room) return null;
-  const loop = roomInterior(floor, room);
+  const loop = roomFaces(floor, room);
   if (loop.length < 3) return null;
   const { s, distance } = projectToLoop(loop, p);
   return distance <= reach ? { loop, s } : null;
@@ -176,7 +268,7 @@ export function counterOnLoop(floor: Floor, c: Pick<Counter, "points">): { loop:
   const mid = { x: (a.x + b.x) / 2 + n.x * 0.25, y: (a.y + b.y) / 2 + n.y * 0.25 };
   const room = roomAt(floor, mid);
   if (!room) return null;
-  const loop = roomInterior(floor, room);
+  const loop = roomFaces(floor, room);
   if (loop.length < 3) return null;
   const start = projectToLoop(loop, c.points[0]);
   if (start.distance > 0.1) return null;
@@ -312,4 +404,71 @@ export function counterLength(c: Pick<Counter, "points">): number {
     total += Math.hypot(c.points[i + 1].x - c.points[i].x, c.points[i + 1].y - c.points[i].y);
   }
   return total;
+}
+
+/** Shorter than this, what's left of a cut run isn't worth keeping (feet). */
+const MIN_RUN_FT = 0.25;
+
+/** The run's back from `from` to `to` feet along it. */
+function subRun(points: Point[], from: number, to: number): Point[] {
+  const out: Point[] = [];
+  let walked = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const at = (s: number) => {
+      const t = len > 0 ? (s - walked) / len : 0;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    };
+    const lo = Math.max(from, walked);
+    const hi = Math.min(to, walked + len);
+    if (hi > lo + EPS) {
+      if (out.length === 0) out.push(at(lo));
+      out.push(at(hi));
+    }
+    walked += len;
+  }
+  return out;
+}
+
+/**
+ * A base run with the stretch under `footprint` (a fridge's, say) taken out of it: the run on
+ * either side of it, or one of them if it's at an end, or none if it covered the run. Measured
+ * along each leg the footprint sits across, front to back. Null if it doesn't touch the run.
+ */
+export function cutRun(c: Counter, footprint: Point[]): Omit<Counter, "id">[] | null {
+  let walked = 0;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < c.points.length - 1; i++) {
+    const a = c.points[i];
+    const b = c.points[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len < EPS) continue;
+    const dir = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+    const nrm = unitNormal(a, b);
+    const along = footprint.map((p) => (p.x - a.x) * dir.x + (p.y - a.y) * dir.y);
+    const across = footprint.map((p) => (p.x - a.x) * nrm.x + (p.y - a.y) * nrm.y);
+    // Over this leg: some way in from its back, short of its front, and along it.
+    const overlaps =
+      Math.max(...across) > 1 / 48 &&
+      Math.min(...across) < c.depth - 1 / 48 &&
+      Math.max(...along) > 1 / 48 &&
+      Math.min(...along) < len - 1 / 48;
+    if (overlaps) {
+      lo = Math.min(lo, walked + Math.max(0, Math.min(...along)));
+      hi = Math.max(hi, walked + Math.min(len, Math.max(...along)));
+    }
+    walked += len;
+  }
+  if (lo > hi) return null;
+  const { id: _id, ...rest } = c;
+  void _id;
+  return [
+    [0, lo],
+    [hi, walked],
+  ]
+    .filter(([from, to]) => to - from >= MIN_RUN_FT)
+    .map(([from, to]) => ({ ...rest, points: subRun(c.points, from, to) }));
 }

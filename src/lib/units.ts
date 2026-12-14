@@ -78,3 +78,12 @@ export function parseFeetInches(input: string): number | null {
   const n = fraction(s);
   return Number.isFinite(n) ? n : null;
 }
+
+/**
+ * ↑ / ↓ in a length field: an inch up or down, a foot with Shift. The step in inches, or null
+ * for any other key.
+ */
+export function arrowStepIn(e: { key: string; shiftKey: boolean }): number | null {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return null;
+  return (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 12 : 1);
+}

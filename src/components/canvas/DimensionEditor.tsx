@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Point } from "@/lib/types";
-import { formatFeetInches, parseFeetInches } from "@/lib/units";
+import { arrowStepIn, formatFeetInches, parseFeetInches } from "@/lib/units";
 import { FLOATING_SURFACE } from "../ui/primitives";
 
 /** Shortest run a dimension can be set to (feet). */
@@ -58,12 +58,19 @@ export default function DimensionEditor({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => finish(true)}
         onKeyDown={(e) => {
+          // ↑ / ↓: an inch more or less (⇧ a foot). Enter applies it, as with a typed one.
+          const step = arrowStepIn(e);
+          if (step !== null) {
+            e.preventDefault();
+            setDraft(formatFeetInches(Math.max(MIN_RUN_FT, (invalid ? length : parsed) + step / 12)));
+            return;
+          }
           if (e.key === "Enter") finish(true);
           if (e.key === "Escape") finish(false);
         }}
         aria-label="Dimension"
         aria-invalid={invalid}
-        title={`Type a length like 12'6", 12 6 or 12.5. Everything ${vertical ? "below" : "to the right of"} this run moves to fit.`}
+        title={`Type a length like 12'6", 12 6 or 12.5 (↑ / ↓ an inch, ⇧ a foot), then Enter. Everything ${vertical ? "below" : "to the right of"} this run moves to fit.`}
         className={`h-8 w-28 rounded-lg px-2 text-center font-hand text-[15px] text-slate-900 outline-none ring-2 ${
           invalid ? "ring-red-200" : "ring-brand-200"
         }`}

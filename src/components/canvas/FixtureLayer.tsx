@@ -31,8 +31,10 @@ import {
   fixtureStack,
   fixtureType,
   sharedChimneys,
+  outsideChimney,
   sinkCount,
   type SharedChimney,
+  type OutsideChimney,
 } from "@/lib/fixtures";
 import { isStair } from "@/lib/stairs";
 import { drawStair, type StairView } from "./stairDrawing";
@@ -81,6 +83,7 @@ export function FixtureDrawings({
             font,
             part,
             chimney: chimneys?.get(fixture.id),
+            outside: part === "hearth" ? null : outsideChimney(floor, fixture, chimneys?.has(fixture.id)),
             under: isStair(fixture.kind) ? arriving : undefined,
           });
         }
@@ -127,13 +130,63 @@ export function StairsFromBelow({
   );
 }
 
+/**
+ * Chimneys that stand outside on the floors below, rising past this one: the stack, outside the
+ * wall, with its flue. They belong to their fireplaces, so they're moved and changed there.
+ */
+export function ChimneysFromBelow({ floors, zoom, pan }: { floors: Floor[]; zoom: number; pan: Point }) {
+  return (
+    <Shape
+      listening={false}
+      sceneFunc={(context) => {
+        const ctx = context._context;
+        const toScreen = (p: Point) => worldToScreen(p, zoom, pan);
+        const pxPerFoot = PIXELS_PER_FOOT * zoom;
+        const heavy = Math.max(0.9, Math.min(1.3, pxPerFoot * 0.05));
+        const fine = heavy * 0.75;
+        for (const floor of floors) {
+          const shared = sharedChimneys(floor.fixtures);
+          for (const f of floor.fixtures) {
+            const stack = outsideChimney(floor, f, shared.has(f.id));
+            if (!stack) continue;
+            const W = f.width / 2;
+            const at = (u: number, v: number) => toScreen(fixturePoint(f, u, v));
+            const poly = (pts: Point[], stroke: string, width: number, fill?: string) => {
+              ctx.save();
+              ctx.beginPath();
+              pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+              ctx.closePath();
+              if (fill) {
+                ctx.fillStyle = fill;
+                ctx.fill();
+              }
+              ctx.lineJoin = "round";
+              ctx.strokeStyle = stroke;
+              ctx.lineWidth = width;
+              ctx.stroke();
+              ctx.restore();
+            };
+            const body = [at(-W, stack.outside), at(W, stack.outside), at(W, stack.far), at(-W, stack.far)];
+            poly(body, INK, heavy, POCHE);
+            hatchPolygons(ctx, [body], at(0, 0), GRAPHITE);
+            hatchPolygons(ctx, [body], at(0, 0), GRAPHITE, -1);
+            const { width: fw, depth: fd } = stack.flue;
+            const mid = (stack.outside + stack.far) / 2;
+            poly([at(-fw / 2, mid - fd / 2), at(fw / 2, mid - fd / 2), at(fw / 2, mid + fd / 2), at(-fw / 2, mid + fd / 2)], GRAPHITE, fine, PAPER);
+          }
+        }
+      }}
+    />
+  );
+}
+
 type FixtureHitsProps = {
   floor: Floor;
   zoom: number;
   pan: Point;
   onSelect: (id: string) => void;
-  /** Where its center is being dragged to; `free` with ⌘ held, to skip snapping. */
-  onMove: (fixture: Fixture, center: Point, free: boolean) => void;
+  /** Where its center is being dragged to; `free` with ⌘ held, to skip snapping; `shift` to keep it in line. */
+  onMove: (fixture: Fixture, center: Point, free: boolean, shift: boolean) => void;
   /** Bracket a drag, so it's one undo step. */
   onMoveStart: () => void;
   onMoveEnd: () => void;
@@ -150,7 +203,7 @@ export default function FixtureHits({ floor, zoom, pan, onSelect, onMove, onMove
           zoom={zoom}
           pan={pan}
           onSelect={() => onSelect(fixture.id)}
-          onMove={(center, free) => onMove(fixture, center, free)}
+          onMove={(center, free, shift) => onMove(fixture, center, free, shift)}
           onMoveStart={onMoveStart}
           onMoveEnd={onMoveEnd}
         />
@@ -172,7 +225,7 @@ function FixtureHit({
   zoom: number;
   pan: Point;
   onSelect: () => void;
-  onMove: (center: Point, free: boolean) => void;
+  onMove: (center: Point, free: boolean, shift: boolean) => void;
   onMoveStart: () => void;
   onMoveEnd: () => void;
 }) {
@@ -215,7 +268,7 @@ function FixtureHit({
         e.target.position({ x: 0, y: 0 });
         const at = pointerWorld(e);
         if (!at) return;
-        onMove({ x: at.x + grabRef.current.x, y: at.y + grabRef.current.y }, snapOff(e.evt));
+        onMove({ x: at.x + grabRef.current.x, y: at.y + grabRef.current.y }, snapOff(e.evt), e.evt.shiftKey);
       }}
       onDragEnd={(e) => {
         e.target.position({ x: 0, y: 0 });
@@ -293,6 +346,8 @@ type DrawOptions = {
   part?: DrawPart;
   /** A masonry fireplace's partner behind it, if it's back to back with one. */
   chimney?: SharedChimney;
+  /** A masonry fireplace's chimney, where it stands outside past the wall behind. */
+  outside?: OutsideChimney | null;
   /** A stair: which floor it's seen from (the one it climbs from, unless said), and the outlines of stairs coming up under it. */
   view?: StairView;
   under?: Point[][];
@@ -312,7 +367,7 @@ type DrawPart = "all" | "hearth" | "body";
 export function drawFixture(
   ctx: CanvasRenderingContext2D,
   f: Fixture,
-  { toScreen, pxPerFoot, color, font, part = "all", chimney, view = "up", under }: DrawOptions
+  { toScreen, pxPerFoot, color, font, part = "all", chimney, outside, view = "up", under }: DrawOptions
 ) {
   if (isStair(f.kind)) {
     if (part !== "hearth") drawStair(ctx, f, { toScreen, pxPerFoot, color, font, view, under });
@@ -496,6 +551,13 @@ export function drawFixture(
       // Under the counter, so dashed.
       dashedBox(-W, -D, W, D);
       letter("DW", 0, 0);
+      break;
+    }
+    case "bar-fridge": {
+      // Under the counter too: dashed (that's what tells it from a full-height one), lettered
+      // as a fridge is.
+      dashedBox(-W, -D, W, D);
+      letter("REF", 0, 0);
       break;
     }
     case "island": {
@@ -703,6 +765,8 @@ export function drawFixture(
       // the wall between them is masonry too, and the hatching runs through all three.
       const raw = (u: number, v: number) => toScreen(fixturePoint(f, u, v));
       const outline = () => {
+        // With its chimney outside, it's one mass of brick from its face out past the wall.
+        if (outside) return path([[-W, outside.far], [W, outside.far], [W, D], [-W, D]], ink, heavy);
         if (!chimney) return path(mass, ink, heavy);
         const pts = [raw(chimney.to, -D), raw(W, -D), raw(W, D), raw(-W, D), raw(-W, -D), raw(chimney.from, -D)];
         ctx.save();
@@ -719,6 +783,8 @@ export function drawFixture(
       const massScreen = mass.map(([u, v]) => at(u, v));
       const pieces = [massScreen];
       const sides: [Point, Point][] = [];
+      // The chimney outside: the masonry runs on through the wall (filling over it) and out.
+      if (outside) pieces.push([at(-W, -D), at(W, -D), at(W, outside.far), at(-W, outside.far)]);
       if (chimney?.leads) {
         const far = -D - chimney.through;
         pieces.push([raw(chimney.from, -D), raw(chimney.to, -D), raw(chimney.to, far), raw(chimney.from, far)]);
@@ -758,6 +824,12 @@ export function drawFixture(
         [opening / 2, D],
       ];
       path(firebox, ink, heavy, PAPER);
+      // The flue rises in the chimney outside: its clay liner, seen from above.
+      if (outside) {
+        const { width: fw, depth: fd } = outside.flue;
+        const mid = (outside.outside + outside.far) / 2;
+        path([[-fw / 2, mid - fd / 2], [fw / 2, mid - fd / 2], [fw / 2, mid + fd / 2], [-fw / 2, mid + fd / 2]], light, fine, PAPER);
+      }
       outline();
       break;
     }

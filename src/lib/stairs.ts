@@ -29,6 +29,8 @@ export const RISERS = 14;
 export const STAIR_WIDTHS_IN = [36, 42, 48];
 /** Clear floor wanted at the foot and the head of a stair, the way it runs (IRC R311.7.6). */
 export const LANDING_FT = 3;
+/** The open wells a U stair can have between its flights (inches): none, up to two feet. */
+export const STAIR_WELLS_IN = [0, 6, 12, 24];
 
 const T = TREAD_IN / 12;
 
@@ -56,18 +58,18 @@ function turnTreads(kind: StairKind): number {
  * first flight runs back to front, its second across the back, so moving the turn up the stair
  * lengthens one leg of its box and shortens the other.
  */
-export function stairSizeIn(kind: StairKind, widthIn: number, upper?: number): { widthIn: number; depthIn: number } {
+export function stairSizeIn(kind: StairKind, widthIn: number, upper?: number, wellIn = 0): { widthIn: number; depthIn: number } {
   const run = flightTreads(kind) * TREAD_IN;
   if (kind === "stair") return { widthIn: run, depthIn: widthIn };
-  if (kind === "stair-u") return { widthIn: widthIn * 2, depthIn: widthIn + run };
+  if (kind === "stair-u") return { widthIn: widthIn * 2 + wellIn, depthIn: widthIn + run };
   const after = clampUpper(kind, upper ?? flightTreads(kind));
   return { widthIn: widthIn + after * TREAD_IN, depthIn: widthIn + (turnTreads(kind) - after) * TREAD_IN };
 }
 
 /** How wide the stair itself is (feet), from its box. */
-export function stairWidth(f: Pick<Fixture, "kind" | "width" | "depth">): number {
+export function stairWidth(f: Pick<Fixture, "kind" | "width" | "depth" | "well">): number {
   if (f.kind === "stair") return f.depth;
-  if (f.kind === "stair-u") return f.width / 2;
+  if (f.kind === "stair-u") return (f.width - (f.well ?? 0)) / 2;
   // Both legs are the stair's width plus their treads, and the treads add up to a set number.
   return (f.width + f.depth - turnTreads(f.kind as StairKind) * T) / 2;
 }
@@ -97,7 +99,7 @@ export type StairPlan = {
   pieces: Local[][];
   /** Every riser, as a line across the flight. The first is its foot; the last, the floor above. */
   risers: [Local, Local][];
-  /** Lines inside the footprint that aren't risers: the divider between a U's two flights. */
+  /** Lines inside the footprint that aren't risers: the divider between a U's two flights (or, with a well between them, each flight's inside edge). */
   dividers: [Local, Local][];
   /** The line you walk, up the middle from the foot to the top. */
   walk: Local[];
@@ -117,7 +119,7 @@ export type StairPlan = {
 /** A plan is cut 4' above the floor: about six and a half risers up. */
 const CUT_TREADS = 6.5;
 
-export function stairPlan(f: Pick<Fixture, "kind" | "width" | "depth">): StairPlan {
+export function stairPlan(f: Pick<Fixture, "kind" | "width" | "depth" | "well">): StairPlan {
   const kind = f.kind as StairKind;
   const W = stairWidth(f);
   // Treads in the first flight: the cut falls in it (it's 6 1/2 risers up, or just short of the
@@ -146,23 +148,28 @@ export function stairPlan(f: Pick<Fixture, "kind" | "width" | "depth">): StairPl
   }
 
   if (kind === "stair-u") {
+    // Up the left flight, round the landing at the back, and up the right. With a well, the
+    // flights stand apart, open between them from the landing to the front.
+    const X = f.width / 2;
     const D = f.depth / 2;
+    const left = -X + W;
+    const right = X - W;
     const landing = -D + W;
     const b = D - cutAt;
     return {
-      outline: [[-W, -D], [W, -D], [W, D], [-W, D]],
-      pieces: [[[-W, -D], [W, -D], [W, D], [-W, D]]],
+      outline: [[-X, -D], [X, -D], [X, D], [-X, D]],
+      pieces: [[[-X, -D], [X, -D], [X, D], [-X, D]]],
       risers: [
-        ...Array.from({ length: n + 1 }, (_, k) => [[-W, D - k * T], [0, D - k * T]] as [Local, Local]),
-        ...Array.from({ length: n + 1 }, (_, k) => [[0, landing + k * T], [W, landing + k * T]] as [Local, Local]),
+        ...Array.from({ length: n + 1 }, (_, k) => [[-X, D - k * T], [left, D - k * T]] as [Local, Local]),
+        ...Array.from({ length: n + 1 }, (_, k) => [[right, landing + k * T], [X, landing + k * T]] as [Local, Local]),
       ],
-      dividers: [[[0, landing], [0, D]]],
-      walk: [[-W / 2, D], [-W / 2, -D + W / 2], [W / 2, -D + W / 2], [W / 2, D]],
-      below: [[-W, D], [0, D], [0, b - slant], [-W, b + slant]],
-      breakLine: [[-W, b + slant], [0, b - slant]],
-      cut: [-W / 2, b],
-      foot: { at: [-W / 2, D], out: [0, 1] },
-      head: { at: [W / 2, D], out: [0, 1] },
+      dividers: right - left > 1e-6 ? [[[left, landing], [left, D]], [[right, landing], [right, D]]] : [[[left, landing], [left, D]]],
+      walk: [[-X + W / 2, D], [-X + W / 2, -D + W / 2], [X - W / 2, -D + W / 2], [X - W / 2, D]],
+      below: [[-X, D], [left, D], [left, b - slant], [-X, b + slant]],
+      breakLine: [[-X, b + slant], [left, b - slant]],
+      cut: [-X + W / 2, b],
+      foot: { at: [-X + W / 2, D], out: [0, 1] },
+      head: { at: [X - W / 2, D], out: [0, 1] },
     };
   }
 

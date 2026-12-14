@@ -56,7 +56,12 @@ export default function RoomMenu({
   const [draft, setDraft] = useState(room.name ?? "");
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Not when the menu opens (a click on a room shouldn't grab the keyboard), only when you
+  // switch to the Room tab yourself, to name it.
+  const shownTab = useRef(tab);
   useEffect(() => {
+    if (shownTab.current === tab) return;
+    shownTab.current = tab;
     if (tab === "room" && !room.name) inputRef.current?.focus();
     // Only when switching tabs: re-focusing as the name changes would fight the user.
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -39,6 +39,7 @@ import {
 } from "./planOps";
 import { WALL_BUILDS, WALL_BUILD_ORDER, WALL_TYPES, classifyWalls, wallBuild } from "./wallTypes";
 import { reseatOnMovedWalls } from "./reseat";
+import { copyItems, pasteItems, pasteOffset, type Clip } from "./clipboard";
 import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN } from "./catalog";
 import { outwardSide } from "./openingPlacement";
 import { guessSite, readSite, today, type Site } from "./sun";
@@ -48,12 +49,15 @@ import {
   FIXTURE_TYPES,
   PLACING_CATEGORIES,
   carriedWith,
+  cutsCounters,
+  fixtureCorners,
   fixtureType,
   islandContents,
   squareDegrees,
   type FixtureSize,
   type PlacingCategory,
 } from "./fixtures";
+import { cutRun } from "./counters";
 
 export const DEFAULT_WALL_THICKNESS = 0.5; // feet (6")
 const DEFAULT_GRID_SIZE = 1 / 12; // feet (1"), matches the grid's inch subdivisions
@@ -147,6 +151,8 @@ export type PlanState = {
   selectedNoteId: string | null;
   /** What's picked with the Multi-select tool. */
   multiSelection: MultiSelection;
+  /** What was last copied or cut, ready to paste: on any floor, or into another plan. */
+  clipboard: Clip | null;
   /** The kind of door and window the Door and Window tools place next. */
   openingPresets: OpeningPresets;
   /** What the Bath, Appliance and Furniture tools each place next, and the size last used for each kind. */
@@ -242,7 +248,16 @@ export type PlanState = {
 
   // Fixture actions
   addFixture: (input: Omit<Fixture, "id">) => Fixture;
-  updateFixture: (id: string, patch: FixturePatch) => void;
+  /**
+   * Cuts the base runs a fridge stands on, making room for it: what's left either side stays
+   * (the first piece keeps the run's id). Does nothing for anything else, or if it's clear.
+   */
+  cutCountersUnder: (fixtureId: string) => void;
+  /**
+   * An island moved or turned takes what's set into it along: what sits in its outline, or, when
+   * given, just `carry` (as when a copy sits right on top of it, sink on sink).
+   */
+  updateFixture: (id: string, patch: FixturePatch, carry?: string[]) => void;
   deleteFixture: (id: string) => void;
 
   // Counter actions
@@ -292,6 +307,29 @@ export type PlanState = {
   setMultiSelection: (selection: MultiSelection) => void;
   /** Deletes everything in the multi-selection, as one undo step. */
   deleteSelection: () => void;
+  /**
+   * Copies what's picked (the multi-selection, or else the one wall, fixture or counter
+   * selected) to the clipboard. False if there was nothing to copy.
+   */
+  copySelection: () => boolean;
+  /** Copies what's picked, then takes it off the floor, as one undo step. */
+  cutSelection: () => boolean;
+  /**
+   * Pastes the clipboard onto this floor, in the spot it came from unless that's taken (see
+   * pasteOffset), and picks it with Multi-select, ready to drag or nudge into place.
+   */
+  paste: () => boolean;
+  /**
+   * Puts a copy of what's given right on top of it, changing nothing else (not the selection,
+   * not the clipboard): the start of an ⌥-drag, which then carries one of the two away. Returns
+   * what was made, and each copy's id by its original's.
+   */
+  cloneInPlace: (picks: MultiSelection) => { pasted: MultiSelection; ids: Map<string, string> } | null;
+  /**
+   * ⌘D: what's picked, copied and pasted in one go (stepping over, as a paste beside the original
+   * does), without touching the clipboard.
+   */
+  duplicate: () => boolean;
 
   // Tool / view
   setTool: (tool: Tool) => void;
@@ -386,6 +424,31 @@ export type FixturePreset = {
 const FIXTURE_KINDS: FixtureKind[] = FIXTURE_TYPES.map((t) => t.id);
 
 /** These fixtures' ids, and those of whatever's set into any islands among them (which go with them). */
+/** What's picked: the multi-selection, or else the one wall, fixture or counter selected. */
+function currentPicks(state: PlanState): MultiSelection {
+  const m = state.multiSelection;
+  if (m.walls.length + m.openings.length + m.fixtures.length + m.counters.length > 0) return m;
+  return {
+    walls: state.selectedWallId ? [state.selectedWallId] : [],
+    openings: [],
+    fixtures: state.selectedFixtureId ? [state.selectedFixtureId] : [],
+    counters: state.selectedCounterId ? [state.selectedCounterId] : [],
+  };
+}
+
+/** The floor without what's picked: walls take their doors and windows, islands their sinks. */
+function removePicks(f: Floor, picks: MultiSelection): Floor {
+  const { walls, openings, fixtures, counters } = picks;
+  const goneFixtures = withIslandContents(f.fixtures, fixtures);
+  const kept = {
+    ...f,
+    openings: f.openings.filter((o) => !openings.includes(o.id)),
+    fixtures: f.fixtures.filter((x) => !goneFixtures.has(x.id)),
+    counters: f.counters.filter((x) => !counters.includes(x.id)),
+  };
+  return walls.length > 0 ? classifyWalls(deleteWallsOp(kept, walls)) : kept;
+}
+
 function withIslandContents(fixtures: Fixture[], ids: string[]): Set<string> {
   const out = new Set(ids);
   for (const f of fixtures) if (out.has(f.id)) for (const x of islandContents(fixtures, f)) out.add(x.id);
@@ -527,6 +590,21 @@ const planStore: StateCreator<PlanState> = (set, get) => {
     };
   }
 
+  /** Pastes a clip onto the floor you're on and picks it with Multi-select. */
+  function pasteHere(clip: Clip): boolean {
+    const state = get();
+    const floor = state.floors.find((f) => f.id === state.activeFloorId);
+    if (!floor) return false;
+    const { floor: next, pasted } = pasteItems(floor, clip, pasteOffset(floor, clip));
+    set((s) => ({
+      ...commit(s, s.floors.map((f) => (f.id === floor.id ? next : f))),
+      ...NO_SELECTION,
+      tool: "multiselect",
+      multiSelection: pasted,
+    }));
+    return true;
+  }
+
   return {
     ...initial,
     // No plan is open yet: loading one says what format its data is in.
@@ -534,6 +612,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
     past: [],
     future: [],
     tool: "wall",
+    clipboard: null,
     gridSize: DEFAULT_GRID_SIZE,
     fitPending: false,
     sunOn: false,
@@ -908,7 +987,28 @@ const planStore: StateCreator<PlanState> = (set, get) => {
       return fixture;
     },
 
-    updateFixture: (id, patch) =>
+    cutCountersUnder: (fixtureId) =>
+      set((state) => {
+        const floor = state.floors.find((f) => f.id === state.activeFloorId);
+        const fixture = floor?.fixtures.find((f) => f.id === fixtureId);
+        if (!floor || !fixture || !cutsCounters(fixture.kind)) return {};
+        const footprint = fixtureCorners(fixture);
+        let changed = false;
+        const counters = floor.counters.flatMap((c) => {
+          const cut = c.kind === "base" ? cutRun(c, footprint) : null;
+          if (!cut) return [c];
+          changed = true;
+          return cut.map((piece, i) => ({ ...piece, id: i === 0 ? c.id : nanoid() }));
+        });
+        if (!changed) return {};
+        const kept = new Set(counters.map((c) => c.id));
+        return {
+          ...commit(state, mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, counters }))),
+          selectedCounterId: state.selectedCounterId && kept.has(state.selectedCounterId) ? state.selectedCounterId : null,
+        };
+      }),
+
+    updateFixture: (id, patch, carry) =>
       set((state) =>
         commit(
           state,
@@ -919,7 +1019,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
             // An island takes what's set into it (a sink, a cooktop) along when it moves or turns.
             const carried =
               next.kind === "island" && (patch.center || patch.rotation !== undefined)
-                ? new Set(islandContents(f.fixtures, was).map((x) => x.id))
+                ? new Set(carry ?? islandContents(f.fixtures, was).map((x) => x.id))
                 : null;
             return {
               ...f,
@@ -1129,20 +1229,56 @@ const planStore: StateCreator<PlanState> = (set, get) => {
 
     deleteSelection: () =>
       set((state) => {
-        const { walls, openings, fixtures, counters } = state.multiSelection;
-        if (walls.length + openings.length + fixtures.length + counters.length === 0) return {};
-        const floors = mapActiveFloor(state.floors, state.activeFloorId, (f) => {
-          const goneFixtures = withIslandContents(f.fixtures, fixtures);
-          const kept = {
-            ...f,
-            openings: f.openings.filter((o) => !openings.includes(o.id)),
-            fixtures: f.fixtures.filter((x) => !goneFixtures.has(x.id)),
-            counters: f.counters.filter((x) => !counters.includes(x.id)),
-          };
-          return walls.length > 0 ? classifyWalls(deleteWallsOp(kept, walls)) : kept;
-        });
+        const picks = state.multiSelection;
+        if (picks.walls.length + picks.openings.length + picks.fixtures.length + picks.counters.length === 0) return {};
+        const floors = mapActiveFloor(state.floors, state.activeFloorId, (f) => removePicks(f, picks));
         return { ...commit(state, floors), ...NO_SELECTION };
       }),
+
+    copySelection: () => {
+      const state = get();
+      const floor = state.floors.find((f) => f.id === state.activeFloorId);
+      const clip = floor && copyItems(floor, currentPicks(state));
+      if (!clip) return false;
+      set({ clipboard: clip });
+      return true;
+    },
+
+    cutSelection: () => {
+      const state = get();
+      const picks = currentPicks(state);
+      const floor = state.floors.find((f) => f.id === state.activeFloorId);
+      const clip = floor && copyItems(floor, picks);
+      if (!clip) return false;
+      set((s) => ({
+        clipboard: clip,
+        ...commit(s, mapActiveFloor(s.floors, s.activeFloorId, (f) => removePicks(f, picks))),
+        ...NO_SELECTION,
+      }));
+      return true;
+    },
+
+    cloneInPlace: (picks) => {
+      const state = get();
+      const floor = state.floors.find((f) => f.id === state.activeFloorId);
+      const clip = floor && copyItems(floor, picks);
+      if (!floor || !clip) return null;
+      const { floor: next, pasted, ids } = pasteItems(floor, clip, { x: 0, y: 0 });
+      set((s) => commit(s, s.floors.map((f) => (f.id === floor.id ? next : f))));
+      return { pasted, ids };
+    },
+
+    paste: () => {
+      const clip = get().clipboard;
+      return !!clip && pasteHere(clip);
+    },
+
+    duplicate: () => {
+      const state = get();
+      const floor = state.floors.find((f) => f.id === state.activeFloorId);
+      const clip = floor && copyItems(floor, currentPicks(state));
+      return !!clip && pasteHere(clip);
+    },
 
     setTool: (tool) =>
       set((state) => ({

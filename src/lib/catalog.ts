@@ -12,6 +12,12 @@ export const DOOR_STYLES: { id: DoorStyle; label: string; description: string }[
   { id: "single", label: "Single", description: "One hinged leaf. The everyday interior door." },
   { id: "double", label: "Double", description: "Two leaves meeting in the middle, for wide openings and closets." },
   { id: "french", label: "French", description: "A glazed pair, usually opening onto a patio or between living spaces." },
+  {
+    id: "slider",
+    label: "Sliding",
+    description:
+      "A sliding glass patio door: two glass panels in a frame, one sliding past the other. Lets in light like a window and takes no swing space. 5' and 6' are the usual sizes; 8' for a wide opening.",
+  },
   { id: "pocket", label: "Pocket", description: "Slides into the wall. Saves swing space in tight rooms, but needs clear wall beside it." },
   {
     id: "bifold",
@@ -66,6 +72,8 @@ export const PAIR_DOOR_WIDTHS_IN = [48, 60, 72];
 /** Widths (inches) for bifolds: one pair of panels up to 3', a double bifold from 4'. */
 export const BIFOLD_WIDTHS_IN = [24, 30, 32, 36, 48, 60, 72];
 export const BIFOLD_PAIR_MIN_IN = 48;
+/** Widths (inches) for sliding patio doors: two panels, 5', 6' or 8' across. */
+export const SLIDER_DOOR_WIDTHS_IN = [60, 72, 96];
 /** Widths (inches) for cased openings and archways, which run wider than doors. */
 export const OPENING_WIDTHS_IN = [30, 36, 48, 60, 72, 96];
 /** Standard residential door height: 6'-8". */
@@ -78,13 +86,29 @@ export const BAY_WINDOW_WIDTHS_IN = [48, 60, 72, 96];
 export const DEFAULT_DOOR_WIDTH_IN = 32;
 export const DEFAULT_WINDOW_WIDTH_IN = 36;
 
+/**
+ * Whether a width typed in by hand carries over to another style: it wasn't one of the old
+ * style's standard widths, and it's within the new style's range (a bay is never under 48").
+ * A flat window has no top end: it's as wide as the wall allows.
+ */
+function keepsCustom(options: number[], currentIn: number, fromOptions: number[] | undefined): boolean {
+  if (!fromOptions || fromOptions.includes(currentIn)) return false;
+  const max = options === WINDOW_WIDTHS_IN ? Infinity : Math.max(...options);
+  return currentIn >= Math.min(...options) && currentIn <= max;
+}
+
 export function windowWidthOptions(style: WindowStyle | undefined): number[] {
   return style === "bay" ? BAY_WINDOW_WIDTHS_IN : WINDOW_WIDTHS_IN;
 }
 
-/** The closest standard width for a window style, e.g. when switching a 36" fixed window to a bay. */
-export function nearestStandardWindowWidth(style: WindowStyle | undefined, currentIn: number): number {
+/**
+ * The closest standard width for a window style, e.g. when switching a 36" fixed window to a bay.
+ * A width typed in by hand (not a standard one for `from`, the style it was) is kept, if the new
+ * style comes that size.
+ */
+export function nearestStandardWindowWidth(style: WindowStyle | undefined, currentIn: number, from?: WindowStyle): number {
   const options = windowWidthOptions(style);
+  if (keepsCustom(options, currentIn, from && windowWidthOptions(from))) return currentIn;
   return options.reduce((best, w) => (Math.abs(w - currentIn) < Math.abs(best - currentIn) ? w : best));
 }
 
@@ -110,12 +134,13 @@ export function isPairStyle(style: DoorStyle | undefined): boolean {
 export function doorWidthOptions(style: DoorStyle | undefined): number[] {
   if (style === "opening") return OPENING_WIDTHS_IN;
   if (style === "bifold") return BIFOLD_WIDTHS_IN;
+  if (style === "slider") return SLIDER_DOOR_WIDTHS_IN;
   return isPairStyle(style) ? PAIR_DOOR_WIDTHS_IN : SINGLE_DOOR_WIDTHS_IN;
 }
 
 /** Whether a door style has a leaf that swings out into the room. */
 export function swings(style: DoorStyle | undefined): boolean {
-  return style !== "pocket" && style !== "opening";
+  return style !== "pocket" && style !== "opening" && style !== "slider";
 }
 
 /** Whether a door or window has a casement-style pair of leaves, hinged at both jambs. */
@@ -141,8 +166,9 @@ export function swingReach(opening: Pick<Opening, "kind" | "style" | "windowStyl
 }
 
 /** The closest standard width for a style, e.g. when switching a 32" single door to a pair. */
-export function nearestStandardWidth(style: DoorStyle | undefined, currentIn: number): number {
+export function nearestStandardWidth(style: DoorStyle | undefined, currentIn: number, from?: DoorStyle): number {
   const options = doorWidthOptions(style);
+  if (keepsCustom(options, currentIn, from && doorWidthOptions(from))) return currentIn;
   if (isPairStyle(style) && currentIn < 48) return 60;
   // A cased opening narrower than a 36" door reads as a missing door, not a passage.
   if (style === "opening" && currentIn < 36) return 36;

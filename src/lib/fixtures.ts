@@ -1,4 +1,4 @@
-import type { Fixture, FixtureKind, Floor, Point } from "./types";
+import type { Fixture, FixtureKind, Floor, Point, Wall } from "./types";
 import { wallPolygon } from "./geometry";
 import { roomAt } from "./rooms";
 import { angledCorners, counterPieces } from "./counters";
@@ -185,7 +185,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Fridge",
     name: "Refrigerator",
     category: "appliance",
-    description: "Stands at the end of a counter run, a little deeper than the counter. Keep its door clear of corners and leave counter beside it for unloading.",
+    description: "Stands at the end of a counter run, a little deeper than the counter. Keep its door clear of corners and leave counter beside it for unloading. Dropped on a run, it cuts the run there to make room.",
     sizes: [30, 33, 36].map((widthIn) => ({ widthIn, depthIn: 30 })),
   },
   {
@@ -194,6 +194,16 @@ export const FIXTURE_TYPES: FixtureType[] = [
     category: "appliance",
     description: "Under the counter, so it's drawn dashed. Keep it within 36\" of the sink, so dishes go straight from one to the other.",
     sizes: [18, 24].map((widthIn) => ({ widthIn, depthIn: 24 })),
+    inCounter: true,
+  },
+  {
+    id: "bar-fridge",
+    label: "Bar fridge",
+    name: "Under-counter fridge",
+    category: "appliance",
+    description:
+      "A mini fridge for drinks or wine, under the counter like a dishwasher, so it's drawn dashed. 15\" fits a gap, 24\" a full cabinet's width. Handy at a bar or the end of an island, out of the cook's way.",
+    sizes: [15, 18, 24].map((widthIn) => ({ widthIn, depthIn: 24 })),
     inCounter: true,
   },
   {
@@ -368,7 +378,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Masonry",
     name: "Masonry fireplace",
     category: "fireplace",
-    description: `Brick or stone, with a chimney up the wall behind. Code wants a hearth of brick or stone ${HEARTH_FRONT_IN}" out in front and ${HEARTH_SIDE_IN}" past each side of the opening: keep furniture and rugs off it.`,
+    description: `Brick or stone, its chimney up the wall behind it (on an outside wall, standing outside it). Code wants a hearth of brick or stone ${HEARTH_FRONT_IN}" out in front and ${HEARTH_SIDE_IN}" past each side of the opening: keep furniture and rugs off it.`,
     // A 36", 42" or 48" opening in its surround of masonry.
     sizes: [
       { widthIn: 60, depthIn: 24 },
@@ -481,6 +491,14 @@ export const FIXTURE_TYPES: FixtureType[] = [
   },
 ];
 
+/**
+ * What stands on the floor full height where a counter run could be, so dropping one on a run
+ * cuts the run there, making room for it: a fridge.
+ */
+export function cutsCounters(kind: FixtureKind): boolean {
+  return kind === "fridge";
+}
+
 export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   fireplace: { widthIn: 60, depthIn: 24 },
   "corner-fireplace": { widthIn: 54, depthIn: 54 },
@@ -495,6 +513,7 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   range: { widthIn: 30, depthIn: 26 },
   fridge: { widthIn: 36, depthIn: 30 },
   dishwasher: { widthIn: 24, depthIn: 24 },
+  "bar-fridge": { widthIn: 24, depthIn: 24 },
   island: { widthIn: 72, depthIn: 36 },
   washer: { widthIn: 27, depthIn: 30 },
   dryer: { widthIn: 27, depthIn: 30 },
@@ -926,18 +945,57 @@ export function flipFixture(f: Pick<Fixture, "rotation" | "mirrored">, axis: Fli
 
 /** Whether a fixture's back is up against a wall's face (within an inch, past any standoff). */
 export function backAgainstWall(floor: Floor, f: Fixture): boolean {
+  return wallBehind(floor, f) !== null;
+}
+
+/**
+ * The wall a fixture's back is up against (within an inch, past any standoff), and how far its
+ * back is from the wall's centerline (feet). Null if it isn't against one.
+ */
+export function wallBehind(floor: Floor, f: Fixture): { wall: Wall; distance: number } | null {
   const back = fixturePoint(f, 0, -f.depth / 2);
   const reach = wallGap(f.kind) + 1 / 12;
-  return floor.walls.some((wall) => {
-    if (isRoomLine(wall)) return false;
+  let best: { wall: Wall; distance: number } | null = null;
+  for (const wall of floor.walls) {
+    if (isRoomLine(wall)) continue;
     const [a, b] = wallEnds(floor, wall);
-    if (!a || !b) return false;
+    if (!a || !b) continue;
     const len2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
-    if (len2 < 1e-9) return false;
+    if (len2 < 1e-9) continue;
     const t = Math.max(0, Math.min(1, ((back.x - a.x) * (b.x - a.x) + (back.y - a.y) * (b.y - a.y)) / len2));
     const d = Math.hypot(back.x - (a.x + (b.x - a.x) * t), back.y - (a.y + (b.y - a.y) * t));
-    return d <= wall.thickness / 2 + reach;
-  });
+    if (d <= wall.thickness / 2 + reach && (!best || d < best.distance)) best = { wall, distance: d };
+  }
+  return best;
+}
+
+/** How far an outside chimney stands out past the wall's outside face (feet): 2'. */
+export const CHIMNEY_OUT_FT = 2;
+
+/**
+ * A masonry fireplace's chimney standing outside the house: brick from the fireplace's back,
+ * through the wall behind it, out past the wall's far face. In the fireplace's own coordinates
+ * (v back from its middle, as fixturePoint takes them): masonry from v = -depth/2 back to
+ * `far`, the stretch outside the wall from `outside` to `far`, and the flue liner (feet across
+ * and deep) in the middle of that.
+ */
+export type OutsideChimney = { outside: number; far: number; flue: { width: number; depth: number } };
+
+/**
+ * Where a masonry fireplace's chimney stands outside: set so, or, by default, when the wall
+ * behind it is an exterior wall (a fireplace on an outside wall is built with its chimney out
+ * past it). Null when it rises inside, has no wall behind it, or shares one back to back.
+ */
+export function outsideChimney(floor: Floor, f: Fixture, shared?: boolean): OutsideChimney | null {
+  if (f.kind !== "fireplace" || f.chimney === "inside" || shared) return null;
+  const behind = wallBehind(floor, f);
+  if (!behind) return null;
+  if (f.chimney !== "outside" && behind.wall.type !== "exterior") return null;
+  const D = f.depth / 2;
+  const outside = -D - behind.distance - behind.wall.thickness / 2;
+  // A 13x13 liner for a 36" opening, 13x18 for wider ones, its long side along the wall.
+  const flue = fireplaceOpening(f.width) <= 3 + 1e-6 ? { width: 13 / 12, depth: 13 / 12 } : { width: 18 / 12, depth: 13 / 12 };
+  return { outside, far: outside - CHIMNEY_OUT_FT, flue };
 }
 
 /**
@@ -1211,7 +1269,8 @@ export function placeFixture(
     for (const piece of counterPieces(counter)) {
       const run = { x: piece[1].x - piece[0].x, y: piece[1].y - piece[0].y };
       const along = Math.abs(run.x * dir.y - run.y * dir.x) < 0.1 * Math.hypot(run.x, run.y);
-      if (type.inCounter && along) continue;
+      // (A fridge goes in too: dropped on a run, the run's cut to make room for it.)
+      if ((type.inCounter || cutsCounters(spec.kind)) && along) continue;
       const span = project(piece);
       if (span) spans.push(span);
     }

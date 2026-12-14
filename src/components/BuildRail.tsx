@@ -60,7 +60,7 @@ const SHELL_TOOLS: RailTool[] = [
 const FITTING_TOOLS: RailTool[] = [
   { id: "bath", label: "Bath", shortcut: "B", tip: "Add toilets, vanities, tubs and showers · press B again for the next type, ⇧B to go back", Icon: FixtureIcon },
   { id: "counter", label: "Counter", shortcut: "C", tip: "Draw counters and cabinets along walls, or add an island · press C again for the next type, ⇧C to go back", Icon: CounterIcon },
-  { id: "appliance", label: "Appliance", shortcut: "A", tip: "Add the sink, range, fridge, dishwasher, washer and dryer · press A again for the next type, ⇧A to go back", Icon: ApplianceIcon },
+  { id: "appliance", label: "Appliance", shortcut: "A", tip: "Add the sink, range, fridge, dishwasher, bar fridge, washer and dryer · press A again for the next type, ⇧A to go back", Icon: ApplianceIcon },
   { id: "fireplace", label: "Fireplace", shortcut: "E", tip: "Add a fireplace or wood stove, with its hearth · press E again for the next type, ⇧E to go back", Icon: FireplaceIcon },
   { id: "furniture", label: "Furniture", shortcut: "F", tip: "Add beds, sofas, tables and chairs · press F again for the next type, ⇧F to go back", Icon: FurnitureIcon },
 ];
@@ -237,7 +237,7 @@ function DoorPanel() {
         types={DOOR_STYLES}
         value={preset.style}
         columns={3}
-        onPick={(id) => setDoorPreset({ style: id, widthIn: nearestStandardWidth(id, preset.widthIn) })}
+        onPick={(id) => setDoorPreset({ style: id, widthIn: nearestStandardWidth(id, preset.widthIn, preset.style) })}
       />
 
       <WidthLabel />
@@ -275,7 +275,7 @@ function WindowPanel() {
         types={WINDOW_STYLES}
         value={preset.style}
         columns={3}
-        onPick={(id) => setWindowPreset({ style: id, widthIn: nearestStandardWindowWidth(id, preset.widthIn) })}
+        onPick={(id) => setWindowPreset({ style: id, widthIn: nearestStandardWindowWidth(id, preset.widthIn, preset.style) })}
       />
 
       <WidthLabel />

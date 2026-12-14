@@ -164,6 +164,7 @@ function OpeningSymbol({
   return (
     <Group>
       <Line
+        name="opening"
         points={hitPolygon}
         closed
         fill="#000"
@@ -322,6 +323,67 @@ function drawDoor(ctx: CanvasRenderingContext2D, { opening, frame, toScreen, pxP
       const b = toScreen({ x: gapEnd.x + normal.x * side, y: gapEnd.y + normal.y * side });
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (style === "slider") {
+    // Two glass panels, each a little over half the width, in tracks a little apart across the
+    // wall and overlapping at the middle, as a sliding window's sashes are. The one that slides
+    // runs on the inside track (the "swing" side) and closes at the "hinge" end; an arrow on it
+    // points the way it opens, across the fixed one.
+    const w = opening.width;
+    const track = Math.min(half * 0.35, 1.5 / 12);
+    const panelT = Math.min(half * 0.3, 1.75 / 12);
+    const panel = (from: number, to: number, center: number, key: string) => {
+      drawLeafRect(
+        ctx,
+        [at(gapStart, from, center - panelT / 2), at(gapStart, to, center - panelT / 2), at(gapStart, to, center + panelT / 2), at(gapStart, from, center + panelT / 2)].map(
+          toScreen
+        ),
+        color,
+        `${opening.id}:${key}`
+      );
+      // The glass, a light line down the panel.
+      const g0 = toScreen(at(gapStart, from + w * 0.03, center));
+      const g1 = toScreen(at(gapStart, to - w * 0.03, center));
+      ctx.save();
+      ctx.strokeStyle = lightColor;
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(g0.x, g0.y);
+      ctx.lineTo(g1.x, g1.y);
+      ctx.stroke();
+      ctx.restore();
+    };
+    const atEnd = Boolean(opening.hingeAtEnd);
+    const sliding: [number, number] = atEnd ? [w * 0.44, w] : [0, w * 0.56];
+    const fixed: [number, number] = atEnd ? [0, w * 0.56] : [w * 0.44, w];
+    panel(fixed[0], fixed[1], -track, "fixed");
+    panel(sliding[0], sliding[1], track, "sliding");
+    // The arrow: out from the panel's middle, the way it slides, just inside the room.
+    const way = atEnd ? -1 : 1;
+    const mid = (sliding[0] + sliding[1]) / 2;
+    const reach = Math.min(w * 0.22, 1.25);
+    const off = half + Math.min(0.35, w * 0.06);
+    const tail = toScreen(at(gapStart, mid - (way * reach) / 2, off));
+    const head = toScreen(at(gapStart, mid + (way * reach) / 2, off));
+    const len = Math.hypot(head.x - tail.x, head.y - tail.y) || 1;
+    const ux = (head.x - tail.x) / len;
+    const uy = (head.y - tail.y) / len;
+    const barb = Math.min(6, len * 0.3);
+    ctx.save();
+    ctx.strokeStyle = lightColor;
+    ctx.lineWidth = 0.8;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(tail.x, tail.y);
+    ctx.lineTo(head.x, head.y);
+    for (const s of [1, -1]) {
+      ctx.moveTo(head.x, head.y);
+      ctx.lineTo(head.x - ux * barb - uy * barb * 0.55 * s, head.y - uy * barb + ux * barb * 0.55 * s);
     }
     ctx.stroke();
     ctx.restore();

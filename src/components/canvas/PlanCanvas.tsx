@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Group, Layer, Rect, Shape, Stage, Text } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import type Konva from "konva";
@@ -20,6 +20,7 @@ import {
 } from "@/lib/geometry";
 import DimensionLayer, { DimensionHits, dimensionRuns, type DimensionRun } from "./DimensionLayer";
 import DimensionEditor from "./DimensionEditor";
+import { DOCK_MENUS, DOCK_RESERVE } from "./placePanel";
 import GridLayer from "./GridLayer";
 import OpeningLayer from "./OpeningLayer";
 import RoomLayer, { RoomHighlight, roomLabelAnchor } from "./RoomLayer";
@@ -32,6 +33,7 @@ import { useSheetStore } from "@/lib/sheet";
 import FloorLayer from "./FloorLayer";
 import SelectionBar from "./SelectionBar";
 import { boxFrom, combine, itemAt, itemsInBox } from "@/lib/selection";
+import { describeClip } from "@/lib/clipboard";
 import {
   EMPTY_SELECTION,
   WALL_PRESET_ORDER,
@@ -39,6 +41,7 @@ import {
   presetFixtureSize,
   presetWallThicknessIn,
   toolCategory,
+  type MultiSelection,
   type OpeningPatch,
 } from "@/lib/store";
 import {
@@ -59,7 +62,8 @@ import { checkFloor, issuesFor } from "@/lib/checks";
 import { NO_GUIDES, evenlySpaced, snapOpeningOffset, type OpeningGuides } from "@/lib/openingSnap";
 import WallToolbar from "./WallToolbar";
 import SmartGuides from "./SmartGuides";
-import { alignOffset, alignPoint, type AlignGuide } from "@/lib/alignment";
+import { alignFaces, alignOffset, alignPoint, outlineEdges, type AlignGuide } from "@/lib/alignment";
+import { isStair } from "@/lib/stairs";
 import ZoomControls from "./ZoomControls";
 import { BulbIcon } from "../ui/Icons";
 import WallLayer from "./WallLayer";
@@ -67,7 +71,7 @@ import OpeningMenu, { canFlip, flipPart } from "./OpeningMenu";
 import { OpeningGhost, openingFrame } from "./OpeningLayer";
 import { clampOpeningOffset, isOverOpening, placeOpening, type OpeningPlacement } from "@/lib/openingPlacement";
 import WallShape from "./WallShape";
-import FixtureHits, { FixtureDrawings, FixtureGhost, StairsFromBelow } from "./FixtureLayer";
+import FixtureHits, { ChimneysFromBelow, FixtureDrawings, FixtureGhost, StairsFromBelow } from "./FixtureLayer";
 import { SunMark, SunPatches, SunShadow } from "./SunLayer";
 import { SUN_PANEL_HEIGHT } from "@/lib/sun";
 import FixtureMenu from "./FixtureMenu";
@@ -113,6 +117,11 @@ import {
   sizeAs,
   rotateDegrees,
   setInto,
+  islandContents,
+  fixtureOutline,
+  wallBehind,
+  sharedChimneys,
+  outsideChimney,
   stepFixtureSize,
   fixtureLayer,
   isPlant,
@@ -136,6 +145,9 @@ const PAN_DRAG_THRESHOLD_PX = 4;
  */
 const WHEEL_ZOOM_INTENSITY = 0.008;
 const WHEEL_ZOOM_MAX_DELTA = 25;
+/** What an ⌥-drag with Select copies, by the name of its hit shape. */
+const COPYABLE = new Set(["wall", "fixture", "opening", "outdoor", "note"]);
+
 /** How close (screen px) the cursor must be to a corner or wall to snap to it, at any zoom. */
 const SNAP_TOLERANCE_PX = 10;
 
@@ -203,6 +215,7 @@ function contextualHint({
   hasWalls,
   wallsLocked,
   multiCount,
+  clipboard,
   placing,
   placingSwings,
   blocked,
@@ -219,7 +232,7 @@ function contextualHint({
   tool: Tool;
   drafting: boolean;
   selectedWall: boolean;
-  /** Whether it's one stretch of a longer run of walls, so ⌘-drag pulls it out of the run. */
+  /** Whether it's one stretch of a longer run of walls, so ⌃-drag pulls it out of the run. */
   selectedWallInSeries: boolean;
   selectedOpening: "door" | "window" | null;
   /** Whether the selected door or window swings (and so can be flipped). */
@@ -229,6 +242,8 @@ function contextualHint({
   wallsLocked: boolean;
   /** How many things the Multi-select tool has picked. */
   multiCount: number;
+  /** What's on the clipboard ("4 walls · 1 door"), if anything. */
+  clipboard: string | null;
   /** What the Door or Window tool will place, e.g. "2'-8\" single door". */
   placing: string;
   /** Whether the door about to be placed has a swing (pocket doors and openings don't). */
@@ -300,7 +315,7 @@ function contextualHint({
       if (selectedOpening === "door")
         return "D for the next type, Tab for the next width · Drag or arrow keys slide it · Click another wall to add another door";
       return hasWalls
-        ? `Click a wall to add a ${placing}${placingSwings ? " · Swings toward your cursor's side" : ""} · Snaps to even spacing, ⌘ for free`
+        ? `Click a wall to add a ${placing}${placingSwings ? " · Swings toward your cursor's side, ⇧H / ⇧V flip it" : ""} · Snaps to even spacing, ⌘ for free`
         : "Draw some walls first (W)";
     case "window":
       if (selectedOpening === "window")
@@ -314,7 +329,8 @@ function contextualHint({
       return "";
     case "multiselect":
       if (wallsLocked) return "Walls are locked · Unlock them under View → Layers to select them";
-      if (multiCount > 0) return "Delete or X removes them · Shift-drag or Shift-click to add more · Esc to clear";
+      if (multiCount > 0) return "Drag or arrow keys move them, ⌥-drag a copy, ⇧ to keep in line · ⌘D duplicates · ⌘C copies, ⌘X cuts · X deletes";
+      if (clipboard) return `⌘V pastes ${clipboard} in the spot it came from · Change floors first to put it on another`;
       return "Drag right to pick what's wholly inside · Drag left to pick anything it touches · ⌘A for everything";
     case "select":
       if (selectedOpening === "door")
@@ -326,24 +342,35 @@ function contextualHint({
           ? "S for the next type, Tab for the next width · Drag or arrow keys slide it · ⇧H / ⇧V flip it"
           : "S for the next type, Tab for the next width · Drag or arrow keys slide it, ⌘ for free";
       if (selectedFixture)
-        return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Drag (⌘ for free) or arrow keys to move · X removes`;
+        return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Drag (⌘ for free, ⇧ in line, ⌥ a copy) or arrow keys to move · ⇧-click picks more · X removes`;
       if (selectedCounter) return "C switches base and upper cabinets · Delete or X removes";
       if (selectedRoom) return "Name the room and pick its floor · Enter to finish · Click another room to edit it";
       if (selectedWall && selectedWallInSeries)
-        return "W for the next material · Drag or arrow keys move it, ⌘-drag pulls it out of its run (⌥ for free) · X removes";
-      if (selectedWall) return "W for the next material · Drag or arrow keys move it, drag an end to reshape, ⌘ for free · X removes";
+        return "W for the next material · Drag or arrow keys move it, ⌥-drag a copy, ⌃-drag pulls it out of its run · ⇧-click picks more · X removes";
+      if (selectedWall) return "W for the next material · Drag or arrow keys move it, drag an end to reshape, ⌘ for free · ⇧-click picks more · X removes";
       if (wallsLocked) return "Walls are locked · Click a room to name it and pick its floor";
       return "Click anything to edit it · Click a dimension to type it · Drag the background to pan";
   }
 }
 
-function HintBar({ text }: { text: string }) {
+/** Room kept clear on the right for the zoom controls. */
+const ZOOM_RESERVE = 150;
+
+/**
+ * The hint along the bottom. Centered, unless a menu is docked in the bottom left corner: then
+ * centered in what's left to its right (cut short with an ellipsis if it can't all fit).
+ */
+function HintBar({ text, docked = false }: { text: string; docked?: boolean }) {
+  const free = `(100% - ${DOCK_RESERVE}px - ${ZOOM_RESERVE}px)`;
   return (
-    <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 select-none items-center gap-2 whitespace-nowrap rounded-full bg-white/95 py-1.5 pl-2 pr-3.5 text-xs font-medium text-slate-600 shadow-float">
-      <span className="grid h-5 w-5 place-items-center rounded-full bg-amber-100 text-amber-600">
+    <div
+      className="pointer-events-none absolute bottom-4 z-10 flex -translate-x-1/2 select-none items-center gap-2 whitespace-nowrap rounded-full bg-white/95 py-1.5 pl-2 pr-3.5 text-xs font-medium text-slate-600 shadow-float"
+      style={docked ? { left: `calc(${DOCK_RESERVE}px + ${free} / 2)`, maxWidth: `calc(${free})` } : { left: "50%" }}
+    >
+      <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-amber-100 text-amber-600">
         <BulbIcon size={13} strokeWidth={2} />
       </span>
-      {text}
+      <span className="min-w-0 truncate">{text}</span>
     </div>
   );
 }
@@ -414,6 +441,7 @@ export default function PlanCanvas() {
   const endBatch = usePlanStore((s) => s.endBatch);
   const transact = usePlanStore((s) => s.transact);
   const multiSelection = usePlanStore((s) => s.multiSelection);
+  const clipboard = usePlanStore((s) => s.clipboard);
   const openingPresets = usePlanStore((s) => s.openingPresets);
   const ignoredIssues = usePlanStore((s) => s.ignoredIssues);
   const setMultiSelection = usePlanStore((s) => s.setMultiSelection);
@@ -489,6 +517,8 @@ export default function PlanCanvas() {
   const floorBelow = useFloorBelow();
   const sunOn = usePlanStore((s) => s.sunOn);
   // The floor a stair drawn here climbs to: the next one up.
+  const allFloors = usePlanStore((s) => s.floors);
+  const floorsBelow = useMemo(() => allFloors.filter((f) => f.level < activeFloor.level), [allFloors, activeFloor.level]);
   const floorAboveName = usePlanStore((s) => {
     const active = s.floors.find((f) => f.id === s.activeFloorId);
     const above = active && s.floors.filter((f) => f.level > active.level).sort((a, b) => a.level - b.level)[0];
@@ -504,11 +534,53 @@ export default function PlanCanvas() {
   // preview is worked out from this on every render, so it updates the moment anything it
   // depends on changes (a new type or width from the keyboard, ⌘, an undo), not just on a move.
   const [placementPointer, setPlacementPointer] = useState<{ pointer: Point; free: boolean } | null>(null);
+  // ⇧H / ⇧V before placing: the door, window or fixture on the cursor flipped across the screen
+  // from how it would come in. For the tool it was set with, and the next one placed only.
+  const [placeFlipState, setPlaceFlip] = useState<{ tool: Tool; h: boolean; v: boolean }>({ tool, h: false, v: false });
+  const placeFlip = placeFlipState.tool === tool ? placeFlipState : { tool, h: false, v: false };
+  const flipsBefore = useRef<"opening" | "fixture" | null>(null);
   const drafting = chainStart !== null;
 
   const [isPanning, setIsPanning] = useState(false);
   // Holding Space pans from any tool, as in most drawing apps.
   const [spaceHeld, setSpaceHeld] = useState(false);
+  // ⌥ held, and whether the pointer is over something picked with Multi-select: together, the
+  // copy cursor, since an ⌥-drag from there duplicates.
+  const [altHeld, setAltHeld] = useState(false);
+  const [overPicked, setOverPicked] = useState(false);
+  // ⌥ as of the last key or press: read when a drag starts, to make it a copy.
+  const altRef = useRef(false);
+  // With Select: whether the pointer is over something an ⌥-drag copies, and whether a copy is
+  // being dragged now. Both for the copy cursor.
+  const [overCopyable, setOverCopyable] = useState(false);
+  const [copyDragging, setCopyDragging] = useState(false);
+  // Copies made for an ⌥-drag that are being carried: a fixture's copy by the original's id, and
+  // each copied island with just its own copied sink (not the original sitting under it).
+  const fixtureCopyRef = useRef<Map<string, string> | null>(null);
+  // Where the fixture being dragged was when the drag began: ⇧ keeps it in line with there.
+  const fixtureDragStart = useRef<Point | null>(null);
+  const selectedBefore = useRef<MultiSelection | null>(null);
+  // Multi-select came from ⇧-clicking a second thing in Select: once the picks are down to one
+  // or none, it's back to Select (with that one selected).
+  const multiFromSelect = useRef(false);
+  useEffect(() => {
+    if (tool !== "multiselect") {
+      multiFromSelect.current = false;
+      return;
+    }
+    if (!multiFromSelect.current) return;
+    const { walls, openings, fixtures, counters } = multiSelection;
+    if (walls.length + openings.length + fixtures.length + counters.length > 1) return;
+    multiFromSelect.current = false;
+    const s = usePlanStore.getState();
+    s.setTool("select");
+    if (walls[0]) s.selectWall(walls[0]);
+    else if (openings[0]) s.selectOpening(openings[0]);
+    else if (fixtures[0]) s.selectFixture(fixtures[0]);
+    else if (counters[0]) s.selectCounter(counters[0]);
+  }, [tool, multiSelection]);
+  const islandCarry = useRef<Map<string, string[]> | null>(null);
+  const stageRef = useRef<Konva.Stage>(null);
   // The Multi-select tool's selection box (screen px), and whether Shift adds to what's picked.
   const [marquee, setMarquee] = useState<{ start: Point; end: Point; additive: boolean } | null>(null);
   const isPanningRef = useRef(false);
@@ -516,6 +588,11 @@ export default function PlanCanvas() {
   const panOriginRef = useRef<Point>({ x: 0, y: 0 });
 
   const mouseDownRef = useRef<{ pos: Point; targetIsEmpty: boolean; onFixture: boolean; onNote?: boolean } | null>(null);
+  // A multi-selection being dragged: where it was grabbed (feet) and how far it's been moved so
+  // far, to the inch. `moving` once it's past the drag threshold.
+  // With ⌥ held, it's a copy that's carried away, and the originals stay.
+  const groupDrag = useRef<{ start: Point; applied: Point; moving: boolean; duplicate: boolean } | null>(null);
+  const [groupMoving, setGroupMoving] = useState<"move" | "copy" | null>(null);
   const draggedRef = useRef(false);
 
   function beginPan(from: Point) {
@@ -556,7 +633,7 @@ export default function PlanCanvas() {
   );
 
   function openingPlacementAt(pointer: Point, kind: "door" | "window", free = false): OpeningPlacement | null {
-    return placeOpening(
+    const placement = placeOpening(
       activeFloor,
       kind,
       screenToWorld(pointer, zoom, pan),
@@ -566,6 +643,20 @@ export default function PlanCanvas() {
         ? openingPresets.door
         : { widthIn: openingPresets.window.widthIn, windowStyle: openingPresets.window.style }
     );
+    if (!placement) return null;
+    return { ...placement, input: flipOpeningInput(placement.input, placement.wallStart, placement.wallEnd) };
+  }
+
+  /** A door or window about to be placed, with any ⇧H / ⇧V flips applied, as they'd look on screen. */
+  function flipOpeningInput(input: Omit<Opening, "id">, start: Point, end: Point): Omit<Opening, "id"> {
+    let next = input;
+    for (const axis of ["horizontal", "vertical"] as const) {
+      if (!(axis === "horizontal" ? placeFlip.h : placeFlip.v)) continue;
+      const part = flipPart(axis, { dir: { x: end.x - start.x, y: end.y - start.y } });
+      if (!canFlip(part, { ...next, id: "" })) continue;
+      next = part === "hinge" ? { ...next, hingeAtEnd: !next.hingeAtEnd } : { ...next, swing: next.swing === -1 ? 1 : -1 };
+    }
+    return next;
   }
 
   // Spacing guides while a door or window is slid along its wall.
@@ -698,9 +789,43 @@ export default function PlanCanvas() {
     return aligned.point;
   }
 
+  // The sides of the stairs here, and of those coming up from the floor below: a wall dragged
+  // beside one sets its face flush with it, as a stair well's walls do.
+  const stairEdges = useMemo(
+    () => outlineEdges([...activeFloor.fixtures, ...(floorBelow?.fixtures ?? [])].filter((f) => isStair(f.kind)).map(fixtureOutline)),
+    [activeFloor.fixtures, floorBelow]
+  );
+
+  /**
+   * Where a whole wall dragged by `delta` settles: either end lined up with another corner, or,
+   * first, a face flush with the side of a stair running alongside it (within snapping reach,
+   * that's surely what's meant, even when its corners happen to line up with others).
+   */
+  function snapWallMove(
+    floor: Floor,
+    ends: [Point, Point],
+    thickness: number,
+    delta: Point,
+    opts: { exclude: Set<string>; lockX?: boolean; lockY?: boolean }
+  ): { delta: Point; guides: AlignGuide[] } {
+    const corners = alignOffset(ends, delta, floor, { tolerance: snapTolerance, ...opts });
+    const faces = alignFaces(ends[0], ends[1], thickness, delta, stairEdges, { tolerance: snapTolerance, lockX: opts.lockX, lockY: opts.lockY });
+    const flush = (axis: "x" | "y") => faces.adjust[axis] !== null;
+    if (!flush("x") && !flush("y")) return corners;
+    const next = {
+      x: delta.x + (flush("x") ? faces.adjust.x! : (corners.adjust.x ?? 0)),
+      y: delta.y + (flush("y") ? faces.adjust.y! : (corners.adjust.y ?? 0)),
+    };
+    // Guides for any corners that line up exactly where it settled, and the stair's edge.
+    const exact = alignOffset(ends, next, floor, { tolerance: 0, exclude: opts.exclude });
+    return { delta: next, guides: [...exact.guides, ...faces.guides] };
+  }
+
   // Where a wall's corners were when a whole-wall drag began.
   const wallDragOriginRef = useRef<{ start: Point; end: Point } | null>(null);
-  // Set while a wall is being pulled out of its run (⌘-drag): the floor as it was, and the ids
+  // An ⌥-drag on a wall carries a copy away (its own corners, joined to nothing), not the wall.
+  const wallCopyRef = useRef<{ id: string; startNodeId: string; endNodeId: string } | null>(null);
+  // Set while a wall is being pulled out of its run (⌃-drag): the floor as it was, and the ids
   // of what the pull makes.
   const extrudeRef = useRef<{ base: Floor; ends: Set<string>; ids: ExtrudeIds } | null>(null);
 
@@ -777,7 +902,7 @@ export default function PlanCanvas() {
       const current = selected ? selected.opening.style : state.openingPresets.door.style;
       const style = nextDoorStyle(current, step);
       const fromIn = selected ? openingWidthInches(selected.opening) : state.openingPresets.door.widthIn;
-      const widthIn = nearestStandardWidth(style, fromIn);
+      const widthIn = nearestStandardWidth(style, fromIn, current);
       if (placing) setDoorPreset({ style, widthIn });
       if (selected) {
         const width = widthIn / 12;
@@ -792,7 +917,7 @@ export default function PlanCanvas() {
       const style = nextWindowStyle(current, step);
       // Bays come in wider sizes than flat windows, so the width follows the type.
       const fromIn = selected ? openingWidthInches(selected.opening) : state.openingPresets.window.widthIn;
-      const widthIn = nearestStandardWindowWidth(style, fromIn);
+      const widthIn = nearestStandardWindowWidth(style, fromIn, current);
       if (placing) setWindowPreset({ style, widthIn });
       if (selected) {
         const width = widthIn / 12;
@@ -816,20 +941,37 @@ export default function PlanCanvas() {
   function fixturePlacementAt(pointer: Point, free: boolean): { fixture: Omit<Fixture, "id">; floating: boolean } {
     const spec = fixtureSpec();
     const placed = placeFixture(activeFloor, spec, screenToWorld(pointer, zoom, pan), { tolerance: snapTolerance, free });
-    return {
-      fixture: { ...spec, center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }), ...placed.size },
-      floating: placed.wallId === null,
+    let fixture: Omit<Fixture, "id"> = {
+      ...spec,
+      center: placed.center,
+      rotation: placed.rotation,
+      ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }),
+      ...placed.size,
     };
+    // ⇧H / ⇧V before placing: flipped across the screen, where that flip makes sense for it.
+    for (const axis of ["horizontal", "vertical"] as const) {
+      if (!(axis === "horizontal" ? placeFlip.h : placeFlip.v)) continue;
+      if (canFlipFixture(activeFloor, { ...fixture, id: "" }, axis)) fixture = { ...fixture, ...flipFixture(fixture, axis) };
+    }
+    return { fixture, floating: placed.wallId === null };
   }
 
   /** Makes a placed fixture another kind or size, keeping its back where it is. */
-  function reshapeOne(f: Fixture, kind: FixtureKind, size: FixtureSize) {
+  function reshapeOne(f: Fixture, kind: FixtureKind, size: FixtureSize, well = kind === "stair-u" ? f.well : undefined) {
     // An L or a winder given a new width keeps where it turns.
     if (turnsCorner(f.kind) && turnsCorner(kind)) {
       const widthIn = Math.round(stairWidth({ kind, width: size.widthIn / 12, depth: size.depthIn / 12 }) * 12);
       size = stairSizeIn(kind, widthIn, stairTurn(f).upper);
     }
-    updateFixture(f.id, reshapeFixture(activeFloor, f, { kind, width: size.widthIn / 12, depth: size.depthIn / 12 }, snapTolerance));
+    // A U keeps the well between its flights (sizes come without one), and only a U has one.
+    if (kind === "stair-u") {
+      const widthIn = Math.round(stairWidth({ kind, width: size.widthIn / 12, depth: size.depthIn / 12 }) * 12);
+      size = stairSizeIn(kind, widthIn, undefined, Math.round((well ?? 0) * 12));
+    }
+    updateFixture(f.id, {
+      ...reshapeFixture(activeFloor, f, { kind, width: size.widthIn / 12, depth: size.depthIn / 12 }, snapTolerance),
+      well: kind === "stair-u" && well ? well : undefined,
+    });
   }
 
   /**
@@ -908,7 +1050,7 @@ export default function PlanCanvas() {
     // A sink in an island that's moving too goes with the island, not twice over.
     const moving = targets.filter((f) => !targets.some((island) => setInto(f, island)));
     transact(() => {
-      for (const f of moving) updateFixture(f.id, { center: { x: f.center.x + dx, y: f.center.y + dy } });
+      for (const f of moving) updateFixture(f.id, { center: { x: f.center.x + dx, y: f.center.y + dy } }, islandCarry.current?.get(f.id));
     });
     return true;
   }
@@ -974,6 +1116,31 @@ export default function PlanCanvas() {
     return true;
   }
 
+  /** With Multi-select, the picked counters go too, an inch or a foot. */
+  function nudgeCounters(dx: number, dy: number): boolean {
+    const state = usePlanStore.getState();
+    const floor = state.floors.find((f) => f.id === state.activeFloorId);
+    if (!floor || state.tool !== "multiselect" || !fixturesEditable) return false;
+    const targets = floor.counters.filter((c) => state.multiSelection.counters.includes(c.id));
+    if (targets.length === 0) return false;
+    transact(() => {
+      for (const c of targets) updateCounter(c.id, { points: c.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) });
+    });
+    return true;
+  }
+
+  /**
+   * Dragging a multi-selection: everything picked moves by the same amount, to the inch. Doors
+   * and windows go with their walls; one picked on its own stays put, as it can't leave its wall.
+   */
+  function moveSelectionBy(dx: number, dy: number) {
+    transact(() => {
+      nudgeFixtures(dx, dy);
+      nudgeCounters(dx, dy);
+      nudgeWalls(dx, dy);
+    });
+  }
+
   /** Arrow keys: whatever's selected that can be nudged, as one undo step. */
   function nudgeSelection(dx: number, dy: number): boolean {
     let handled = false;
@@ -981,6 +1148,7 @@ export default function PlanCanvas() {
       handled = nudgeFixtures(dx, dy);
       handled = nudgeOpenings(dx, dy) || handled;
       handled = nudgeWalls(dx, dy) || handled;
+      handled = nudgeCounters(dx, dy) || handled;
       const o = selectedOutdoorNow();
       if (o) {
         updateOutdoor(o.id, { points: o.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) });
@@ -1060,9 +1228,27 @@ export default function PlanCanvas() {
   }
 
   /** Drags a fixture, fitting it against walls as it goes (unless ⌘ is held). */
-  function dragFixture(f: Fixture, desired: Point, free: boolean) {
+  function dragFixture(grabbed: Fixture, desired: Point, free: boolean, shift = false) {
+    // An ⌥-drag carries the copy, not the one grabbed.
+    const copyId = fixtureCopyRef.current?.get(grabbed.id);
+    const state = usePlanStore.getState();
+    const f = (copyId && state.floors.find((x) => x.id === state.activeFloorId)?.fixtures.find((x) => x.id === copyId)) || grabbed;
+    // ⇧: in line with where it started, across or up and down, whichever it's gone further. It
+    // slides straight there, turned as it was (along the wall it's against, if it's against one).
+    const start = fixtureDragStart.current;
+    if (shift && start) {
+      const dx = desired.x - start.x;
+      const dy = desired.y - start.y;
+      const center = Math.abs(dx) >= Math.abs(dy) ? { x: start.x + dx, y: start.y } : { x: start.x, y: start.y + dy };
+      updateFixture(f.id, { center }, islandCarry.current?.get(f.id));
+      return;
+    }
     const placed = placeFixture(activeFloor, f, desired, { tolerance: snapTolerance, free, excludeId: f.id });
-    updateFixture(f.id, { center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }), ...placed.size });
+    updateFixture(
+      f.id,
+      { center: placed.center, rotation: placed.rotation, ...(placed.mirrored !== undefined && { mirrored: placed.mirrored }), ...placed.size },
+      islandCarry.current?.get(f.id)
+    );
   }
   const [draggingFixture, setDraggingFixture] = useState(false);
   // True while a fixture is being turned by its handle (its menu steps aside meanwhile).
@@ -1356,6 +1542,12 @@ export default function PlanCanvas() {
 
   function startOutdoorMove(o: Outdoor) {
     beginBatch();
+    // ⌥: one stays where it was, and the one dragged is the copy.
+    if (altRef.current) {
+      const { id: _id, ...rest } = o;
+      addOutdoor(rest);
+      setCopyDragging(true);
+    }
     outdoorMove.current = { outdoor: o, origin: o.points };
     setOutdoorGesture(true);
   }
@@ -1371,6 +1563,7 @@ export default function PlanCanvas() {
     if (outdoorMove.current) endBatch();
     outdoorMove.current = null;
     setOutdoorGesture(false);
+    setCopyDragging(false);
   }
 
   /**
@@ -1458,7 +1651,7 @@ export default function PlanCanvas() {
   useEffect(() => {
     function onShift(e: KeyboardEvent) {
       if (e.key === "Shift") resnapRef.current(e.type === "keydown");
-      // ⌘ (or ⌥) frees what's being placed from snapping: show that straight away too.
+      // ⌘ frees what's being placed from snapping: show that straight away too.
       if (e.key === "Meta" || e.key === "Alt") setPlacementPointer((p) => p && { ...p, free: snapOff(e) });
     }
     window.addEventListener("keydown", onShift);
@@ -1669,6 +1862,18 @@ export default function PlanCanvas() {
         return;
       }
 
+      // Copy, cut and paste: on this floor, onto another, or into another plan.
+      // ⌘D duplicates in one go, as copy and paste would, leaving the clipboard alone.
+      if (mod && !e.shiftKey && !e.altKey && (key === "c" || key === "x" || key === "v" || key === "d")) {
+        const s = usePlanStore.getState();
+        if (key === "d") e.preventDefault(); // Not the browser's bookmark.
+        if (key === "v" || key === "d") endChain();
+        const done =
+          key === "c" ? s.copySelection() : key === "x" ? s.cutSelection() : key === "v" ? s.paste() : s.duplicate();
+        if (done) e.preventDefault();
+        return;
+      }
+
       if (e.key === "Tab" && !mod && !e.altKey && noteActionsRef.current.size(e.shiftKey ? -1 : 1)) {
         e.preventDefault();
         if (target !== document.body) target.blur?.();
@@ -1755,6 +1960,15 @@ export default function PlanCanvas() {
           e.preventDefault();
           usePlanStore.getState().deleteNote(usePlanStore.getState().selectedNoteId!);
         }
+      } else if (e.shiftKey && !mod && !e.altKey && (key === "h" || key === "v") && flipsBefore.current) {
+        // ⇧H / ⇧V with something on the cursor about to be placed: flip that, before it goes in
+        // (rather than the one just placed, still selected).
+        e.preventDefault();
+        if (e.repeat) return;
+        setPlaceFlip((was) => {
+          const now = was.tool === usePlanStore.getState().tool ? was : { tool: usePlanStore.getState().tool, h: false, v: false };
+          return key === "h" ? { ...now, h: !now.h } : { ...now, v: !now.v };
+        });
       } else if (e.shiftKey && !mod && (key === "h" || key === "v") && selectedOpeningId) {
         // Flip horizontally / vertically, as in Figma. Mapped through the wall's direction so it
         // matches what you see on screen.
@@ -1861,6 +2075,34 @@ export default function PlanCanvas() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [endChain, selectWall, selectedWallId, deleteWall, selectedOpeningId, deleteOpening, setTool, undo, redo, flipDoor, openingWithFrame, setMultiSelection, deleteSelection]);
 
+  // Track ⌥ for the copy cursor. Let go while away (⌘-Tab), it may never send a keyup.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      altRef.current = e.altKey;
+      setAltHeld(e.altKey);
+    };
+    const onBlur = () => {
+      altRef.current = false;
+      setAltHeld(false);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  // With Select, ⌥ over something that can be copied, or while a copy is dragged: the copy cursor.
+  useEffect(() => {
+    const el = stageRef.current?.container();
+    if (!el || tool !== "select") return;
+    if (copyDragging || (altHeld && overCopyable)) el.style.cursor = "copy";
+    else if (el.style.cursor === "copy") el.style.cursor = overCopyable ? "move" : "";
+  }, [tool, altHeld, overCopyable, copyDragging]);
+
   // Hold Space to pan.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -1964,6 +2206,71 @@ export default function PlanCanvas() {
     setPan({ x: pan.x - e.evt.deltaX, y: pan.y - e.evt.deltaY });
   }
 
+  /**
+   * The start of an ⌥-drag: copies of what's given, right on top of the originals, as part of
+   * the drag's undo step. The copies are what get carried away (a wall's copy is joined to
+   * nothing, so the walls around the original stay as they are). Each copied island is set to
+   * carry just its own copied contents, not the originals underneath.
+   */
+  function copiesForDrag(picks: MultiSelection) {
+    const state = usePlanStore.getState();
+    const floor = state.floors.find((f) => f.id === state.activeFloorId);
+    if (!floor) return null;
+    const inside = new Map<string, string[]>();
+    for (const f of floor.fixtures) {
+      if (f.kind === "island" && picks.fixtures.includes(f.id)) inside.set(f.id, islandContents(floor.fixtures, f).map((x) => x.id));
+    }
+    const made = state.cloneInPlace(picks);
+    if (!made) return null;
+    islandCarry.current = new Map(
+      [...inside].map(([island, contents]) => [
+        made.ids.get(island) ?? island,
+        contents.map((id) => made.ids.get(id)).filter((id): id is string => !!id),
+      ])
+    );
+    return made;
+  }
+
+  /** What a Multi-select click at `pointer` (screen px) would pick: the one thing under it that isn't locked. */
+  function pickableAt(pointer: Point): MultiSelection {
+    const hit = itemAt(activeFloor, screenToWorld(pointer, zoom, pan), snapTolerance / 2);
+    const editable =
+      hit &&
+      (hit.kind === "fixture"
+        ? canEditKind(activeFloor.fixtures.find((f) => f.id === hit.id)?.kind ?? "toilet")
+        : hit.kind !== "counter" || fixturesEditable);
+    if (!hit || !editable) return EMPTY_SELECTION;
+    return {
+      walls: hit.kind === "wall" ? [hit.id] : [],
+      openings: hit.kind === "opening" ? [hit.id] : [],
+      fixtures: hit.kind === "fixture" ? [hit.id] : [],
+      counters: hit.kind === "counter" ? [hit.id] : [],
+    };
+  }
+
+  /** What's selected in Select, as picks: the one wall, door or window, fixture or counter. */
+  function selectedAsPicks(): MultiSelection {
+    const s = usePlanStore.getState();
+    return {
+      walls: s.selectedWallId ? [s.selectedWallId] : [],
+      openings: s.selectedOpeningId ? [s.selectedOpeningId] : [],
+      fixtures: s.selectedFixtureId ? [s.selectedFixtureId] : [],
+      counters: s.selectedCounterId ? [s.selectedCounterId] : [],
+    };
+  }
+
+  /** Whether the pointer (screen px) is over something picked with Multi-select. */
+  function pickedAt(pointer: Point): boolean {
+    const m = multiSelection;
+    if (m.walls.length + m.openings.length + m.fixtures.length + m.counters.length === 0) return false;
+    const hit = itemAt(activeFloor, screenToWorld(pointer, zoom, pan), snapTolerance / 2);
+    if (!hit) return false;
+    if (hit.kind === "wall") return m.walls.includes(hit.id);
+    if (hit.kind === "fixture") return m.fixtures.includes(hit.id);
+    if (hit.kind === "counter") return m.counters.includes(hit.id);
+    return m.openings.includes(hit.id) || m.walls.includes(activeFloor.openings.find((o) => o.id === hit.id)?.wallId ?? "");
+  }
+
   function handleMouseDown(e: KonvaEventObject<MouseEvent>) {
     const stage = e.target.getStage();
     if (!stage) return;
@@ -1974,7 +2281,18 @@ export default function PlanCanvas() {
     const targetIsEmpty = e.target === stage;
 
     mouseDownRef.current = { pos: pointer, targetIsEmpty, onFixture: e.target.name() === "fixture", onNote: e.target.name() === "note" };
+    // What was selected before this press, in case it's a ⇧-click that picks a second thing.
+    selectedBefore.current = tool === "select" ? selectedAsPicks() : null;
     draggedRef.current = false;
+    altRef.current = e.evt.altKey;
+    groupDrag.current = null;
+
+    // With Multi-select, pressing on something already picked grabs the lot, to drag it. (With
+    // Shift too: a Shift-click that doesn't drag still drops it from the picks, on mouseup.)
+    if (tool === "multiselect" && e.evt.button === 0 && !spaceHeld && canEditWalls && pickedAt(pointer)) {
+      const at = screenToWorld(pointer, zoom, pan);
+      groupDrag.current = { start: at, applied: { x: 0, y: 0 }, moving: false, duplicate: e.evt.altKey };
+    }
 
     // Middle-click or holding Space always pans immediately, even if the drag starts on a wall.
     if (isMiddleButton || spaceHeld) {
@@ -2046,7 +2364,49 @@ export default function PlanCanvas() {
     }
 
     const down = mouseDownRef.current;
-    // With Multi-select, a left-button drag anywhere draws a selection box.
+    if (tool === "select") {
+      const over = COPYABLE.has(e.target.name());
+      if (over !== overCopyable) setOverCopyable(over);
+      if (e.evt.altKey !== altHeld) setAltHeld(e.evt.altKey);
+    }
+    if (tool === "multiselect" && !groupDrag.current?.moving) {
+      const over = pickedAt(pointer);
+      if (over !== overPicked) setOverPicked(over);
+      if (e.evt.altKey !== altHeld) setAltHeld(e.evt.altKey);
+    }
+    // With Multi-select, a drag that starts on something picked moves everything picked.
+    const grab = groupDrag.current;
+    if (grab?.moving && !(e.evt.buttons & 1)) {
+      // Let go outside the canvas.
+      finishGroupDrag();
+      return;
+    }
+    if (tool === "multiselect" && grab && down && e.evt.buttons & 1) {
+      if (!grab.moving && distance(pointer, down.pos) <= PAN_DRAG_THRESHOLD_PX) return;
+      if (!grab.moving) {
+        grab.moving = true;
+        draggedRef.current = true;
+        setGroupMoving(grab.duplicate ? "copy" : "move");
+        beginBatch();
+        if (grab.duplicate) {
+          const made = copiesForDrag(multiSelection);
+          if (made) usePlanStore.getState().setMultiSelection(made.pasted);
+        }
+      }
+      const at = screenToWorld(pointer, zoom, pan);
+      const inch = (v: number) => Math.round(v * 12) / 12;
+      let total = { x: inch(at.x - grab.start.x), y: inch(at.y - grab.start.y) };
+      // Shift keeps it in line with where it was: straight across or straight up and down.
+      if (e.evt.shiftKey) total = Math.abs(total.x) >= Math.abs(total.y) ? { x: total.x, y: 0 } : { x: 0, y: total.y };
+      const dx = total.x - grab.applied.x;
+      const dy = total.y - grab.applied.y;
+      if (dx !== 0 || dy !== 0) {
+        moveSelectionBy(dx, dy);
+        grab.applied = total;
+      }
+      return;
+    }
+    // Otherwise a left-button drag anywhere draws a selection box.
     if (tool === "multiselect" && down && e.evt.buttons & 1) {
       if (marquee || distance(pointer, down.pos) > PAN_DRAG_THRESHOLD_PX) {
         draggedRef.current = true;
@@ -2105,13 +2465,58 @@ export default function PlanCanvas() {
     }
   }
 
+  /** Lets go of a multi-selection being dragged: the whole drag is one undo step. */
+  function finishGroupDrag(): boolean {
+    const grab = groupDrag.current;
+    groupDrag.current = null;
+    if (!grab?.moving) return false;
+    setGroupMoving(null);
+    islandCarry.current = null;
+    endBatch();
+    return true;
+  }
+
   function handleMouseUp(e: KonvaEventObject<MouseEvent>) {
     const wasPanning = isPanningRef.current;
     endPan();
 
+    if (finishGroupDrag()) {
+      mouseDownRef.current = null;
+      draggedRef.current = false;
+      return;
+    }
+
     const down = mouseDownRef.current;
     const stage = e.target.getStage();
     const pointer = stage ? getPointer(stage) : null;
+
+    // In Select, ⇧-clicking a second thing picks both, with Multi-select, to move or nudge
+    // together (another ⇧-click adds a third, or drops one). After the click, which selects
+    // what was clicked on its own first.
+    const before = selectedBefore.current;
+    selectedBefore.current = null;
+    if (
+      tool === "select" &&
+      e.evt.shiftKey &&
+      e.evt.button === 0 &&
+      !wasPanning &&
+      !draggedRef.current &&
+      down &&
+      pointer &&
+      distance(down.pos, pointer) < 4 &&
+      canEditWalls &&
+      before &&
+      before.walls.length + before.openings.length + before.fixtures.length + before.counters.length > 0
+    ) {
+      const picks = combine(before, pickableAt(pointer), true);
+      if (picks.walls.length + picks.openings.length + picks.fixtures.length + picks.counters.length > 1) {
+        setTimeout(() => {
+          multiFromSelect.current = true;
+          setTool("multiselect");
+          setMultiSelection(picks);
+        });
+      }
+    }
 
     // The sketch's Text: a note dragged somewhere, a note clicked to change it, or a spot clicked to start one.
     if (sketchNoteGrab.current) {
@@ -2168,19 +2573,7 @@ export default function PlanCanvas() {
         setMultiSelection(marquee.additive ? combine(multiSelection, picked) : picked);
       } else if (!draggedRef.current) {
         // A click picks the one thing under it; Shift-click adds or removes it.
-        const hit = itemAt(activeFloor, screenToWorld(pointer, zoom, pan), snapTolerance / 2);
-        const one =
-          hit &&
-          (hit.kind === "fixture"
-            ? canEditKind(activeFloor.fixtures.find((f) => f.id === hit.id)?.kind ?? "toilet")
-            : hit.kind !== "counter" || fixturesEditable)
-            ? {
-                walls: hit.kind === "wall" ? [hit.id] : [],
-                openings: hit.kind === "opening" ? [hit.id] : [],
-                fixtures: hit.kind === "fixture" ? [hit.id] : [],
-                counters: hit.kind === "counter" ? [hit.id] : [],
-              }
-            : EMPTY_SELECTION;
+        const one = pickableAt(pointer);
         setMultiSelection(e.evt.shiftKey ? combine(multiSelection, one, true) : one);
       }
     }
@@ -2229,6 +2622,7 @@ export default function PlanCanvas() {
         if (placement && !placement.blocked) {
           // The real one is there now, under the cursor, so the preview steps aside by itself.
           selectOpening(addOpening(placement.input).id);
+          setPlaceFlip({ tool, h: false, v: false });
         } else if (!placement && down.targetIsEmpty) {
           selectWall(null);
         }
@@ -2253,7 +2647,13 @@ export default function PlanCanvas() {
         const onColumn = columnMode && fixtureAt(activeFloor, world);
         if (toolEditable && !down.onFixture && !onColumn && !isOverOpening(activeFloor, world, snapTolerance)) {
           const { fixture } = fixturePlacementAt(pointer, snapOff(e.evt));
-          selectFixture(addFixture(fixture).id);
+          // A fridge dropped on a counter run cuts the run for it, in the same undo step.
+          transact(() => {
+            const added = addFixture(fixture);
+            usePlanStore.getState().cutCountersUnder(added.id);
+            selectFixture(added.id);
+          });
+          setPlaceFlip({ tool, h: false, v: false });
         }
       } else if (down.targetIsEmpty) {
         // In Select, clicking inside a room picks the room (to name it); anywhere else clears.
@@ -2315,10 +2715,12 @@ export default function PlanCanvas() {
         ? { wallId: "", kind: "door", offset: width / 2, width, swing: 1, hingeAtEnd: false, style: openingPresets.door.style }
         : { wallId: "", kind: "window", offset: width / 2, width, swing: 1, hingeAtEnd: false, windowStyle: openingPresets.window.style };
     // Lying flat, as if in a short stretch of wall: it turns to match a wall when it snaps on.
+    const wallStart = { x: world.x - width / 2, y: world.y };
+    const wallEnd = { x: world.x + width / 2, y: world.y };
     return {
-      input,
-      wallStart: { x: world.x - width / 2, y: world.y },
-      wallEnd: { x: world.x + width / 2, y: world.y },
+      input: flipOpeningInput(input, wallStart, wallEnd),
+      wallStart,
+      wallEnd,
       thickness: WALL_TYPES.exterior.thickness,
     };
   })();
@@ -2339,6 +2741,12 @@ export default function PlanCanvas() {
     if (fixtureInTheWay(world) || isOverOpening(activeFloor, world, snapTolerance)) return null;
     return fixturePlacementAt(placementPointer.pointer, placementPointer.free);
   })();
+  // What ⇧H / ⇧V flips: whatever's on the cursor about to be placed, if anything is.
+  const ghostShown = openingGhost || floatingGhost ? "opening" : fixtureGhost ? "fixture" : null;
+  useEffect(() => {
+    flipsBefore.current = ghostShown;
+  }, [ghostShown]);
+
   const fixtureMenuTarget = (() => {
     if (!selectedFixtureId || tool === "wall" || tool === "multiselect" || draggingFixture || turningFixture) return null;
     const fixture = activeFloor.fixtures.find((f) => f.id === selectedFixtureId);
@@ -2516,13 +2924,14 @@ export default function PlanCanvas() {
     selectedRoom: tool === "select" && Boolean(selectedRoomId),
     hasWalls: activeFloor.walls.length > 0,
     wallsLocked,
+    clipboard: clipboard ? describeClip(clipboard) : null,
     multiCount:
       multiSelection.walls.length + multiSelection.openings.length + multiSelection.fixtures.length + multiSelection.counters.length,
     placing:
       tool === "door"
         ? openingPresets.door.style === "opening"
           ? `${formatFeetInches(openingPresets.door.widthIn / 12)} cased opening`
-          : `${formatFeetInches(openingPresets.door.widthIn / 12)} ${openingPresets.door.style} door`
+          : `${formatFeetInches(openingPresets.door.widthIn / 12)} ${openingPresets.door.style === "slider" ? "sliding" : openingPresets.door.style} door`
         : `${formatFeetInches(openingPresets.window.widthIn / 12)} ${windowStyleLabel(openingPresets.window.style).toLowerCase()} window`,
     placingSwings: swings(openingPresets.door.style),
     blocked:
@@ -2611,7 +3020,12 @@ export default function PlanCanvas() {
     </Layer>
   ) : null;
 
-  const cursorClass = isPanning
+  // ⌥ over something picked, or carrying the copy an ⌥-drag made: the copy cursor.
+  const duplicating =
+    tool === "multiselect" && !isPanning && !spaceHeld && (groupMoving ? groupMoving === "copy" : overPicked && altHeld);
+  const cursorClass = duplicating
+    ? "cursor-copy"
+    : isPanning || groupMoving
     ? "cursor-grabbing"
     : spaceHeld
       ? "cursor-grab"
@@ -2702,6 +3116,21 @@ export default function PlanCanvas() {
           floorAbove={floorAboveName}
           floorBelow={floorBelow?.name ?? null}
           onMoveFloor={(direction) => usePlanStore.getState().moveFixtureToFloor(fixtureMenuTarget.fixture.id, direction)}
+          onWell={(wellIn) => {
+            const f = fixtureMenuTarget.fixture;
+            const widthIn = Math.round(stairWidth(f) * 12);
+            reshapeOne(f, f.kind, stairSizeIn("stair-u", widthIn), wellIn / 12);
+          }}
+          chimney={
+            fixtureMenuTarget.fixture.kind === "fireplace" &&
+            wallBehind(activeFloor, fixtureMenuTarget.fixture) &&
+            !sharedChimneys(activeFloor.fixtures).has(fixtureMenuTarget.fixture.id)
+              ? outsideChimney(activeFloor, fixtureMenuTarget.fixture)
+                ? "outside"
+                : "inside"
+              : null
+          }
+          onChimney={(chimney) => updateFixture(fixtureMenuTarget.fixture.id, { chimney })}
           onSize={(s) => reshapeFixtureAndPreset(fixtureMenuTarget.fixture, fixtureMenuTarget.fixture.kind, s)}
           canFlip={{
             horizontal: canFlipFixture(activeFloor, fixtureMenuTarget.fixture, "horizontal"),
@@ -2793,12 +3222,35 @@ export default function PlanCanvas() {
           }}
         />
       )}
-      <HintBar text={hint} />
+      <HintBar
+        text={hint}
+        docked={
+          DOCK_MENUS &&
+          Boolean(
+            (wallToolbarTarget && !wallGesture) ||
+              (menuTarget && !draggingOpening) ||
+              fixtureMenuTarget ||
+              (counterMenuTarget && !counterEndPointer) ||
+              outdoorMenuTarget ||
+              roomMenuTarget
+          )
+        }
+      />
       {tool === "multiselect" && !marquee && (
-        <SelectionBar floor={activeFloor} selection={multiSelection} zoom={zoom} pan={pan} onDelete={deleteSelection} />
+        <SelectionBar
+          floor={activeFloor}
+          selection={multiSelection}
+          zoom={zoom}
+          pan={pan}
+          onCopy={() => usePlanStore.getState().copySelection()}
+          onCut={() => usePlanStore.getState().cutSelection()}
+          onDelete={deleteSelection}
+        />
       )}
       {size.width > 0 && size.height > 0 && (
         <Stage
+          ref={stageRef}
+          onContextMenu={(e) => e.evt.preventDefault()}
           key={sheetStyle}
           width={size.width}
           height={size.height}
@@ -2848,6 +3300,8 @@ export default function PlanCanvas() {
             <RoomHighlight floor={activeFloor} zoom={zoom} pan={pan} roomId={visibleSelectedRoomId} />
             {/* Stairs up from the floor below arrive here: each shown in its opening, as the way down. */}
             {floorBelow && <StairsFromBelow below={floorBelow} zoom={zoom} pan={pan} font={font} part="body" />}
+            {/* Chimneys standing outside on the floors below, rising past this one. */}
+            {floorsBelow.length > 0 && <ChimneysFromBelow floors={floorsBelow} zoom={zoom} pan={pan} />}
             <WallLayer
               floor={activeFloor}
               zoom={zoom}
@@ -2920,6 +3374,7 @@ export default function PlanCanvas() {
             {showDimensions && (
               <DimensionLayer
                 floor={activeFloor}
+                below={floorsBelow}
                 zoom={zoom}
                 pan={pan}
                 font={font}
@@ -2960,7 +3415,7 @@ export default function PlanCanvas() {
             )}
             {showDimensions && !layers.dimensions.locked && canEditWalls && tool === "select" && !editingRun && (
               <DimensionHits
-                runs={dimensionRuns(activeFloor, zoom, pan)}
+                runs={dimensionRuns(activeFloor, zoom, pan, floorsBelow)}
                 onHover={setHoveredRun}
                 onPick={(run) => {
                   setHoveredRun(null);
@@ -2992,13 +3447,13 @@ export default function PlanCanvas() {
                   onWallClick={() => {
                     if (tool === "select") selectWall(wall.id);
                   }}
-                  onWallDragStart={(extrude) => {
+                  onWallDragStart={({ extrude, duplicate }) => {
                     // Remember where the wall started, so every move is relative to that and
                     // the whole drag is one undo step.
                     // Pressing on a wall and dragging selects and moves it in one go.
                     selectWall(wall.id);
                     wallDragOriginRef.current = { start, end };
-                    // ⌘ on a stretch of a longer run pulls just that stretch out of it.
+                    // ⌃ on a stretch of a longer run pulls just that stretch out of it.
                     extrudeRef.current =
                       extrude && wallInSeries(activeFloor, wall.id)
                         ? {
@@ -3009,24 +3464,36 @@ export default function PlanCanvas() {
                         : null;
                     setWallGesture(true);
                     beginBatch();
+                    // ⌥ (and not pulling it out): a copy comes away, joined to nothing, and the
+                    // wall stays.
+                    wallCopyRef.current = null;
+                    if (duplicate && !extrudeRef.current) {
+                      const made = copiesForDrag({ ...EMPTY_SELECTION, walls: [wall.id] });
+                      const copyId = made?.pasted.walls[0];
+                      const state = usePlanStore.getState();
+                      const copy = copyId && state.floors.find((f) => f.id === state.activeFloorId)?.walls.find((w) => w.id === copyId);
+                      if (copy) {
+                        wallCopyRef.current = { id: copy.id, startNodeId: copy.startNodeId, endNodeId: copy.endNodeId };
+                        selectWall(copy.id);
+                        setCopyDragging(true);
+                      }
+                    }
                   }}
-                  onWallDragMove={(delta, shift, free, alt) => {
+                  onWallDragMove={(delta, shift, free) => {
                     const origin = wallDragOriginRef.current;
                     if (!origin) return;
                     const extruding = extrudeRef.current;
                     if (extruding) {
-                      // Straight out from the wall, either way. ⌘ is what started it, so here
-                      // it's ⌥ that turns the grid and lining up off.
+                      // Straight out from the wall, either way. ⌘ turns the grid and lining up off.
                       const len = distance(origin.start, origin.end) || 1;
                       const normal = { x: -(origin.end.y - origin.start.y) / len, y: (origin.end.x - origin.start.x) / len };
                       let out = delta.x * normal.x + delta.y * normal.y;
-                      if (!alt && showGrid) out = Math.round(out / gridSize) * gridSize;
+                      if (!free && showGrid) out = Math.round(out / gridSize) * gridSize;
                       let offset = { x: normal.x * out, y: normal.y * out };
                       const lockX = Math.abs(normal.x) < 1e-6;
                       const lockY = Math.abs(normal.y) < 1e-6;
-                      if (!alt && (lockX || lockY)) {
-                        const aligned = alignOffset([origin.start, origin.end], offset, extruding.base, {
-                          tolerance: snapTolerance,
+                      if (!free && (lockX || lockY)) {
+                        const aligned = snapWallMove(extruding.base, [origin.start, origin.end], wall.thickness, offset, {
                           exclude: extruding.ends,
                           lockX,
                           lockY,
@@ -3039,34 +3506,39 @@ export default function PlanCanvas() {
                       extrudeWall(extruding.base, wall.id, offset, extruding.ids);
                       return;
                     }
+                    // An ⌥-drag moves the copy's corners.
+                    const moving = wallCopyRef.current ?? wall;
                     // Shift locks the move to whichever axis it's mostly along.
                     const locked = shift ? constrainToAxis({ x: 0, y: 0 }, delta) : delta;
                     // ⌘: exactly where it's dragged, no grid and no lining up.
                     if (free) {
                       setDragGuides([]);
                       moveNodes({
-                        [wall.startNodeId]: { x: origin.start.x + locked.x, y: origin.start.y + locked.y },
-                        [wall.endNodeId]: { x: origin.end.x + locked.x, y: origin.end.y + locked.y },
+                        [moving.startNodeId]: { x: origin.start.x + locked.x, y: origin.start.y + locked.y },
+                        [moving.endNodeId]: { x: origin.end.x + locked.x, y: origin.end.y + locked.y },
                       });
                       return;
                     }
                     // Snap the offset, not the corners, so the wall keeps its exact length and angle.
                     const gridded = showGrid ? snapToGrid(locked, gridSize) : locked;
                     // Line either end up with other corners; Shift keeps the locked axis locked.
-                    const { delta: d, guides } = alignOffset([origin.start, origin.end], gridded, activeFloor, {
-                      tolerance: snapTolerance,
-                      exclude: new Set([wall.startNodeId, wall.endNodeId]),
+                    // ...or a face flush with a stair's side.
+                    const { delta: d, guides } = snapWallMove(activeFloor, [origin.start, origin.end], wall.thickness, gridded, {
+                      exclude: new Set([moving.startNodeId, moving.endNodeId]),
                       lockX: shift && locked.x === 0,
                       lockY: shift && locked.y === 0,
                     });
                     setDragGuides(guides);
                     moveNodes({
-                      [wall.startNodeId]: { x: origin.start.x + d.x, y: origin.start.y + d.y },
-                      [wall.endNodeId]: { x: origin.end.x + d.x, y: origin.end.y + d.y },
+                      [moving.startNodeId]: { x: origin.start.x + d.x, y: origin.start.y + d.y },
+                      [moving.endNodeId]: { x: origin.end.x + d.x, y: origin.end.y + d.y },
                     });
                   }}
                   onWallDragEnd={() => {
                     wallDragOriginRef.current = null;
+                    wallCopyRef.current = null;
+                    islandCarry.current = null;
+                    setCopyDragging(false);
                     extrudeRef.current = null;
                     setWallGesture(false);
                     setDragGuides([]);
@@ -3119,9 +3591,27 @@ export default function PlanCanvas() {
                 onMoveStart={() => {
                   setDraggingFixture(true);
                   beginBatch();
+                  // ⌥: a copy comes away, and the one grabbed stays.
+                  const id = usePlanStore.getState().selectedFixtureId;
+                  fixtureDragStart.current = activeFloor.fixtures.find((f) => f.id === id)?.center ?? null;
+                  const made = altRef.current && id ? copiesForDrag({ ...EMPTY_SELECTION, fixtures: [id] }) : null;
+                  const copy = id && made?.ids.get(id);
+                  if (id && copy) {
+                    fixtureCopyRef.current = new Map([[id, copy]]);
+                    selectFixture(copy);
+                    setCopyDragging(true);
+                  }
                 }}
                 onMoveEnd={() => {
+                  // A fridge dropped on a counter run cuts the run for it (the copy, if ⌥-dragged:
+                  // that's what's selected now).
+                  const dropped = usePlanStore.getState().selectedFixtureId;
+                  if (dropped) usePlanStore.getState().cutCountersUnder(dropped);
                   setDraggingFixture(false);
+                  fixtureDragStart.current = null;
+                  fixtureCopyRef.current = null;
+                  islandCarry.current = null;
+                  setCopyDragging(false);
                   endBatch();
                 }}
               />
@@ -3193,10 +3683,19 @@ export default function PlanCanvas() {
               onMoveStart={() => {
                 setDraggingOpening(true);
                 beginBatch();
+                // ⌥: one stays where it was, and the one dragged is the copy, sliding off.
+                const state = usePlanStore.getState();
+                const o = altRef.current && state.selectedOpeningId && activeFloor.openings.find((x) => x.id === state.selectedOpeningId);
+                if (o) {
+                  const { id: _id, ...rest } = o;
+                  state.addOpening(rest);
+                  setCopyDragging(true);
+                }
               }}
               onMoveEnd={() => {
                 setDraggingOpening(false);
                 setOpeningGuides(NO_GUIDES);
+                setCopyDragging(false);
                 endBatch();
               }}
             />
@@ -3210,10 +3709,23 @@ export default function PlanCanvas() {
                 draggable={tool === "select"}
                 onPick={(note) => selectNote(note.id)}
                 onEdit={editNote}
+                onStart={(note) => {
+                  // ⌥: one stays where it was, and the one dragged is the copy.
+                  if (!altRef.current) return;
+                  beginBatch();
+                  const { id: _id, ...rest } = note;
+                  addNote(rest);
+                  setCopyDragging(true);
+                }}
                 onDrag={(id, at) => setNoteDrag({ id, at })}
                 onDrop={(id, at) => {
                   setNoteDrag(null);
                   updateNote(id, { at });
+                }}
+                onEnd={() => {
+                  if (!copyDragging) return;
+                  setCopyDragging(false);
+                  endBatch();
                 }}
               />
             )}

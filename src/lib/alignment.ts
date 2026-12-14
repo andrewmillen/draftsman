@@ -107,7 +107,7 @@ export function alignOffset(
   delta: Point,
   floor: Floor,
   opts: { tolerance: number; exclude: Set<string>; lockX?: boolean; lockY?: boolean }
-): { delta: Point; guides: AlignGuide[] } {
+): { delta: Point; guides: AlignGuide[]; adjust: { x: number | null; y: number | null } } {
   const others = candidates(floor, opts.exclude);
   let adjustX: number | null = null;
   let adjustY: number | null = null;
@@ -122,5 +122,73 @@ export function alignOffset(
   }
   const next = { x: delta.x + (adjustX ?? 0), y: delta.y + (adjustY ?? 0) };
   const guides = corners.flatMap((c) => guidesAt({ x: c.x + next.x, y: c.y + next.y }, others));
-  return { delta: next, guides };
+  return { delta: next, guides, adjust: { x: adjustX, y: adjustY } };
+}
+
+/**
+ * A straight edge a wall can be set flush against, such as a side of a stair: the line x = `at`
+ * (axis "x", running from y = `from` to `to`) or y = `at` (axis "y", from x = `from` to `to`).
+ */
+export type FlushEdge = { axis: "x" | "y"; at: number; from: number; to: number };
+
+/** The square edges of each outline given (a stair's sides, its landing's), as flush edges. */
+export function outlineEdges(outlines: Point[][]): FlushEdge[] {
+  const edges: FlushEdge[] = [];
+  for (const poly of outlines) {
+    poly.forEach((a, i) => {
+      const b = poly[(i + 1) % poly.length];
+      if (Math.abs(a.x - b.x) < 1e-6) edges.push({ axis: "x", at: a.x, from: Math.min(a.y, b.y), to: Math.max(a.y, b.y) });
+      else if (Math.abs(a.y - b.y) < 1e-6) edges.push({ axis: "y", at: a.y, from: Math.min(a.x, b.x), to: Math.max(a.x, b.x) });
+    });
+  }
+  return edges;
+}
+
+/**
+ * For moving a square (up-and-down or across) wall: the smallest extra shift that sets one of its
+ * faces flush with an edge running beside it, as a stair well's wall meets the stair's side. Only
+ * edges alongside the wall count (overlapping it, give or take `reach` feet), so a stair across
+ * the room doesn't pull it. Per axis, null where nothing's in reach.
+ */
+export function alignFaces(
+  start: Point,
+  end: Point,
+  thickness: number,
+  delta: Point,
+  edges: FlushEdge[],
+  opts: { tolerance: number; reach?: number; lockX?: boolean; lockY?: boolean }
+): { adjust: { x: number | null; y: number | null }; guides: AlignGuide[] } {
+  const reach = opts.reach ?? 1;
+  const vertical = Math.abs(start.x - end.x) < 1e-6;
+  const horizontal = Math.abs(start.y - end.y) < 1e-6;
+  const adjust: { x: number | null; y: number | null } = { x: null, y: null };
+  if (!vertical && !horizontal) return { adjust, guides: [] };
+  const axis = vertical ? "x" : "y";
+  if ((axis === "x" && opts.lockX) || (axis === "y" && opts.lockY)) return { adjust, guides: [] };
+
+  // Where the wall's centerline sits across, and the stretch it covers along, once moved.
+  const across = vertical ? start.x + delta.x : start.y + delta.y;
+  const a = vertical ? start.y + delta.y : start.x + delta.x;
+  const b = vertical ? end.y + delta.y : end.x + delta.x;
+  const [lo, hi] = [Math.min(a, b), Math.max(a, b)];
+
+  let best: { d: number; edge: FlushEdge; face: number } | null = null;
+  for (const edge of edges) {
+    if (edge.axis !== axis || edge.to < lo - reach || edge.from > hi + reach) continue;
+    for (const side of [-1, 1]) {
+      const face = across + (side * thickness) / 2;
+      const d = edge.at - face;
+      if (Math.abs(d) < opts.tolerance && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, edge, face: edge.at };
+    }
+  }
+  if (!best) return { adjust, guides: [] };
+  adjust[axis] = best.d;
+
+  // A guide down the edge, out to the wall's face where it lines up.
+  const { edge, face } = best;
+  const near = (v: number) => Math.max(edge.from, Math.min(edge.to, v));
+  const along = Math.abs(near(lo) - lo) <= Math.abs(near(hi) - hi) ? lo : hi;
+  const fromAlong = near(along) === along ? (Math.abs(edge.from - along) < Math.abs(edge.to - along) ? edge.to : edge.from) : near(along);
+  const pt = (alongV: number) => (vertical ? { x: face, y: alongV } : { x: alongV, y: face });
+  return { adjust, guides: [{ from: pt(fromAlong), to: pt(along) }] };
 }

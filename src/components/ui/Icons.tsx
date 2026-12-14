@@ -309,6 +309,13 @@ export function DoorStyleIcon({ style, size = 28, className }: { style: string; 
           <path d="M15 25h12.5" strokeWidth={2.2} />
         </>
       )}
+      {style === "slider" && (
+        <>
+          <path d="M0.5 25h3M28.5 25h3" {...wall} />
+          <path d="M3.5 22.6h14.5v2.2H3.5ZM14 25.2h14.5v2.2H14Z" {...thin} />
+          <path d="M6 18.5h7M11 16.5l2 2-2 2" {...arc} />
+        </>
+      )}
       {style === "opening" && (
         <>
           <path d="M0.5 25h5M26.5 25h5" {...wall} />
@@ -322,7 +329,7 @@ export function DoorStyleIcon({ style, size = 28, className }: { style: string; 
           <path d="M3.5 25l5.5-8.5L14.5 25M28.5 25L23 16.5 17.5 25" />
         </>
       )}
-      {style !== "single" && style !== "double" && style !== "french" && style !== "pocket" && style !== "bifold" && style !== "opening" && (
+      {style !== "single" && style !== "double" && style !== "french" && style !== "slider" && style !== "pocket" && style !== "bifold" && style !== "opening" && (
         <>
           <path d="M0.5 25h5M26.5 25h5" {...wall} />
           <path d="M5.5 22.5h21M5.5 27.5h21M5.5 22.5v5M26.5 22.5v5" {...thin} />
@@ -451,6 +458,13 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <rect x="4.5" y="3.5" width="23" height="25" rx="1" />
           <path d="M4.5 24.5h23" {...thin} />
           <path d="M11 14.5h10" {...thin} />
+        </>
+      )}
+      {kind === "bar-fridge" && (
+        <>
+          <rect x="7.5" y="8.5" width="17" height="19" rx="1" strokeDasharray="3 2.2" />
+          <path d="M7.5 12.5h17" {...thin} />
+          <path d="M20.5 15.5v6" {...thin} />
         </>
       )}
       {kind === "dishwasher" && (
@@ -759,6 +773,15 @@ export const CopyIcon = (p: IconProps) => (
   <Svg {...p}>
     <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
     <path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2" />
+  </Svg>
+);
+
+/** Scissors: cut. */
+export const ScissorsIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <circle cx="6.5" cy="7" r="2.5" />
+    <circle cx="6.5" cy="17" r="2.5" />
+    <path d="M8.6 8.4 19.5 17M8.6 15.6 19.5 7" />
   </Svg>
 );
 
