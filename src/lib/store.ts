@@ -12,6 +12,8 @@ import type {
   Outdoor,
   OutdoorKind,
   OutdoorMaterial,
+  Note,
+  NoteSize,
   Point,
   SketchStroke,
   Tool,
@@ -141,6 +143,8 @@ export type PlanState = {
   selectedCounterId: string | null;
   /** A patio, deck, porch or path. */
   selectedOutdoorId: string | null;
+  /** A note lettered on the plan. */
+  selectedNoteId: string | null;
   /** What's picked with the Multi-select tool. */
   multiSelection: MultiSelection;
   /** The kind of door and window the Door and Window tools place next. */
@@ -155,8 +159,10 @@ export type PlanState = {
   outdoorPreset: OutdoorPreset;
   /** A plan was just opened without a saved view: frame it once the canvas knows its size. */
   fitPending: boolean;
-  /** What the Sketch tool does: draw with the pencil, or rub strokes out. */
-  sketchMode: "pencil" | "eraser";
+  /** What the Sketch tool does: draw with the pencil, rub out, or letter notes. */
+  sketchMode: SketchMode;
+  /** How big the Text tool (and the sketch's lettering) letters next. */
+  noteSize: NoteSize;
   /**
    * How the sketch is seen against the plan: under it as usual, over a dimmed plan
    * ("see-through", for tracing it with any tool), or on its own (only while sketching).
@@ -249,11 +255,18 @@ export type PlanState = {
 
   // Sketch (each floor's own)
   addSketchStroke: (points: Point[]) => void;
-  /** Rubs out strokes, as one undo step. */
+  /** Rubs out strokes and the sketch's notes, as one undo step. */
   deleteSketchStrokes: (ids: string[]) => void;
-  /** Rubs out the whole sketch on this floor. Undoable. */
+  /** Rubs out the whole sketch on this floor, lettering and all. Undoable. */
   clearSketch: () => void;
-  setSketchMode: (mode: "pencil" | "eraser") => void;
+  setSketchMode: (mode: SketchMode) => void;
+
+  // Notes
+  addNote: (input: Omit<Note, "id">) => Note;
+  updateNote: (id: string, patch: Partial<Omit<Note, "id">>) => void;
+  deleteNote: (id: string) => void;
+  selectNote: (id: string | null) => void;
+  setNoteSize: (size: NoteSize) => void;
   /** Sets how the sketch is seen. "only" switches to the Sketch tool; anything but "plan" shows the sketch. */
   setSketchView: (view: SketchView) => void;
   /** ⇧Q: the next view. Sketching, plan → see-through → sketch only; with another tool, plan ↔ see-through. */
@@ -307,6 +320,7 @@ export type PlanState = {
 
 /** The subset of state that's saved with a plan. Undo history and selection stay in memory. */
 export type SketchView = "plan" | "through" | "only";
+export type SketchMode = "pencil" | "eraser" | "text";
 
 export type PersistedPlan = Pick<
   PlanState,
@@ -441,6 +455,7 @@ const NO_SELECTION = {
   selectedFixtureId: null,
   selectedCounterId: null,
   selectedOutdoorId: null,
+  selectedNoteId: null,
   multiSelection: EMPTY_SELECTION,
 } as const;
 
@@ -450,7 +465,14 @@ function validSelection(
   activeFloorId: string,
   selection: Pick<
     PlanState,
-    "selectedWallId" | "selectedOpeningId" | "selectedRoomId" | "selectedFixtureId" | "selectedCounterId" | "selectedOutdoorId" | "multiSelection"
+    | "selectedWallId"
+    | "selectedOpeningId"
+    | "selectedRoomId"
+    | "selectedFixtureId"
+    | "selectedCounterId"
+    | "selectedOutdoorId"
+    | "selectedNoteId"
+    | "multiSelection"
   >
 ) {
   const floor = floors.find((f) => f.id === activeFloorId);
@@ -461,6 +483,7 @@ function validSelection(
     selectedFixtureId: x,
     selectedCounterId: c,
     selectedOutdoorId: od,
+    selectedNoteId: n,
     multiSelection: m,
   } = selection;
   const counters = new Set(floor?.counters.map((i) => i.id));
@@ -474,6 +497,7 @@ function validSelection(
     selectedFixtureId: x && fixtures.has(x) ? x : null,
     selectedCounterId: c && counters.has(c) ? c : null,
     selectedOutdoorId: od && floor?.outdoors?.some((o) => o.id === od) ? od : null,
+    selectedNoteId: n && floor?.notes?.some((i) => i.id === n) ? n : null,
     multiSelection:
       m.walls.length + m.openings.length + m.fixtures.length + m.counters.length === 0
         ? m
@@ -514,6 +538,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
     fitPending: false,
     sunOn: false,
     sketchMode: "pencil",
+    noteSize: "medium",
     sketchView: "plan",
     ...NO_SELECTION,
 
@@ -993,16 +1018,52 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         const gone = new Set(ids);
         return commit(
           state,
-          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, sketch: (f.sketch ?? []).filter((s) => !gone.has(s.id)) }))
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({
+            ...f,
+            sketch: (f.sketch ?? []).filter((s) => !gone.has(s.id)),
+            notes: (f.notes ?? []).filter((n) => !(n.sketch && gone.has(n.id))),
+          }))
         );
       }),
 
     clearSketch: () =>
       set((state) => {
         const floor = state.floors.find((f) => f.id === state.activeFloorId);
-        if (!floor?.sketch?.length) return {};
-        return commit(state, mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, sketch: [] })));
+        if (!floor?.sketch?.length && !floor?.notes?.some((n) => n.sketch)) return {};
+        return commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, sketch: [], notes: (f.notes ?? []).filter((n) => !n.sketch) }))
+        );
       }),
+
+    addNote: (input) => {
+      const note: Note = { id: nanoid(), ...input };
+      set((state) => commit(state, mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, notes: [...(f.notes ?? []), note] }))));
+      return note;
+    },
+
+    updateNote: (id, patch) =>
+      set((state) =>
+        commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({
+            ...f,
+            notes: (f.notes ?? []).map((n) => (n.id === id ? { ...n, ...patch } : n)),
+          }))
+        )
+      ),
+
+    deleteNote: (id) =>
+      set((state) => ({
+        ...commit(
+          state,
+          mapActiveFloor(state.floors, state.activeFloorId, (f) => ({ ...f, notes: (f.notes ?? []).filter((n) => n.id !== id) }))
+        ),
+        selectedNoteId: state.selectedNoteId === id ? null : state.selectedNoteId,
+      })),
+
+    selectNote: (id) => set({ ...NO_SELECTION, selectedNoteId: id }),
+    setNoteSize: (noteSize) => set({ noteSize }),
 
     setSketchMode: (sketchMode) => set({ sketchMode }),
 
@@ -1111,6 +1172,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         if (id === "rooms" && (layers.rooms.locked || !layers.rooms.visible)) return { layers, selectedRoomId: null };
         // Hiding the sketch while it's all that's shown brings the plan back.
         if (id === "sketch" && !layers.sketch.visible) return { layers, sketchView: "plan" };
+        if (id === "text" && (layers.text.locked || !layers.text.visible)) return { layers, selectedNoteId: null };
         return { layers };
       }),
     setDoorPreset: (patch) =>
@@ -1274,6 +1336,11 @@ export function restorePlan(persisted: unknown): PersistedPlan {
       counters: Array.isArray(f.counters) ? f.counters : [],
       outdoors: Array.isArray(f.outdoors)
         ? f.outdoors.filter((o) => o && o.kind in OUTDOOR_KINDS && Array.isArray(o.points) && o.points.length >= (o.kind === "path" ? 2 : 3))
+        : [],
+      notes: Array.isArray(f.notes)
+        ? f.notes.filter(
+            (n) => n && typeof n.id === "string" && typeof n.text === "string" && n.at && ["small", "medium", "large"].includes(n.size)
+          )
         : [],
       sketch: Array.isArray(f.sketch)
         ? f.sketch.filter((s) => s && typeof s.id === "string" && Array.isArray(s.points) && s.points.length >= 2)

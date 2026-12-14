@@ -36,6 +36,7 @@ import {
   LandscapeIcon,
   SketchIcon,
   IsolateIcon,
+  TextIcon,
 } from "./ui/Icons";
 import { FLOATING_SURFACE, IconButton, POPOVER_SURFACE, SwitchRow, Tooltip } from "./ui/primitives";
 import IssuesHub from "./IssuesHub";
@@ -167,6 +168,7 @@ function floorContents(floor: Floor): string | null {
     [floor.fixtures.length + floor.counters.length, "fixture or piece of furniture", "fixtures and pieces of furniture"],
     [floor.outdoors?.length ?? 0, "patio or path", "patios and paths"],
     [floor.sketch?.length ?? 0, "sketch line", "sketch lines"],
+    [floor.notes?.length ?? 0, "note", "notes"],
   ] as const;
   const said = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
   if (said.length === 0) return null;
@@ -335,6 +337,7 @@ const LAYER_ICONS: Record<LayerId, React.ReactNode> = {
   floors: <FloorIcon size={18} />,
   rooms: <RoomLabelIcon size={18} />,
   dimensions: <DimensionIcon size={18} />,
+  text: <TextIcon size={18} />,
   sketch: <SketchIcon size={18} />,
 };
 

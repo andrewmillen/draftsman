@@ -199,7 +199,18 @@ export type Floor = {
   outdoors?: Outdoor[];
   /** A rough sketch in red pencil, to plan the floor over: just lines, nothing built. */
   sketch?: SketchStroke[];
+  /** Free lettering: notes on the plan in ink, or on the sketch in red pencil. */
+  notes?: Note[];
 };
+
+/** How big a note is lettered. */
+export type NoteSize = "small" | "medium" | "large";
+
+/**
+ * A note lettered on the plan (in ink) or on its sketch (in red pencil, hidden and rubbed out
+ * with the sketch). `at` is its top-left corner, in feet; the lettering scales with the plan.
+ */
+export type Note = { id: string; at: Point; text: string; size: NoteSize; sketch?: boolean };
 
 /** One pencil stroke of a floor's sketch: the points it passes through, in feet. */
 export type SketchStroke = { id: string; points: Point[] };
@@ -235,4 +246,5 @@ export type Tool =
   | "patio"
   | "landscape"
   | "path"
-  | "sketch";
+  | "sketch"
+  | "text";

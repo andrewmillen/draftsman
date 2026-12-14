@@ -82,3 +82,24 @@ export function EraserRing({ at, radiusPx, zoom, pan }: { at: Point; radiusPx: n
     />
   );
 }
+
+/**
+ * The mouse pointer while sketching: a red pencil held at 45°, drawing from its point, so it
+ * reads as the tool rather than a generic crosshair. A white edge keeps it clear on blueprint.
+ */
+export function pencilCursor(): string {
+  const pencil = (stroke: string, width: number) =>
+    `<g transform='translate(2 30) rotate(-45)' stroke='${stroke}' stroke-width='${width}' stroke-linejoin='round'>` +
+    `<path d='M7 -3.4 H26 V3.4 H7 Z' fill='${RED_PENCIL}'/>` +
+    `<path d='M7 -3.4 V3.4' fill='none'/>` +
+    `<path d='M26 -3.4 H30 V3.4 H26 Z' fill='#e8e2d4'/>` +
+    `<path d='M0.5 0 L7 -3.4 V3.4 Z' fill='#f1dfbd'/>` +
+    `<path d='M0.5 0 L2.8 -1.2 V1.2 Z' fill='${RED_PENCIL}' stroke='${RED_PENCIL}'/>` +
+    `</g>`;
+  const svg =
+    `<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'>` +
+    pencil("#fff", 3.2) +
+    pencil("#2a2622", 1.1) +
+    `</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 2 30, crosshair`;
+}

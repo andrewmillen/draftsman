@@ -900,3 +900,11 @@ export const IsolateIcon = (p: IconProps) => (
     <path d="M8 15c1.2-2.3 2.4-3.3 3.7-2.9 1.3.4 2.3-.3 4.3-3.1" />
   </Svg>
 );
+
+/** The Text tool: a lettered A over a baseline. */
+export const TextIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M6.5 17 12 5l5.5 12M8.6 12.5h6.8" />
+    <path d="M4 20.5h16" strokeWidth={1.25} />
+  </Svg>
+);

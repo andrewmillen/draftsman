@@ -75,8 +75,11 @@ import RotateHandle from "./RotateHandle";
 import CounterHits, { CounterDraft, CounterDrawings, CounterEndHandles } from "./CounterLayer";
 import CounterMenu, { counterKind } from "./CounterMenu";
 import { OutdoorDraft, OutdoorDrawings, OutdoorHandles, OutdoorHits, OutdoorSides } from "./OutdoorLayer";
-import { EraserRing, SketchDrawing } from "./SketchLayer";
-import { sketchStrokes, straighten, strokeEndNear, strokesAlong, strokesNear } from "@/lib/sketch";
+import { EraserRing, SketchDrawing, pencilCursor } from "./SketchLayer";
+import { sketchNotesAlong, sketchStrokes, straighten, strokeEndNear, strokesAlong, strokesNear } from "@/lib/sketch";
+import { NoteDrawings, NoteEditor, NoteHits, NoteMenu, notePx } from "./NoteLayer";
+import { NOTE_LINE_HEIGHT, NOTE_SIZES, NOTE_SIZE_ORDER, noteAt, noteBox, notes } from "@/lib/notes";
+import type { Note, NoteSize } from "@/lib/types";
 import OutdoorMenu from "./OutdoorMenu";
 import {
   OUTDOOR_KINDS,
@@ -123,7 +126,7 @@ import {
 import { useHandFont } from "./useHandFont";
 import { wallEnds } from "@/lib/wallAxis";
 import { stairSizeIn, stairTurn, stairWidth, turnsCorner } from "@/lib/stairs";
-import { BLUE_PENCIL, BLUE_PENCIL_FILL, INK, LETTER_SPACING_EM, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
+import { BLUE_PENCIL, BLUE_PENCIL_FILL, INK, LETTER_SPACING_EM, PAPER, POCHE, RED_PENCIL, drawInkLine, fillPolygon } from "@/lib/drafting";
 
 const PAN_DRAG_THRESHOLD_PX = 4;
 /**
@@ -307,6 +310,7 @@ function contextualHint({
     case "landscape":
     case "path":
     case "sketch":
+    case "text":
       return "";
     case "multiselect":
       if (wallsLocked) return "Walls are locked · Unlock them under View → Layers to select them";
@@ -511,7 +515,7 @@ export default function PlanCanvas() {
   const panStartRef = useRef<Point>({ x: 0, y: 0 });
   const panOriginRef = useRef<Point>({ x: 0, y: 0 });
 
-  const mouseDownRef = useRef<{ pos: Point; targetIsEmpty: boolean; onFixture: boolean } | null>(null);
+  const mouseDownRef = useRef<{ pos: Point; targetIsEmpty: boolean; onFixture: boolean; onNote?: boolean } | null>(null);
   const draggedRef = useRef(false);
 
   function beginPan(from: Point) {
@@ -982,6 +986,11 @@ export default function PlanCanvas() {
         updateOutdoor(o.id, { points: o.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) });
         handled = true;
       }
+      const n = activeFloor.notes?.find((x) => x.id === usePlanStore.getState().selectedNoteId);
+      if (n) {
+        updateNote(n.id, { at: { x: n.at.x + dx, y: n.at.y + dy } });
+        handled = true;
+      }
     });
     return handled;
   }
@@ -1166,6 +1175,46 @@ export default function PlanCanvas() {
     setEraserAt(null);
   }
   const sketching = tool === "sketch" && !layers.sketch.locked && !spaceHeld;
+
+  // Notes: the one being typed (new, with no id yet, or an existing one), the one being dragged,
+  // and, with the sketch's Text, a note grabbed (moved if dragged, opened if just clicked) or a
+  // spot clicked to start one.
+  const noteSize = usePlanStore((s) => s.noteSize);
+  const setNoteSize = usePlanStore((s) => s.setNoteSize);
+  const selectedNoteId = usePlanStore((s) => s.selectedNoteId);
+  const selectNote = usePlanStore((s) => s.selectNote);
+  const addNote = usePlanStore((s) => s.addNote);
+  const updateNote = usePlanStore((s) => s.updateNote);
+  const deleteNote = usePlanStore((s) => s.deleteNote);
+  const textEditable = layers.text.visible && !layers.text.locked;
+  const [noteEdit, setNoteEdit] = useState<{ id: string | null; at: Point; size: NoteSize; sketch: boolean; text: string } | null>(
+    null
+  );
+  const [noteDrag, setNoteDrag] = useState<{ id: string; at: Point } | null>(null);
+  const sketchNoteGrab = useRef<{ note: Note; grab: Point } | null>(null);
+  const noteActionsRef = useRef({ size: (step: 1 | -1) => false as boolean, edit: () => false as boolean });
+  const sketchNoteStart = useRef<Point | null>(null);
+
+  /** Starts typing a new note with its first line centred on where you clicked. */
+  function startNote(at: Point, sketch: boolean) {
+    const h = NOTE_SIZES[noteSize].heightFt;
+    selectNote(null);
+    setNoteEdit({ id: null, at: { x: at.x, y: at.y - (h * NOTE_LINE_HEIGHT) / 2 }, size: noteSize, sketch, text: "" });
+  }
+  function editNote(note: Note) {
+    setNoteEdit({ id: note.id, at: note.at, size: note.size, sketch: Boolean(note.sketch), text: note.text });
+  }
+  /** Puts down what was typed: a new note, a changed one, or (emptied) none. */
+  function finishNote(typed: string) {
+    const edit = noteEdit;
+    setNoteEdit(null);
+    if (!edit) return;
+    const text = typed.replace(/\s+$/, "");
+    if (edit.id === null) {
+      if (text) addNote({ at: edit.at, text, size: edit.size, ...(edit.sketch ? { sketch: true } : {}) });
+    } else if (!text) deleteNote(edit.id);
+    else if (text !== edit.text) updateNote(edit.id, { text });
+  }
   /** The eraser's reach, and how near a line's end a new one starts on it (screen px). */
   const ERASER_PX = 9;
   const JOIN_PX = 9;
@@ -1495,6 +1544,27 @@ export default function PlanCanvas() {
     zoomActionsRef.current = { zoomBy, resetZoom, fitToPlan };
     cycleRef.current = cycleOpeningType;
     widthCycleRef.current = cycleOpeningWidth;
+    noteActionsRef.current = {
+      // Tab (or G again): the selected note's size, else what the Text tool letters next.
+      size: (step) => {
+        const state = usePlanStore.getState();
+        const note = activeFloor.notes?.find((n) => n.id === state.selectedNoteId);
+        const lettering = state.tool === "text" || (state.tool === "sketch" && state.sketchMode === "text");
+        if (!note && !lettering) return false;
+        const from = note?.size ?? state.noteSize;
+        const next = NOTE_SIZE_ORDER[(NOTE_SIZE_ORDER.indexOf(from) + step + NOTE_SIZE_ORDER.length) % NOTE_SIZE_ORDER.length];
+        if (note) updateNote(note.id, { size: next });
+        else setNoteSize(next);
+        return true;
+      },
+      // Enter: change what the selected note says.
+      edit: () => {
+        const note = activeFloor.notes?.find((n) => n.id === usePlanStore.getState().selectedNoteId);
+        if (!note) return false;
+        editNote(note);
+        return true;
+      },
+    };
     outdoorActionsRef.current = {
       drafting: () => outdoorDraft !== null,
       finish: () => {
@@ -1546,6 +1616,7 @@ export default function PlanCanvas() {
       t: "stair",
       p: "patio",
       l: "landscape",
+      g: "text",
     };
 
     function onKeyDown(e: KeyboardEvent) {
@@ -1598,6 +1669,11 @@ export default function PlanCanvas() {
         return;
       }
 
+      if (e.key === "Tab" && !mod && !e.altKey && noteActionsRef.current.size(e.shiftKey ? -1 : 1)) {
+        e.preventDefault();
+        if (target !== document.body) target.blur?.();
+        return;
+      }
       if (e.key === "Tab" && !mod && !e.altKey) {
         const current = usePlanStore.getState().tool;
         const picked = selectedOpeningKind();
@@ -1633,6 +1709,10 @@ export default function PlanCanvas() {
         return;
       }
 
+      if (e.key === "Enter" && !mod && noteActionsRef.current.edit()) {
+        e.preventDefault();
+        return;
+      }
       if (e.key === "Enter" && !mod && outdoorActionsRef.current.drafting()) {
         e.preventDefault();
         outdoorActionsRef.current.finish();
@@ -1671,6 +1751,9 @@ export default function PlanCanvas() {
         } else if (usePlanStore.getState().selectedOutdoorId) {
           e.preventDefault();
           usePlanStore.getState().deleteOutdoor(usePlanStore.getState().selectedOutdoorId!);
+        } else if (usePlanStore.getState().selectedNoteId) {
+          e.preventDefault();
+          usePlanStore.getState().deleteNote(usePlanStore.getState().selectedNoteId!);
         }
       } else if (e.shiftKey && !mod && (key === "h" || key === "v") && selectedOpeningId) {
         // Flip horizontally / vertically, as in Figma. Mapped through the wall's direction so it
@@ -1701,7 +1784,7 @@ export default function PlanCanvas() {
         endChain();
         const s = usePlanStore.getState();
         if (e.shiftKey) s.cycleSketchView();
-        else if (s.tool === "sketch") s.setSketchMode(s.sketchMode === "pencil" ? "eraser" : "pencil");
+        else if (s.tool === "sketch") s.setSketchMode(({ pencil: "eraser", eraser: "text", text: "pencil" } as const)[s.sketchMode]);
         else setTool("sketch");
       } else if (e.shiftKey && !mod && !e.altKey && key === "v") {
         // ⇧V: Multi-select (with a door or window selected, ⇧V flips it instead, above).
@@ -1724,6 +1807,11 @@ export default function PlanCanvas() {
             return;
           }
           // B, A or F again, or with one of its kind selected, steps through that set's types.
+          // G again steps the lettering size (of the selected note, if there is one).
+          if (shortcutTool === "text" && (current === "text" || usePlanStore.getState().selectedNoteId)) {
+            if (!e.repeat) noteActionsRef.current.size(step);
+            return;
+          }
           // P again steps what the Patio tool draws; with a patio selected, it changes that one.
           if (shortcutTool === "patio") {
             const o = selectedOutdoorNow();
@@ -1885,7 +1973,7 @@ export default function PlanCanvas() {
     const isMiddleButton = e.evt.button === 1;
     const targetIsEmpty = e.target === stage;
 
-    mouseDownRef.current = { pos: pointer, targetIsEmpty, onFixture: e.target.name() === "fixture" };
+    mouseDownRef.current = { pos: pointer, targetIsEmpty, onFixture: e.target.name() === "fixture", onNote: e.target.name() === "note" };
     draggedRef.current = false;
 
     // Middle-click or holding Space always pans immediately, even if the drag starts on a wall.
@@ -1899,8 +1987,15 @@ export default function PlanCanvas() {
       mouseDownRef.current = null;
       const at = screenToWorld(pointer, zoom, pan);
       if (sketchMode === "eraser") {
-        setErasing(new Set(strokesNear(activeFloor, at, pxToFeet(ERASER_PX))));
+        const note = noteAt(activeFloor, at, font, true, pxToFeet(ERASER_PX));
+        setErasing(new Set([...strokesNear(activeFloor, at, pxToFeet(ERASER_PX)), ...(note ? [note.id] : [])]));
         setEraserAt(at);
+        return;
+      }
+      if (sketchMode === "text") {
+        const note = noteAt(activeFloor, at, font, true, pxToFeet(4));
+        if (note) sketchNoteGrab.current = { note, grab: at };
+        else sketchNoteStart.current = at;
         return;
       }
       // Starting on the end of another line carries it on, so outlines join up.
@@ -1927,10 +2022,23 @@ export default function PlanCanvas() {
       const at = screenToWorld(pointer, zoom, pan);
       if (sketchMode === "eraser") {
         if (erasing && e.evt.buttons & 1) {
-          const more = strokesAlong(activeFloor, eraserAt ?? at, at, pxToFeet(ERASER_PX));
+          const more = [
+            ...strokesAlong(activeFloor, eraserAt ?? at, at, pxToFeet(ERASER_PX)),
+            ...sketchNotesAlong(activeFloor, eraserAt ?? at, at, pxToFeet(ERASER_PX), font),
+          ];
           if (more.some((id) => !erasing.has(id))) setErasing(new Set([...erasing, ...more]));
         }
         setEraserAt(at);
+        return;
+      }
+      const grabbed = sketchNoteGrab.current;
+      if (sketchMode === "text" && grabbed && e.evt.buttons & 1) {
+        const dx = at.x - grabbed.grab.x;
+        const dy = at.y - grabbed.grab.y;
+        if (noteDrag || Math.hypot(dx, dy) > pxToFeet(PAN_DRAG_THRESHOLD_PX)) {
+          const inch = (v: number) => Math.round(v * 12) / 12;
+          setNoteDrag({ id: grabbed.note.id, at: { x: inch(grabbed.note.at.x + dx), y: inch(grabbed.note.at.y + dy) } });
+        }
         return;
       }
       if (sketchLive && e.evt.buttons & 1) setSketchLive(extendSketch(sketchLive, at, e.evt.shiftKey));
@@ -2004,6 +2112,28 @@ export default function PlanCanvas() {
     const down = mouseDownRef.current;
     const stage = e.target.getStage();
     const pointer = stage ? getPointer(stage) : null;
+
+    // The sketch's Text: a note dragged somewhere, a note clicked to change it, or a spot clicked to start one.
+    if (sketchNoteGrab.current) {
+      const { note } = sketchNoteGrab.current;
+      sketchNoteGrab.current = null;
+      if (noteDrag) updateNote(note.id, { at: noteDrag.at });
+      else editNote(note);
+      setNoteDrag(null);
+      return;
+    }
+    if (sketchNoteStart.current) {
+      const at = sketchNoteStart.current;
+      sketchNoteStart.current = null;
+      startNote(at, true);
+      return;
+    }
+    // With the Text tool, a click (not a drag, and not on a note) starts a note there.
+    if (tool === "text" && textEditable && !wasPanning && !draggedRef.current && pointer && down && !down.onNote) {
+      mouseDownRef.current = null;
+      startNote(screenToWorld(pointer, zoom, pan), false);
+      return;
+    }
 
     // A sketch stroke put down, or the lines the eraser went over rubbed out (one undo step each).
     if (sketchLive || erasing) {
@@ -2353,8 +2483,12 @@ export default function PlanCanvas() {
       ? null
       : layers.sketch.locked
         ? "The sketch is locked · Unlock it under View → Layers to draw"
-        : sketchMode === "eraser"
-          ? "Drag across lines to rub them out · Q for the pencil"
+        : noteEdit
+          ? "Enter to finish · ⇧Enter for a new line"
+          : sketchMode === "eraser"
+          ? "Drag across lines and notes to rub them out · Q for text"
+          : sketchMode === "text"
+          ? `Click to letter a ${NOTE_SIZES[noteSize].label.toLowerCase()} note in red pencil · Click a note to change it, drag to move it · Tab for the size · Q for the pencil`
           : sketchLive
             ? sketchLive.straightFrom !== null
               ? "Straight, level, plumb or at 45° · Let go of ⇧ to carry on freehand"
@@ -2362,7 +2496,17 @@ export default function PlanCanvas() {
             : `Draw anywhere · Hold ⇧ for a straight line · Q for the eraser · ⇧Q for ${
                 sketchView === "plan" ? "see-through" : sketchView === "through" ? "the sketch alone" : "the plan"
               }`;
-  const hint = sketchHint ?? outdoorHint ?? contextualHint({
+  const selectedNote = activeFloor.notes?.find((n) => n.id === selectedNoteId && !n.sketch) ?? null;
+  const textHint = noteEdit
+    ? "Enter to finish · ⇧Enter for a new line · Empty it to take it out"
+    : tool === "text"
+      ? !textEditable
+        ? "Text is locked or hidden · Turn it back on under View → Layers"
+        : `Click anywhere to letter a ${NOTE_SIZES[noteSize].label.toLowerCase()} note · Click a note to change it · Tab for the size`
+      : tool === "select" && selectedNote
+        ? "Drag or arrow keys move it · Enter or double-click to change it · Tab for the size · X removes"
+        : null;
+  const hint = sketchHint ?? textHint ?? outdoorHint ?? contextualHint({
     tool,
     drafting,
     selectedWall: Boolean(visibleSelectedWallId),
@@ -2455,6 +2599,15 @@ export default function PlanCanvas() {
   const sketchLayer = layers.sketch.visible ? (
     <Layer listening={false}>
       <SketchDrawing strokes={sketchStrokes(activeFloor)} live={sketchLive?.points ?? null} erasing={erasing} zoom={zoom} pan={pan} />
+      <NoteDrawings
+        list={notes(activeFloor, true).filter((n) => !erasing?.has(n.id))}
+        zoom={zoom}
+        pan={pan}
+        font={font}
+        color={RED_PENCIL}
+        hiddenId={noteEdit?.id ?? null}
+        moved={noteDrag}
+      />
     </Layer>
   ) : null;
 
@@ -2462,13 +2615,19 @@ export default function PlanCanvas() {
     ? "cursor-grabbing"
     : spaceHeld
       ? "cursor-grab"
-      : tool === "wall" || tool === "door" || tool === "window" || tool === "counter" || placingCategory || sketching
-        ? "cursor-crosshair"
-        : "cursor-default";
+      : (tool === "text" && textEditable) || (sketching && sketchMode === "text")
+        ? "cursor-text"
+        : sketching && sketchMode === "eraser" && eraserAt
+          ? "cursor-none"
+          : tool === "wall" || tool === "door" || tool === "window" || tool === "counter" || placingCategory || sketching
+            ? "cursor-crosshair"
+            : "cursor-default";
+  // The pencil draws from its point; the eraser's ring is its own pointer (hidden above).
+  const cursorStyle = !isPanning && !spaceHeld && sketching && sketchMode === "pencil" ? pencilCursor() : undefined;
 
 
   return (
-    <div ref={containerRef} className={`relative h-full w-full overflow-hidden ${cursorClass}`} style={{ background: PAPER }}>
+    <div ref={containerRef} className={`relative h-full w-full overflow-hidden ${cursorClass}`} style={{ background: PAPER, cursor: cursorStyle }}>
       {/* The legend, as on a drawing sheet: north arrow over the scale bar. */}
       <div className="pointer-events-none absolute bottom-16 left-4 z-10 flex flex-col items-start gap-1">
         {showNorthArrow && <NorthArrow />}
@@ -2590,6 +2749,31 @@ export default function PlanCanvas() {
           onDelete={() => deleteOutdoor(outdoorMenuTarget.outdoor.id)}
         />
       )}
+      {noteEdit && (
+        <NoteEditor
+          key={noteEdit.id ?? `new:${noteEdit.at.x}:${noteEdit.at.y}`}
+          anchor={worldToScreen(noteEdit.at, zoom, pan)}
+          px={notePx(noteEdit.size, zoom)}
+          font={font}
+          color={noteEdit.sketch ? RED_PENCIL : INK}
+          initial={noteEdit.text}
+          onDone={finishNote}
+        />
+      )}
+      {selectedNote && tool === "select" && !noteEdit && !noteDrag && (() => {
+        const box = noteBox(selectedNote, font);
+        const a = worldToScreen({ x: box.x0, y: box.y0 }, zoom, pan);
+        const b = worldToScreen({ x: box.x1, y: box.y0 }, zoom, pan);
+        return (
+          <NoteMenu
+            anchor={{ x: (a.x + b.x) / 2, y: a.y - 4 }}
+            size={selectedNote.size}
+            onSize={(size) => updateNote(selectedNote.id, { size })}
+            onEdit={() => editNote(selectedNote)}
+            onDelete={() => deleteNote(selectedNote.id)}
+          />
+        );
+      })()}
       {roomMenuTarget && (
         <RoomMenu
           key={roomMenuTarget.room.id}
@@ -2740,6 +2924,18 @@ export default function PlanCanvas() {
                 pan={pan}
                 font={font}
                 highlight={editingRun?.key ?? (tool === "select" ? hoveredRun : null)}
+              />
+            )}
+            {layers.text.visible && (
+              <NoteDrawings
+                list={notes(activeFloor, false)}
+                zoom={zoom}
+                pan={pan}
+                font={font}
+                color={INK}
+                selectedId={tool === "select" ? selectedNoteId : null}
+                hiddenId={noteEdit?.id ?? null}
+                moved={noteDrag}
               />
             )}
               </>
@@ -3004,6 +3200,23 @@ export default function PlanCanvas() {
                 endBatch();
               }}
             />
+            {/* Notes, on top of everything to grab: click to pick (Select) or change (Text). */}
+            {textEditable && (tool === "select" || tool === "text") && (
+              <NoteHits
+                list={notes(activeFloor, false)}
+                zoom={zoom}
+                pan={pan}
+                font={font}
+                draggable={tool === "select"}
+                onPick={(note) => selectNote(note.id)}
+                onEdit={editNote}
+                onDrag={(id, at) => setNoteDrag({ id, at })}
+                onDrop={(id, at) => {
+                  setNoteDrag(null);
+                  updateNote(id, { at });
+                }}
+              />
+            )}
 
           </Layer>
 

@@ -1,4 +1,5 @@
 import type { Floor, Point, SketchStroke } from "./types";
+import { noteAt } from "./notes";
 
 /**
  * The sketch: rough red-pencil lines drawn under a floor before (or while) it's planned. It's
@@ -64,4 +65,16 @@ export function strokeEndNear(floor: Floor, at: Point, tolerance: number): Point
     }
   }
   return best;
+}
+
+/** The sketch's notes the eraser touches moving from `a` to `b`. */
+export function sketchNotesAlong(floor: Floor, a: Point, b: Point, tolerance: number, font: string): string[] {
+  const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / (tolerance / 2)));
+  const hit = new Set<string>();
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const n = noteAt(floor, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, font, true, tolerance);
+    if (n) hit.add(n.id);
+  }
+  return [...hit];
 }

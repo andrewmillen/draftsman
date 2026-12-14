@@ -2,7 +2,8 @@
 
 import { useActiveFloor, usePlanStore } from "@/lib/store";
 import type { Tool } from "@/lib/types";
-import { EraserIcon, LockIcon, MultiSelectIcon, SelectIcon, SketchIcon, TrashIcon } from "./ui/Icons";
+import { EraserIcon, LockIcon, MultiSelectIcon, SelectIcon, SketchIcon, TextIcon, TrashIcon } from "./ui/Icons";
+import { NOTE_SIZE_ORDER, NOTE_SIZES } from "@/lib/notes";
 import { FLOATING_SURFACE, Tooltip } from "./ui/primitives";
 
 export type RailTool = {
@@ -67,8 +68,16 @@ const SKETCH_TOOL: RailTool = {
   Icon: SketchIcon,
 };
 
+const TEXT_TOOL: RailTool = {
+  id: "text",
+  label: "Text",
+  shortcut: "G",
+  tip: "Letter a note anywhere on the plan",
+  Icon: TextIcon,
+};
+
 /**
- * Picking things, and the sketching pencil: floating at the left edge of the canvas. There's no
+ * Picking things, then the sketching pencil and free lettering: floating at the left edge of the canvas. There's no
  * Pan tool: drag the background (or hold Space, or scroll) to move around from any tool.
  */
 export default function ToolRail() {
@@ -76,6 +85,8 @@ export default function ToolRail() {
   const setTool = usePlanStore((s) => s.setTool);
   const wallsLocked = usePlanStore((s) => s.layers.walls.locked);
   const sketchLocked = usePlanStore((s) => s.layers.sketch.locked);
+  const textLocked = usePlanStore((s) => s.layers.text.locked || !s.layers.text.visible);
+  const noteSelected = usePlanStore((s) => s.selectedNoteId !== null);
 
   return (
     <div className="absolute left-3 top-[72px] z-20 flex items-start gap-2">
@@ -99,8 +110,17 @@ export default function ToolRail() {
           tooltipSide="right"
           onClick={() => setTool("sketch")}
         />
+        <RailButton
+          tool={TEXT_TOOL}
+          active={tool === "text"}
+          locked={textLocked}
+          lockedNote="text is locked or hidden"
+          tooltipSide="right"
+          onClick={() => setTool("text")}
+        />
       </nav>
       {tool === "sketch" && !sketchLocked && <SketchPanel />}
+      {tool === "text" && !textLocked && !noteSelected && <TextPanel />}
     </div>
   );
 }
@@ -113,12 +133,14 @@ function SketchPanel() {
   const setView = usePlanStore((s) => s.setSketchView);
   const clearSketch = usePlanStore((s) => s.clearSketch);
   const floor = useActiveFloor();
-  const lines = floor.sketch?.length ?? 0;
+  const lines = (floor.sketch?.length ?? 0) + (floor.notes?.filter((n) => n.sketch).length ?? 0);
 
   const modes = [
     { id: "pencil", label: "Pencil", Icon: SketchIcon },
     { id: "eraser", label: "Eraser", Icon: EraserIcon },
+    { id: "text", label: "Text", Icon: TextIcon },
   ] as const;
+  const nextMode = { pencil: "eraser", eraser: "text", text: "pencil" }[mode];
 
   return (
     <section
@@ -130,10 +152,10 @@ function SketchPanel() {
         <h2 className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Sketch · {floor.name}</h2>
         <span className="flex items-center gap-1 text-[11px] text-slate-400">
           <kbd className="rounded bg-slate-100 px-1.5 font-sans text-[10px] font-semibold text-slate-500">Q</kbd>
-          {mode === "pencil" ? "eraser" : "pencil"}
+          {nextMode}
         </span>
       </div>
-      <div className="grid grid-cols-2 gap-1">
+      <div className="grid grid-cols-3 gap-1">
         {modes.map(({ id, label, Icon }) => {
           const active = mode === id;
           return (
@@ -151,6 +173,7 @@ function SketchPanel() {
           );
         })}
       </div>
+      {mode === "text" && <SizeChips />}
       <div className="mb-1.5 mt-3 flex items-center justify-between text-[11px] font-medium text-slate-400">
         Show
         <span className="flex items-center gap-1 font-normal">
@@ -178,8 +201,13 @@ function SketchPanel() {
           <>
             Draw freehand. Hold <Kbd>⇧</Kbd> to go straight: level, plumb or at 45°. Start on the end of a line to carry it on.
           </>
+        ) : mode === "eraser" ? (
+          <>Drag across lines and notes to rub them out. Each goes whole.</>
         ) : (
-          <>Drag across lines to rub them out. Each line goes whole.</>
+          <>
+            Click to letter a note in red pencil; <Kbd>Enter</Kbd> to finish, <Kbd>⇧Enter</Kbd> for a new line. Click a note to change
+            it, or drag it to move it.
+          </>
         )}
         <span className="mt-1.5 block">Each floor has its own, under the plan. Hide it under View → Layers.</span>
       </p>
@@ -191,6 +219,56 @@ function SketchPanel() {
         <TrashIcon size={15} />
         Clear this floor&apos;s sketch
       </button>
+    </section>
+  );
+}
+
+/** The lettering size the Text tool (and the sketch's lettering) uses next. */
+function SizeChips() {
+  const size = usePlanStore((s) => s.noteSize);
+  const setSize = usePlanStore((s) => s.setNoteSize);
+  return (
+    <>
+      <div className="mb-1.5 mt-3 flex items-center justify-between text-[11px] font-medium text-slate-400">
+        Size
+        <span className="flex items-center gap-1 font-normal">
+          <kbd className="rounded bg-slate-100 px-1.5 font-sans text-[10px] font-semibold text-slate-500">Tab</kbd>
+          next size
+        </span>
+      </div>
+      <div className="flex gap-0.5 rounded-xl bg-slate-100 p-0.5">
+        {NOTE_SIZE_ORDER.map((id) => (
+          <button
+            key={id}
+            onClick={() => setSize(id)}
+            aria-pressed={size === id}
+            className={`flex-1 rounded-[10px] py-1.5 text-[11.5px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 ${
+              size === id ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            {NOTE_SIZES[id].label}
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** What the Text tool letters next. */
+function TextPanel() {
+  return (
+    <section
+      aria-label="Text"
+      className={`w-[248px] p-3 text-slate-700 animate-pop-in ${FLOATING_SURFACE}`}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <h2 className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Text to letter</h2>
+      <SizeChips />
+      <p className="mt-3 rounded-xl bg-slate-50 px-2.5 py-2 text-[11.5px] leading-snug text-slate-500">
+        Click anywhere to letter a note; <Kbd>Enter</Kbd> to finish, <Kbd>⇧Enter</Kbd> for a new line. Click a note to change what it
+        says. With Select, drag it to move it.
+        <span className="mt-1.5 block">For notes on the sketch, in red pencil, use Text in the Sketch tool.</span>
+      </p>
     </section>
   );
 }
