@@ -1067,7 +1067,10 @@ export function sharedChimneys(fixtures: Fixture[]): Map<string, SharedChimney> 
 // ---------------------------------------------------------------------------------------------
 // Placement
 
-/** How near a fixture's end must come to a wall or fixture beside it to be pulled up against it. */
+/**
+ * How near a fixture's end must come to a wall or fixture beside it to be pulled up against it,
+ * at any zoom.
+ */
 const CORNER_PULL_FT = 9 / 12;
 
 /**
@@ -1198,8 +1201,7 @@ export function placeFixture(
   const { width, depth } = spec;
   const gap = wallGap(spec.kind);
 
-  // The wall whose face the fixture's center would be nearest to sitting off, with the cursor
-  // standing in for its center.
+  // The wall it backs onto: the one nearest the cursor, which stands in for its center.
   type Candidate = { wallId: string; start: Point; dir: Point; facing: Point; len: number; half: number; along: number; score: number };
   let best: Candidate | null = null;
   for (const wall of floor.walls) {
@@ -1222,7 +1224,9 @@ export function placeFixture(
     const within =
       type.category === "furniture" ? gap + depth / 2 + Math.max(opts.tolerance * 1.5, 6 / 12) : gap + depth + opts.tolerance;
     if (off > within) continue;
-    const score = Math.abs(off - gap - depth / 2);
+    // The nearest wall. (Not the one whose distance best suits the fixture's depth: in a corner
+    // that's as often the wall beside it, and it would swing round to face that one.)
+    const score = off;
     if (!best || score < best.score) {
       const side = across < 0 ? -1 : 1;
       // Fixtures go indoors: not against the outside face of a wall that has a room within.
@@ -1297,11 +1301,13 @@ export function placeFixture(
     if ((s.lo + s.hi) / 2 < c) lo = Math.max(lo, s.hi);
     else hi = Math.min(hi, s.lo);
   }
-  // Fixtures belong snug in corners, so they're pulled in from well out (⌘ places one freely);
-  // a space it nearly fits, like a tub's alcove, takes it centered.
-  const pull = Math.max(opts.tolerance * 2, CORNER_PULL_FT);
+  // Fixtures belong snug in corners, so they're pulled in once their end comes within 9" (⌘
+  // places one freely); a space it nearly fits, like a tub's alcove, takes it centered. Both by a
+  // set distance, not the snap tolerance, which grows zoomed out: a fixture would jump a couple
+  // of feet into a corner.
+  const pull = CORNER_PULL_FT;
   let snug: "lo" | "hi" | null = null;
-  if (Number.isFinite(lo) && Number.isFinite(hi) && hi - lo < 2 * reach + opts.tolerance * 2) {
+  if (Number.isFinite(lo) && Number.isFinite(hi) && hi - lo < 2 * reach + 2 * CORNER_PULL_FT) {
     c = (lo + hi) / 2;
   } else {
     // Toward whichever side it's nearer.
@@ -1327,7 +1333,7 @@ export function placeFixture(
     }
     const middle = (wallLo + wallHi) / 2;
     const fits = middle - reach >= lo - 1e-6 && middle + reach <= hi + 1e-6;
-    if (fits && Math.abs(c - middle) <= Math.max(opts.tolerance * 1.5, 4 / 12)) c = middle;
+    if (fits && Math.abs(c - middle) <= Math.max(Math.min(opts.tolerance * 1.5, CORNER_PULL_FT), 4 / 12)) c = middle;
   }
 
   // An L stair pulled into a corner puts its landing there: neither its foot nor its head can
@@ -1440,7 +1446,7 @@ function placeInIsland(
     c = Math.min(Math.max((lo + hi) / 2, -hw + half), hw - half);
   } else {
     c = Math.min(Math.max(u, lo + half), hi - half);
-    const pull = Math.max(opts.tolerance * 2, CORNER_PULL_FT);
+    const pull = CORNER_PULL_FT;
     const byLo = lo > -hw && c - half - lo < pull;
     const byHi = hi < hw && hi - (c + half) < pull;
     if (byLo && (!byHi || c - half - lo <= hi - (c + half))) c = lo + half;

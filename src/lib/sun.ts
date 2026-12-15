@@ -232,8 +232,9 @@ function glassHeights(opening: Opening): [number, number] | null {
     const low = opening.windowStyle === "fixed" || opening.windowStyle === "bay";
     return [low ? 2 : 3, HEAD_FT];
   }
-  // A glazed pair, or a doorway with no door in it. A solid door is taken to be shut.
-  if (opening.style === "french") return [4 / 12, HEAD_FT];
+  // A glazed pair or a sliding glass door, or a doorway with no door in it. A solid door is
+  // taken to be shut.
+  if (opening.style === "french" || opening.style === "slider") return [4 / 12, HEAD_FT];
   if (opening.style === "opening") return [0, HEAD_FT];
   return null;
 }

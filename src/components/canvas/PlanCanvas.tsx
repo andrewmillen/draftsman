@@ -388,6 +388,9 @@ function drawCrosshair(ctx: CanvasRenderingContext2D, c: Point) {
   ctx.restore();
 }
 
+/** Fixtures besides stairs that walls are built tight against, so a dragged wall snaps to their sides. */
+const FLUSH_KINDS: ReadonlySet<FixtureKind> = new Set<FixtureKind>(["shower", "tub", "vanity", "sink"]);
+
 export default function PlanCanvas() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -789,10 +792,18 @@ export default function PlanCanvas() {
     return aligned.point;
   }
 
-  // The sides of the stairs here, and of those coming up from the floor below: a wall dragged
-  // beside one sets its face flush with it, as a stair well's walls do.
-  const stairEdges = useMemo(
-    () => outlineEdges([...activeFloor.fixtures, ...(floorBelow?.fixtures ?? [])].filter((f) => isStair(f.kind)).map(fixtureOutline)),
+  // What walls are built tight against: the sides of the stairs here (and of those coming up
+  // from the floor below), as a stair well's walls are; of showers and alcove tubs, framed in on
+  // three sides; and of vanities and sinks, often set in a niche. A wall dragged beside one sets
+  // its face flush with it.
+  const flushEdges = useMemo(
+    () =>
+      outlineEdges(
+        [
+          ...activeFloor.fixtures.filter((f) => isStair(f.kind) || FLUSH_KINDS.has(f.kind)),
+          ...(floorBelow?.fixtures ?? []).filter((f) => isStair(f.kind)),
+        ].map(fixtureOutline)
+      ),
     [activeFloor.fixtures, floorBelow]
   );
 
@@ -809,7 +820,7 @@ export default function PlanCanvas() {
     opts: { exclude: Set<string>; lockX?: boolean; lockY?: boolean }
   ): { delta: Point; guides: AlignGuide[] } {
     const corners = alignOffset(ends, delta, floor, { tolerance: snapTolerance, ...opts });
-    const faces = alignFaces(ends[0], ends[1], thickness, delta, stairEdges, { tolerance: snapTolerance, lockX: opts.lockX, lockY: opts.lockY });
+    const faces = alignFaces(ends[0], ends[1], thickness, delta, flushEdges, { tolerance: snapTolerance, lockX: opts.lockX, lockY: opts.lockY });
     const flush = (axis: "x" | "y") => faces.adjust[axis] !== null;
     if (!flush("x") && !flush("y")) return corners;
     const next = {

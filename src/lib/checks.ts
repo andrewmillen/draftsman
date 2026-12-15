@@ -518,7 +518,10 @@ function roomChecks(floor: Floor): Issue[] {
     }
 
     const isBedroom = preset?.name === "Bedroom" || preset?.name === "Primary" || /bed\s*room|nursery/i.test(room.name ?? "");
-    const outside = openings.filter((o) => o.kind === "window" && (wallById.get(o.wallId)?.type ?? "exterior") === "exterior");
+    // A glass door out (French or sliding) does for a window: it lights the room, and a door
+    // straight outside is a way out in a fire.
+    const glazed = (o: Opening) => o.kind === "window" || o.style === "french" || o.style === "slider";
+    const outside = openings.filter((o) => glazed(o) && (wallById.get(o.wallId)?.type ?? "exterior") === "exterior");
     if (isBedroom && outside.length === 0) {
       issues.push({
         id: issueId("bedroom-window", [room.id]),
