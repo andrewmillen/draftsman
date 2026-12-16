@@ -44,6 +44,19 @@ export default function FloorSwatch({ material, className }: { material: FloorMa
       polys = out;
       break;
     }
+    case "flagstone": {
+      // Courses 8 and 12 deep, slabs of mixed lengths.
+      const rows = [0, 12, 20, 30];
+      for (const y of rows.slice(1, -1)) lines.push(`M 0 ${y} H ${W}`);
+      const joints = [
+        [14, 34, 52],
+        [9, 27, 47],
+        [18, 40, 58],
+      ];
+      joints.forEach((xs, r) => xs.forEach((x) => lines.push(`M ${x} ${rows[r]} V ${rows[r + 1]}`)));
+      lines.push("M 14 6 H 34");
+      break;
+    }
     case "carpet":
     case "concrete": {
       const cell = material === "carpet" ? 3.2 : 5;

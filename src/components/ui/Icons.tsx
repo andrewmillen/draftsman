@@ -443,6 +443,22 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <path d="M16 6.5v2.5" {...thin} />
         </>
       )}
+      {kind === "farmhouse-sink" && (
+        <>
+          <path d="M1.5 6.5h29" {...thin} opacity={0.55} />
+          <rect x="4" y="9" width="24" height="17" rx="1" />
+          <rect x="6.5" y="11" width="19" height="11.5" rx="2" {...thin} />
+          <circle cx="16" cy="16.75" r="1" {...thin} />
+        </>
+      )}
+      {kind === "range-cooker" && (
+        <>
+          <rect x="2.5" y="5" width="27" height="20" rx="1" />
+          <path d="M2.5 8.5h27M5 28h22M5 25v3M27 25v3" {...thin} />
+          <circle cx="10" cy="16.5" r="4.5" {...thin} />
+          <circle cx="22" cy="16.5" r="4.5" {...thin} />
+        </>
+      )}
       {kind === "range" && (
         <>
           <rect x="3.5" y="3.5" width="25" height="25" rx="1" />
@@ -525,6 +541,12 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <path d="M9.5 9V5.5h5V9M17.5 9V5.5h5V9M9.5 23v3.5h5V23M17.5 23v3.5h5V23" {...thin} />
         </>
       )}
+      {kind === "round-table" && (
+        <>
+          <circle cx="16" cy="16" r="8" />
+          <path d="M13.5 8V4.5h5V8M13.5 24v3.5h5V24M8 13.5H4.5v5H8M24 13.5h3.5v5H24" {...thin} />
+        </>
+      )}
       {kind === "desk" && (
         <>
           <rect x="3.5" y="4.5" width="25" height="12" rx="1" />
@@ -561,6 +583,16 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <rect x="3" y="4" width="26" height="12" fill="currentColor" fillOpacity={0.12} />
           <path d="M9.5 16l2.5-7h8l2.5 7" {...thin} fill="white" />
           <path d="M6 16v10h20V16" {...thin} />
+        </>
+      )}
+      {kind === "inglenook" && (
+        <>
+          <path d="M2 4h28v22h-6V10H8v16H2z" fill="currentColor" fillOpacity={0.12} />
+          <path d="M2 4h28v22h-6V10H8v16H2z" />
+          <rect x="8.5" y="11" width="3.5" height="13" {...thin} />
+          <rect x="20" y="11" width="3.5" height="13" {...thin} />
+          <rect x="13.5" y="11.5" width="5" height="4" {...thin} />
+          <path d="M6 23.5h20" {...thin} strokeDasharray="2 1.5" />
         </>
       )}
       {kind === "corner-fireplace" && (
@@ -671,10 +703,23 @@ export function WallBuildIcon({ build, size = 30 }: { build: string; size?: numb
           </g>
         </>
       )}
-      {build === "masonry" && (
+      {build === "brick" && (
         <>
           <rect x="3" y="11" width="26" height="10" fill="currentColor" fillOpacity={0.12} />
-          <path d="M4 18l7-7M9 21l10-10M17 21l10-10M25 21l4-4M4 14l7 7M9 11l10 10M17 11l10 10M25 11l4 4" {...thin} opacity={0.55} />
+          <path d="M3 14l3-3M3 18l7-7M4.5 21l10-10M8.5 21l10-10M12.5 21l10-10M16.5 21l10-10M20.5 21l8.5-8.5M24.5 21l4.5-4.5" {...thin} opacity={0.6} />
+        </>
+      )}
+      {build === "stone" && (
+        <>
+          <rect x="3" y="9.5" width="26" height="13" fill="currentColor" fillOpacity={0.12} />
+          <g {...thin} opacity={0.75}>
+            <path d="M4.5 11.2h6.2l.6 4.3-1 .9H4.8z" />
+            <path d="M12.8 11.1h6l-.4 4.8h-5z" />
+            <path d="M20.4 11.3h7.2l-.3 4.4-6.4.4z" />
+            <path d="M4.7 18.1h4.6l.7 3H4.6z" />
+            <path d="M11.8 17.6h7.4l-.6 3.4h-6.6z" />
+            <path d="M20.9 17.8l6.6-.1.1 3.2h-7.4z" />
+          </g>
         </>
       )}
       {build === "half" && <rect x="3" y="13" width="26" height="6" {...thin} />}

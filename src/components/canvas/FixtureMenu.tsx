@@ -9,6 +9,8 @@ import {
   fixtureName,
   fixtureNoun,
   fixtureSizeLabel,
+  familyOf,
+  sizeChoices,
   fixtureType,
   type FixtureSize,
   type FlipAxis,
@@ -63,7 +65,8 @@ export default function FixtureMenu({
   issues: Issue[];
   container: { width: number; height: number };
   onKind: (kind: FixtureKind) => void;
-  onSize: (size: FixtureSize) => void;
+  /** A size chip: the size, and the kind it makes (a dining table's round sizes make a round one). */
+  onSize: (size: FixtureSize, kind: FixtureKind) => void;
   /** Which flips make sense for it (none for a column; not round to face the wall it's against). */
   canFlip: Record<FlipAxis, boolean>;
   onFlip: (axis: FlipAxis) => void;
@@ -195,7 +198,7 @@ export default function FixtureMenu({
       {siblings.length > 1 && (
         <Row label="Type">
           {siblings.map((t) => (
-            <Chip key={t.id} active={fixture.kind === t.id} onClick={() => onKind(t.id)} title={t.description}>
+            <Chip key={t.id} active={familyOf(fixture.kind) === t.id} onClick={() => onKind(t.id)} title={t.description}>
               {t.label}
             </Chip>
           ))}
@@ -203,14 +206,14 @@ export default function FixtureMenu({
       )}
 
       <Row label={stair ? "Width" : "Size"}>
-        {type.sizes.map((s) => (
+        {sizeChoices(fixture.kind).map(({ kind: k, size: s }) => (
           <Chip
-            key={`${s.widthIn}x${s.depthIn}`}
-            active={sizeActive(s)}
-            onClick={() => onSize(s)}
+            key={`${k}-${s.widthIn}x${s.depthIn}`}
+            active={k === fixture.kind && sizeActive(s)}
+            onClick={() => onSize(s, k)}
             title={`${formatFeetInches(s.widthIn / 12)} × ${formatFeetInches(s.depthIn / 12)}`}
           >
-            {fixtureSizeLabel(fixture.kind, s)}
+            {fixtureSizeLabel(k, s)}
           </Chip>
         ))}
       </Row>

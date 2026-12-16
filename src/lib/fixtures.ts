@@ -15,7 +15,7 @@ import {
   turnsCorner,
   type StairKind,
 } from "./stairs";
-import { isRoomLine } from "./wallTypes";
+import { isRoomLine, wallBuild } from "./wallTypes";
 
 /**
  * Fixtures, appliances and furniture: what they are, the sizes they're sold in, and how one finds
@@ -64,6 +64,11 @@ type FixtureType = {
   inCounter?: boolean;
   /** Stands out in the room (an island, a dining table): it doesn't back onto walls. */
   freeStanding?: boolean;
+  /**
+   * Another shape of that kind, offered among its sizes rather than as a type of its own: a
+   * round table is a dining table's "Round 4".
+   */
+  variantOf?: FixtureKind;
   /** Built into a corner, its face across it (a corner fireplace): a triangle, not a box. */
   corner?: boolean;
   /**
@@ -100,6 +105,8 @@ export const BED_SIDE_CLEARANCE_IN = 24;
  */
 export const HEARTH_FRONT_IN = 20;
 export const HEARTH_SIDE_IN = 12;
+/** An inglenook's depth from its face to the back of its masonry (inches). */
+export const INGLENOOK_DEPTH_IN = 42;
 /** A wood stove's hearth pad: 18" out in front of its door, 8" to the sides and behind. */
 export const STOVE_PAD_FRONT_IN = 18;
 export const STOVE_PAD_SIDE_IN = 8;
@@ -173,12 +180,39 @@ export const FIXTURE_TYPES: FixtureType[] = [
     inCounter: true,
   },
   {
+    id: "farmhouse-sink",
+    category: "appliance",
+    label: "Sink",
+    name: "Farmhouse sink",
+    description:
+      "A deep single bowl of fireclay with its front showing (a Belfast or apron-front sink), standing a little proud of the cabinets. The cottage kitchen's sink: set it under a window.",
+    sizes: [30, 33, 36].map((widthIn) => ({ widthIn, depthIn: COUNTER_DEPTH_IN })),
+    sizeNames: { 30: 'Farmhouse 30"', 33: 'Farmhouse 33"', 36: 'Farmhouse 36"' },
+    inCounter: true,
+    variantOf: "sink",
+  },
+  {
     id: "range",
     label: "Range",
     category: "appliance",
     description: "A cooktop over an oven, standing in the counter run. Leave counter either side of it to set pots down: 12\" on one side and 15\" on the other is the rule of thumb.",
     sizes: [30, 36].map((widthIn) => ({ widthIn, depthIn: 26 })),
     inCounter: true,
+  },
+  {
+    id: "range-cooker",
+    label: "Range",
+    name: "Range cooker",
+    category: "appliance",
+    description:
+      "A heavy cast-iron cooker that stays warm all day (AGA-style): two hotplates under insulated lids on top, ovens below, and a rail across the front for tea towels. It wants a chimney or flue behind it, often set in an old fireplace or a recess in the wall.",
+    sizes: [
+      { widthIn: 39, depthIn: 27 },
+      { widthIn: 59, depthIn: 27 },
+    ],
+    sizeNames: { 39: "2-oven cooker", 59: "3-oven cooker" },
+    inCounter: true,
+    variantOf: "range",
   },
   {
     id: "fridge",
@@ -310,6 +344,18 @@ export const FIXTURE_TYPES: FixtureType[] = [
     freeStanding: true,
   },
   {
+    id: "round-table",
+    label: "Dining",
+    name: "Round dining table",
+    category: "furniture",
+    description:
+      "A round dining or breakfast table with its chairs: friendly for conversation, and with no corners it fits a small room or a bay. Leave 36\" from its edge to a wall so chairs can pull out.",
+    sizes: [{ widthIn: 42, depthIn: 42 }],
+    sizeNames: { 42: "Round 4" },
+    freeStanding: true,
+    variantOf: "dining-table",
+  },
+  {
     id: "dining-table",
     label: "Dining",
     name: "Dining table",
@@ -317,11 +363,10 @@ export const FIXTURE_TYPES: FixtureType[] = [
     description: "With its chairs. Leave 36\" from the table's edge to a wall so chairs can pull out, 44\" if people walk behind them.",
     sizes: [
       { widthIn: 42, depthIn: 42 },
-      { widthIn: 60, depthIn: 36 },
       { widthIn: 72, depthIn: 40 },
       { widthIn: 84, depthIn: 42 },
     ],
-    sizeNames: { 42: "Square 4", 60: "4 seats", 72: "6 seats", 84: "8 seats" },
+    sizeNames: { 42: "Square 4", 72: "Square 6", 84: "Square 8" },
     freeStanding: true,
   },
   {
@@ -397,6 +442,16 @@ export const FIXTURE_TYPES: FixtureType[] = [
     sizes: [48, 54, 60].map((leg) => ({ widthIn: leg, depthIn: leg })),
     sizeNames: { 48: '30" opening', 54: '36" opening', 60: '42" opening' },
     corner: true,
+  },
+  {
+    id: "inglenook",
+    label: "Inglenook",
+    name: "Inglenook fireplace",
+    category: "fireplace",
+    description:
+      "A big open fireplace you can step into: a wide recess in the chimney's masonry with a seat built in each side of the fire, under a great oak beam. The old heart of an English cottage. In a stone wall it's set back into the wall's depth.",
+    sizes: [84, 96, 120].map((widthIn) => ({ widthIn, depthIn: INGLENOOK_DEPTH_IN })),
+    sizeNames: { 84: "7' wide", 96: "8' wide", 120: "10' wide" },
   },
   {
     id: "wood-stove",
@@ -524,6 +579,10 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   armchair: { widthIn: 30, depthIn: 32 },
   "coffee-table": { widthIn: 48, depthIn: 24 },
   "dining-table": { widthIn: 72, depthIn: 40 },
+  "farmhouse-sink": { widthIn: 33, depthIn: COUNTER_DEPTH_IN },
+  "range-cooker": { widthIn: 39, depthIn: 27 },
+  inglenook: { widthIn: 96, depthIn: INGLENOOK_DEPTH_IN },
+  "round-table": { widthIn: 42, depthIn: 42 },
   desk: { widthIn: 48, depthIn: 24 },
   "desk-l": { widthIn: 60, depthIn: 60 },
   bookshelf: { widthIn: 36, depthIn: 12 },
@@ -553,16 +612,40 @@ export function fixtureType(kind: FixtureKind): FixtureType {
   return FIXTURE_TYPES.find((t) => t.id === kind) ?? FIXTURE_TYPES[0];
 }
 
-/** The kinds in a category, in the order its tool's key steps through them. */
+/** The kinds in a category, in the order its tool's key steps through them (not variants: see sizeChoices). */
 export function kindsIn(category: FixtureCategory): FixtureType[] {
-  return FIXTURE_TYPES.filter((t) => t.category === category);
+  return FIXTURE_TYPES.filter((t) => t.category === category && !t.variantOf);
+}
+
+/** The type a kind is shown as: a round table is a dining table. */
+export function familyOf(kind: FixtureKind): FixtureKind {
+  return fixtureType(kind).variantOf ?? kind;
+}
+
+/** A size chip: the size, and the kind it makes (a dining table's round sizes make a round one). */
+export type SizeChoice = { kind: FixtureKind; size: FixtureSize };
+
+/** The sizes offered for a kind and its variants, in the order the types are listed: Round 4, then Square 4, 6 and 8. */
+export function sizeChoices(kind: FixtureKind): SizeChoice[] {
+  const family = familyOf(kind);
+  return FIXTURE_TYPES.filter((t) => t.id === family || t.variantOf === family).flatMap((t) =>
+    t.sizes.map((size) => ({ kind: t.id, size }))
+  );
+}
+
+/** Tab through a kind's size choices (its variants' too), wrapping round; from one not on offer, its nearest. */
+export function stepSizeChoice(kind: FixtureKind, from: FixtureSize, step: 1 | -1): SizeChoice {
+  const choices = sizeChoices(kind);
+  const i = choices.findIndex((c) => c.kind === kind && c.size.widthIn === from.widthIn && c.size.depthIn === from.depthIn);
+  if (i === -1) return { kind, size: stepFixtureSize(kind, from, step) };
+  return choices[(i + step + choices.length) % choices.length];
 }
 
 /** The next fixture in the same category, wrapping around. */
 /** The next type in a fixture's set (the one before it, with `step` -1), wrapping round. */
 export function nextFixtureKind(kind: FixtureKind, step: 1 | -1 = 1): FixtureKind {
   const kinds = kindsIn(fixtureType(kind).category);
-  const i = kinds.findIndex((t) => t.id === kind);
+  const i = kinds.findIndex((t) => t.id === familyOf(kind));
   return kinds[(i + step + kinds.length) % kinds.length].id;
 }
 
@@ -677,7 +760,7 @@ export function fixtureCorners(f: Pick<Fixture, "center" | "rotation" | "width" 
  */
 export function fixtureOutline(f: Pick<Fixture, "kind" | "center" | "rotation" | "width" | "depth" | "mirrored">): Point[] {
   if (isStair(f.kind)) return stairPlan(f).outline.map(([u, v]) => fixturePoint(f, f.mirrored ? -u : u, v));
-  if (isPlant(f.kind)) {
+  if (isPlant(f.kind) || f.kind === "round-table") {
     return Array.from({ length: 24 }, (_, i) => {
       const t = (i / 24) * Math.PI * 2;
       return { x: f.center.x + (Math.cos(t) * f.width) / 2, y: f.center.y + (Math.sin(t) * f.depth) / 2 };
@@ -969,6 +1052,28 @@ export function wallBehind(floor: Floor, f: Fixture): { wall: Wall; distance: nu
   return best;
 }
 
+/** Fires built of masonry, with a chimney of their own: a masonry fireplace or an inglenook. */
+export function isMasonryFire(kind: FixtureKind): boolean {
+  return kind === "fireplace" || kind === "inglenook";
+}
+
+/**
+ * How far (feet) a masonry fire is set back into the wall behind it: in thick stone, about half
+ * the wall's depth (stopping an inch short of its middle), the firebox cut into the stone. None
+ * in other walls.
+ */
+export function masonryRecess(kind: FixtureKind, wall: Pick<Wall, "build" | "thickness">): number {
+  if (!isMasonryFire(kind) || wallBuild(wall) !== "stone") return 0;
+  return Math.max(0, wall.thickness / 2 - 1 / 12);
+}
+
+/** The stone wall a masonry fire is set back into, if it is. */
+export function stoneBehind(floor: Floor, f: Fixture): Wall | null {
+  if (!isMasonryFire(f.kind)) return null;
+  const behind = wallBehind(floor, f);
+  return behind && masonryRecess(f.kind, behind.wall) > 0 ? behind.wall : null;
+}
+
 /** How far an outside chimney stands out past the wall's outside face (feet): 2'. */
 export const CHIMNEY_OUT_FT = 2;
 
@@ -987,7 +1092,7 @@ export type OutsideChimney = { outside: number; far: number; flue: { width: numb
  * past it). Null when it rises inside, has no wall behind it, or shares one back to back.
  */
 export function outsideChimney(floor: Floor, f: Fixture, shared?: boolean): OutsideChimney | null {
-  if (f.kind !== "fireplace" || f.chimney === "inside" || shared) return null;
+  if (!isMasonryFire(f.kind) || f.chimney === "inside" || shared) return null;
   const behind = wallBehind(floor, f);
   if (!behind) return null;
   if (f.chimney !== "outside" && behind.wall.type !== "exterior") return null;
@@ -1199,7 +1304,7 @@ export function placeFixture(
     if (corner) return corner(spec);
   }
   const { width, depth } = spec;
-  const gap = wallGap(spec.kind);
+  let gap = wallGap(spec.kind);
 
   // The wall it backs onto: the one nearest the cursor, which stands in for its center.
   type Candidate = { wallId: string; start: Point; dir: Point; facing: Point; len: number; half: number; along: number; score: number };
@@ -1239,6 +1344,9 @@ export function placeFixture(
   if (!best) return floating;
 
   const { dir, facing, len, half } = best;
+  // A fireplace in a thick stone wall is built back into it.
+  const behindWall = floor.walls.find((w) => w.id === best.wallId);
+  if (behindWall) gap -= masonryRecess(spec.kind, behindWall);
   const rotation = normalizeDegrees((Math.atan2(-facing.x, facing.y) * 180) / Math.PI);
   // The wall's face, where along = 0.
   const origin = { x: best.start.x + facing.x * half, y: best.start.y + facing.y * half };

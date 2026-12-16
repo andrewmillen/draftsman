@@ -10,10 +10,13 @@ import {
   FAINT_GRAPHITE,
   GRAPHITE,
   INK,
+  PAPER,
   POCHE,
+  BRICK_HATCH_PX,
   drawInkLine,
   fillPolygon,
   hatchPolygons,
+  rubblePolygons,
   stipplePolygons,
 } from "@/lib/drafting";
 import { isRoomLine, wallBuild } from "@/lib/wallTypes";
@@ -102,7 +105,9 @@ function drawFence(
  * Draws every wall on a floor as a drafter would: mitered outlines in ink, a light poché tone
  * between the faces, crossed corners, end caps on free ends, and jamb lines at openings.
  * Each material is filled as it's drawn on a construction set: framed outside walls hatched for
- * their insulation, concrete stippled, masonry crosshatched. A half wall is below the cut, so
+ * their insulation, concrete stippled, brick closely hatched, stone drawn as its stones (hatched,
+ * in dark mortar). A half
+ * wall is below the cut, so
  * it's left open and drawn in a lighter line.
  * Purely visual: interaction lives in WallShape.
  */
@@ -148,8 +153,8 @@ export default function WallLayer({
     const junctionsWithType = junctions.map((j) => ({
       ...j,
       exterior: j.wallIds.filter((id) => exterior.has(id)).length >= 2,
-      concrete: shared(j, "concrete"),
-      masonry: shared(j, "masonry"),
+      // The material it's filled with, where it's the one most of the walls meeting there share.
+      fill: (["concrete", "brick", "stone"] as const).find((b) => shared(j, b)) ?? null,
       open: j.wallIds.every((id) => builds.get(id) === "half" || builds.get(id) === "fence"),
     }));
     // Fences are drawn on their centerline, broken at gates.
@@ -229,14 +234,24 @@ export default function WallLayer({
               pan,
               GRAPHITE
             );
-            const bodiesOf = (b: WallBuild) => [
-              ...pieces.filter((w) => w.build === b).flatMap((w) => w.bodies.map((body) => body.map(toScreen))),
-              ...junctions.filter((j) => (b === "concrete" ? j.concrete : j.masonry)).map((j) => j.polygon.map(toScreen)),
+            const worldBodiesOf = (b: WallBuild) => [
+              ...pieces.filter((w) => w.build === b).flatMap((w) => w.bodies),
+              ...junctions.filter((j) => j.fill === b).map((j) => j.polygon),
             ];
+            const bodiesOf = (b: WallBuild) => worldBodiesOf(b).map((body) => body.map(toScreen));
             stipplePolygons(ctx, bodiesOf("concrete"), pan, INK);
-            const masonry = bodiesOf("masonry");
-            hatchPolygons(ctx, masonry, pan, GRAPHITE);
-            hatchPolygons(ctx, masonry, pan, GRAPHITE, -1);
+            hatchPolygons(ctx, bodiesOf("brick"), pan, GRAPHITE, 1, BRICK_HATCH_PX);
+            // A selected stone wall's stones take its blue too, so it still reads as picked.
+            const stone = (sel: boolean) => [
+              ...pieces.filter((w) => w.build === "stone" && picked.has(w.wallId) === sel).flatMap((w) => w.bodies),
+              ...(sel ? [] : junctions.filter((j) => j.fill === "stone").map((j) => j.polygon)),
+            ];
+            rubblePolygons(ctx, stone(false), toScreen, PIXELS_PER_FOOT * zoom, { line: INK, stone: PAPER, mortar: FAINT_GRAPHITE });
+            rubblePolygons(ctx, stone(true), toScreen, PIXELS_PER_FOOT * zoom, {
+              line: BLUE_PENCIL,
+              stone: BLUE_PENCIL_FILL,
+              mortar: BLUE_PENCIL,
+            });
           }
 
           // Pass 2: ink. Returns where a straight run changes thickness first, then each wall.

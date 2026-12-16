@@ -144,7 +144,7 @@ export default function WallToolbar({
                 );
               })}
             </Row>
-            {(["concrete", "masonry"] as const).map((b) => (
+            {(["concrete", "brick", "stone"] as const).map((b) => (
               <Row key={b} label={WALL_BUILDS[b].label}>
                 {WALL_BUILDS[b].thicknessesIn.map((t) => (
                   <Chip

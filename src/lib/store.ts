@@ -37,7 +37,7 @@ import {
   stretchPlan as stretchPlanOp,
   weldFloor,
 } from "./planOps";
-import { WALL_BUILDS, WALL_BUILD_ORDER, WALL_TYPES, classifyWalls, wallBuild } from "./wallTypes";
+import { LEGACY_BUILDS, WALL_BUILDS, WALL_BUILD_ORDER, WALL_TYPES, classifyWalls, wallBuild } from "./wallTypes";
 import { reseatOnMovedWalls } from "./reseat";
 import { copyItems, pasteItems, pasteOffset, type Clip } from "./clipboard";
 import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN } from "./catalog";
@@ -396,7 +396,7 @@ function pushCapped(stack: Snapshot[], snapshot: Snapshot): Snapshot[] {
 
 export type MultiSelection = { walls: string[]; openings: string[]; fixtures: string[]; counters: string[] };
 
-export type OpeningPatch = Partial<Pick<Opening, "width" | "style" | "windowStyle" | "offset" | "units">>;
+export type OpeningPatch = Partial<Pick<Opening, "width" | "style" | "windowStyle" | "offset" | "units" | "seat">>;
 
 export type FixturePatch = Partial<Omit<Fixture, "id">>;
 
@@ -1464,7 +1464,7 @@ export function restorePlan(persisted: unknown): PersistedPlan {
       ...f,
       nodes: f.nodes && typeof f.nodes === "object" && !Array.isArray(f.nodes) ? f.nodes : {},
       walls: Array.isArray(f.walls)
-        ? f.walls.map((w) => (w.build && !(w.build in WALL_BUILDS) ? { ...w, build: undefined } : w))
+        ? f.walls.map((w) => (w.build && !(w.build in WALL_BUILDS) ? { ...w, build: LEGACY_BUILDS[w.build] } : w))
         : [],
       rooms: Array.isArray(f.rooms) ? f.rooms : [],
       openings: Array.isArray(f.openings) ? f.openings : [],
@@ -1522,12 +1522,13 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     kind: ["base", "upper", "island"].includes(saved.counterPreset?.kind as string) ? saved.counterPreset!.kind : "base",
   };
   const savedWall = saved.wallPreset;
+  const savedBuild = savedWall?.build && (LEGACY_BUILDS[savedWall.build] ?? savedWall.build);
   const wallPreset: WallPreset = {
-    build: WALL_PRESET_ORDER.includes(savedWall?.build as WallBuild) ? savedWall!.build : "framed",
+    build: WALL_PRESET_ORDER.includes(savedBuild as WallBuild) ? savedBuild! : "framed",
     thicknessIn:
       savedWall?.thicknessIn && typeof savedWall.thicknessIn === "object"
         ? Object.fromEntries(
-            Object.entries(savedWall.thicknessIn).filter(
+            Object.entries(savedWall.thicknessIn).map(([b, t]) => [LEGACY_BUILDS[b] ?? b, t]).filter(
               ([b, t]) => b in WALL_BUILDS && WALL_BUILDS[b as WallBuild].thicknessesIn.includes(t as number)
             )
           )

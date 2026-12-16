@@ -3,15 +3,16 @@
 import { useRef } from "react";
 import { Group, Line, Shape } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
-import { BLOCKED, BLUE_PENCIL, BLUE_PENCIL_FILL, GRAPHITE, INK, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
+import { BLOCKED, BLUE_PENCIL, BLUE_PENCIL_FILL, FAINT_GRAPHITE, GRAPHITE, INK, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
 import type { Floor, Opening, Point, Tool } from "@/lib/types";
 import { pointAlongSegment, projectOntoSegment, wallPolygon } from "@/lib/geometry";
 import { isPair, isPairStyle, swingReach, windowUnits } from "@/lib/catalog";
 import { bayGeometry, bayWallParts, type Local } from "@/lib/bay";
-import { clampOpeningOffset } from "@/lib/openingPlacement";
+import { clampOpeningOffset, outwardSide } from "@/lib/openingPlacement";
 import { snapOff } from "@/lib/keys";
 import { PIXELS_PER_FOOT, worldToScreen, screenToWorld } from "@/lib/units";
 import { wallEnds } from "@/lib/wallAxis";
+import { INSET_REBATE_IN, INSET_SETBACK_IN, INSET_UNIT_IN, insetFits, insetSide } from "@/lib/insetWindows";
 
 type OpeningLayerProps = {
   floor: Floor;
@@ -87,6 +88,8 @@ export default function OpeningLayer({
             wallStart={start}
             wallEnd={end}
             thickness={wall.thickness}
+            inset={insetSide(floor, opening, wall) ?? undefined}
+            seat={opening.kind === "window" && opening.seat && opening.windowStyle !== "bay" ? (outwardSide(floor, opening) ?? opening.swing ?? 1) : undefined}
             zoom={zoom}
             pan={pan}
             selected={opening.id === selectedOpeningId || picked.has(opening.id)}
@@ -101,6 +104,9 @@ export default function OpeningLayer({
   );
 }
 
+/** How strongly a set-in window's deep sill is toned: light, like a half wall's top. */
+const SILL_ALPHA = 0.3;
+
 /** px: the smallest hit area across a wall, so thin openings are still easy to grab. */
 const MIN_HIT_DEPTH_PX = 14;
 
@@ -109,6 +115,8 @@ function OpeningSymbol({
   wallStart,
   wallEnd,
   thickness,
+  inset,
+  seat,
   zoom,
   pan,
   selected,
@@ -121,6 +129,10 @@ function OpeningSymbol({
   wallStart: Point;
   wallEnd: Point;
   thickness: number;
+  /** For a window set into the wall's depth (thick stone, see setsInWall): which side's outdoors. */
+  inset?: 1 | -1;
+  /** For a window with a seat built in under it: which side's outdoors (the seat's on the other). */
+  seat?: 1 | -1;
   zoom: number;
   pan: Point;
   selected: boolean;
@@ -201,12 +213,68 @@ function OpeningSymbol({
           if (opening.kind === "door") {
             drawDoor(ctx, { opening, frame, toScreen, pxPerFoot, selected, half });
           } else {
-            drawWindow(ctx, { opening, frame, half, toScreen, pxPerFoot, selected, seed: opening.id });
+            drawWindow(ctx, { opening, frame, half, toScreen, pxPerFoot, selected, seed: opening.id, inset });
+            if (seat) drawWindowSeat(ctx, { opening, frame, half, out: seat, inset: inset !== undefined, toScreen, selected });
           }
         }}
       />
     </Group>
   );
+}
+
+/** How deep a window seat is (feet): 18", from the window's frame, or from the wall's face. */
+const WINDOW_SEAT_FT = 1.5;
+
+/**
+ * A seat built in under a window, on the room side: in a stone wall's deep reveal, from the
+ * window's frame out into the room, or from the face of a thinner wall. Its top, then its
+ * cushions, each up to about 30" long.
+ */
+function drawWindowSeat(
+  ctx: CanvasRenderingContext2D,
+  {
+    opening,
+    frame,
+    half,
+    out,
+    inset,
+    toScreen,
+    selected,
+  }: { opening: Opening; frame: OpeningFrame; half: number; out: 1 | -1; inset: boolean; toScreen: (p: Point) => Point; selected: boolean }
+) {
+  const { gapStart: start, normal, dir } = frame;
+  const at = (along: number, across: number) =>
+    toScreen({ x: start.x + dir.x * along + normal.x * across, y: start.y + dir.y * along + normal.y * across });
+  const w = opening.width;
+  // Across the wall, from its back (at the window) to its front edge, in the room.
+  const from = inset && insetFits(2 * half) ? out * (half - (INSET_SETBACK_IN + INSET_UNIT_IN) / 12) : -out * half;
+  const to = from - out * WINDOW_SEAT_FT;
+  const color = selected ? BLUE_PENCIL : INK;
+  const light = selected ? BLUE_PENCIL : GRAPHITE;
+  const top = [at(0, from), at(w, from), at(w, to), at(0, to)];
+  fillPolygon(ctx, top, selected ? BLUE_PENCIL_FILL : PAPER);
+  for (let i = 0; i < 4; i++) {
+    drawInkLine(ctx, top[i], top[(i + 1) % 4], { seed: `${opening.id}:seat${i}`, color, width: 0.9, wobble: 0 });
+  }
+  const pad = 1.5 / 12;
+  const cushions = Math.max(1, Math.ceil((w - 2 * pad) / 2.5));
+  const each = (w - 2 * pad) / cushions;
+  for (let i = 0; i < cushions; i++) {
+    const u0 = pad + i * each + (i > 0 ? 0.5 / 12 : 0);
+    const u1 = pad + (i + 1) * each - (i < cushions - 1 ? 0.5 / 12 : 0);
+    const a = from - out * pad;
+    const b = to + out * pad;
+    const c = [at(u0, a), at(u1, a), at(u1, b), at(u0, b)];
+    ctx.save();
+    ctx.beginPath();
+    c.forEach((p, k) => (k === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = light;
+    ctx.lineWidth = 0.7;
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 
@@ -220,6 +288,7 @@ export function OpeningGhost({
   wallStart,
   wallEnd,
   thickness,
+  inset,
   zoom,
   pan,
   blocked,
@@ -229,6 +298,8 @@ export function OpeningGhost({
   wallStart: Point;
   wallEnd: Point;
   thickness: number;
+  /** Which side's outdoors, for a window set into the wall's depth (see setsInWall). */
+  inset?: 1 | -1;
   zoom: number;
   pan: Point;
   blocked: boolean;
@@ -264,6 +335,7 @@ export function OpeningGhost({
               selected: false,
               seed: "ghost",
               tint,
+              inset,
               bayWalls: true,
             });
           }
@@ -621,6 +693,7 @@ function drawWindow(
     seed,
     tint,
     bayWalls = false,
+    inset,
   }: {
     opening: Opening;
     frame: OpeningFrame;
@@ -632,6 +705,8 @@ function drawWindow(
     tint?: string;
     /** Draw a bay's walls along with its windows (a preview has no wall layer drawing them). */
     bayWalls?: boolean;
+    /** Set the window into the wall's depth, as it's built in thick stone, on this side: outdoors. */
+    inset?: 1 | -1;
   }
 ) {
   const { gapStart: start, gapEnd: end, normal, dir } = frame;
@@ -653,6 +728,49 @@ function drawWindow(
 
   // Paper-white body, so the window reads as a light break in the wall's poché.
   fillPolygon(ctx, [offset(start, half), offset(end, half), offset(end, -half), offset(start, -half)], selected ? BLUE_PENCIL_FILL : PAPER);
+
+  // In a thick stone wall the window's set in: the frame sits a little back from the outside
+  // face, behind a rebate in the stone at each jamb that holds it, and the rest of the wall's
+  // depth is a deep reveal inside: a sill you could set things on, toned light like a half wall's
+  // top, with its edge along the inside face.
+  const unitT = INSET_UNIT_IN / 12;
+  const setback = INSET_SETBACK_IN / 12;
+  if (inset && insetFits(2 * half)) {
+    const out = inset;
+    const w = opening.width;
+    const rebate = Math.min(INSET_REBATE_IN / 12, w * 0.1);
+    const sill = [at(start, 0, -out * half), at(start, w, -out * half), at(start, w, out * (half - setback - unitT)), at(start, 0, out * (half - setback - unitT))];
+    ctx.save();
+    ctx.globalAlpha *= SILL_ALPHA;
+    fillPolygon(ctx, sill.map(toScreen), selected ? BLUE_PENCIL : FAINT_GRAPHITE);
+    ctx.restore();
+    line(sill[0], sill[1], "sill", 0.7, lightColor);
+    // The outside sill, between the rebates.
+    line(at(start, rebate, out * half), at(start, w - rebate, out * half), "sillOut", 0.6, lightColor);
+    // The stone's rebate each side, outside the frame.
+    for (const [i, [from, to]] of [
+      [0, rebate],
+      [w - rebate, w],
+    ].entries()) {
+      const pts = [at(start, from, out * half), at(start, to, out * half), at(start, to, out * (half - setback)), at(start, from, out * (half - setback))].map(toScreen);
+      fillPolygon(ctx, pts, selected ? BLUE_PENCIL_FILL : POCHE);
+      drawLeafRect(ctx, pts, color, `${seed}:rebate${i}`);
+    }
+    // The window itself, in its own depth.
+    const mid = out * (half - setback - unitT / 2);
+    const shift = (p: Point) => ({ x: p.x + normal.x * mid, y: p.y + normal.y * mid });
+    drawWindow(ctx, {
+      opening,
+      frame: { ...frame, gapStart: shift(start), gapEnd: shift(end), center: shift(frame.center) },
+      half: unitT / 2,
+      toScreen,
+      pxPerFoot,
+      selected,
+      seed,
+      tint,
+    });
+    return;
+  }
 
   for (const [i, d] of [half, -half].entries()) {
     drawInkLine(ctx, offset(start, d), offset(end, d), { seed: `${seed}:frame${i}`, color, width: 0.9, wobble: 0 });

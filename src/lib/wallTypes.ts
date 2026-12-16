@@ -40,12 +40,21 @@ export const WALL_BUILDS: Record<
     thicknessesIn: [6, 8, 10, 12],
     defaultIn: 8,
   },
-  masonry: {
-    label: "Masonry",
-    name: "Masonry wall",
-    description: "Brick or concrete block. A single wythe of brick is 4\"; block is 8\" or 12\".",
+  brick: {
+    label: "Brick",
+    name: "Brick wall",
+    description:
+      "Solid brick, drawn hatched as brick is in section. One wythe (a single brick's width) is 4\", two are 8\", three 12\"; an old solid-brick house is usually 8\" or more. Concrete block comes in the same sizes.",
     thicknessesIn: [4, 8, 12],
     defaultIn: 8,
+  },
+  stone: {
+    label: "Stone",
+    name: "Stone wall",
+    description:
+      "Rubble stone laid in mortar, drawn as its stones. Thick, because it holds itself up: 16\" to 24\" in an old cottage, 12\" for a garden or veneer wall.",
+    thicknessesIn: [12, 16, 18, 24],
+    defaultIn: 18,
   },
   half: {
     label: "Half wall",
@@ -71,7 +80,10 @@ export const WALL_BUILDS: Record<
   },
 };
 
-export const WALL_BUILD_ORDER: WallBuild[] = ["framed", "concrete", "masonry", "half", "line", "fence"];
+export const WALL_BUILD_ORDER: WallBuild[] = ["framed", "concrete", "brick", "stone", "half", "line", "fence"];
+
+/** Builds renamed since plans were saved with them: masonry is brick now. */
+export const LEGACY_BUILDS: Record<string, WallBuild> = { masonry: "brick" };
 
 /** A room line: bounds rooms, but nothing's built there, so it has no faces, doors or windows. */
 export function isRoomLine(wall: Pick<Wall, "build">): boolean {
@@ -80,7 +92,9 @@ export function isRoomLine(wall: Pick<Wall, "build">): boolean {
 
 /** What a wall is built of. */
 export function wallBuild(wall: Pick<Wall, "build">): WallBuild {
-  return wall.build && wall.build in WALL_BUILDS ? wall.build : "framed";
+  if (!wall.build) return "framed";
+  if (wall.build in WALL_BUILDS) return wall.build;
+  return LEGACY_BUILDS[wall.build] ?? "framed";
 }
 
 /**

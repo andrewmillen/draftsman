@@ -293,11 +293,22 @@ export function stipplePolygons(ctx: CanvasRenderingContext2D, polygons: Point[]
 /** Screen px between insulation hatch lines. Fixed on screen, like hatching on a printed sheet. */
 const HATCH_SPACING_PX = 5;
 
+/** Screen px between brick hatch lines: closer than insulation's, so brick reads darker. */
+export const BRICK_HATCH_PX = 2.6;
+
 /**
  * Fills the given polygons with fine 45° hatching (rising to the right, or with `dir` -1 falling),
  * anchored to the drawing so it doesn't swim as you pan.
  */
-export function hatchPolygons(ctx: CanvasRenderingContext2D, polygons: Point[][], pan: Point, color: string, dir: 1 | -1 = 1) {
+export function hatchPolygons(
+  ctx: CanvasRenderingContext2D,
+  polygons: Point[][],
+  pan: Point,
+  color: string,
+  dir: 1 | -1 = 1,
+  spacing = HATCH_SPACING_PX
+) {
+  const HATCH_SPACING_PX = spacing;
   if (polygons.length === 0) return;
   const xs = polygons.flat().map((p) => p.x);
   const ys = polygons.flat().map((p) => p.y);
@@ -335,5 +346,136 @@ export function hatchPolygons(ctx: CanvasRenderingContext2D, polygons: Point[][]
     }
   }
   ctx.stroke();
+  ctx.restore();
+}
+
+/** A rubble stone's length along its wall (feet), about: they vary either way by up to a third. */
+const RUBBLE_STONE_FT = 1;
+/** The mortar between stones (feet): about 3/4". */
+const RUBBLE_JOINT_FT = 0.07;
+/** How strongly the mortar's color is laid in. */
+const MORTAR_ALPHA = 0.75;
+/** Screen px between the hatch lines in each stone. */
+const RUBBLE_HATCH_PX = 3.2;
+
+/**
+ * Rubble stone as it's drawn in section: irregular stones laid in courses along the wall, each
+ * outlined and hatched (the hatching turning stone to stone), set in mortar drawn dark between
+ * them. `polygons` are in world feet (a wall's pieces, each laid along its longest side); the
+ * stones are pinned to the drawing, so they stay put as you pan and zoom, and the same wall gets
+ * the same stones every time.
+ */
+export function rubblePolygons(
+  ctx: CanvasRenderingContext2D,
+  polygons: Point[][],
+  toScreen: (p: Point) => Point,
+  pxPerFoot: number,
+  colors: { line: string; stone: string; mortar: string }
+) {
+  if (polygons.length === 0) return;
+  // Too small on screen to draw stone by stone: the mortar's tone alone, so it still reads dark.
+  const detailed = RUBBLE_STONE_FT * pxPerFoot >= 7;
+  ctx.save();
+  for (const poly of polygons) {
+    const screen = poly.map(toScreen);
+    ctx.save();
+    ctx.beginPath();
+    screen.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.clip();
+    // The mortar: a mid grey, darker than plain poché, so the stones stand out of it.
+    ctx.save();
+    ctx.globalAlpha *= MORTAR_ALPHA;
+    ctx.fillStyle = colors.mortar;
+    ctx.fill();
+    ctx.restore();
+    if (!detailed) {
+      ctx.restore();
+      continue;
+    }
+
+    // The polygon's own frame: u along its longest side, v across it.
+    let best = 0;
+    let u = { x: 1, y: 0 };
+    poly.forEach((a, i) => {
+      const b = poly[(i + 1) % poly.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len > best) {
+        best = len;
+        u = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+      }
+    });
+    // Point one way round, so a wall's pieces either side of a door share their stones' frame.
+    if (u.x < -1e-6 || (Math.abs(u.x) <= 1e-6 && u.y < 0)) u = { x: -u.x, y: -u.y };
+    const v = { x: -u.y, y: u.x };
+    const us = poly.map((p) => p.x * u.x + p.y * u.y);
+    const vs = poly.map((p) => p.x * v.x + p.y * v.y);
+    const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
+    const thick = v1 - v0;
+    if (thick < 1e-3) {
+      ctx.restore();
+      continue;
+    }
+    // Courses about 8" high: one in a thin wall, two or three in a thick one.
+    const rows = Math.max(1, Math.round(thick / 0.7));
+    const rowH = thick / rows;
+    const salt = Math.round(v0 * 48) + Math.round(Math.atan2(u.y, u.x) * 100);
+    const at = (uu: number, vv: number) => toScreen({ x: u.x * uu + v.x * vv, y: u.y * uu + v.y * vv });
+    const m = RUBBLE_JOINT_FT / 2;
+
+    for (let r = 0; r < rows; r++) {
+      const top = v0 + r * rowH;
+      // Joints along the course: on a grid tied to the drawing, staggered course to course, each
+      // shifted a fair way either side.
+      const joint = (k: number) => (k + (r % 2) * 0.5 + (cellNoise(k, r, salt) - 0.5) * 0.75) * RUBBLE_STONE_FT;
+      for (let k = Math.floor(u0 / RUBBLE_STONE_FT) - 2; k <= Math.ceil(u1 / RUBBLE_STONE_FT) + 1; k++) {
+        const a = joint(k) + m;
+        const b = joint(k + 1) - m;
+        if (b < u0 || a > u1) continue;
+        const lo = top + m;
+        const hi = top + rowH - m;
+        // An irregular, angular stone: six corners round its cell, each pulled in by its own
+        // amount, so no two are the same shape and few are square.
+        const j = (n: number) => cellNoise(k, r * 13 + n, salt + 11);
+        const w = b - a;
+        const h = hi - lo;
+        const pts = [
+          at(a + j(1) * w * 0.12, lo + j(2) * h * 0.15),
+          at(a + w * (0.35 + j(3) * 0.3), lo + j(4) * h * 0.05),
+          at(b - j(5) * w * 0.12, lo + j(6) * h * 0.15),
+          at(b - j(7) * w * 0.05, lo + h * (0.4 + j(8) * 0.3)),
+          at(b - j(9) * w * 0.14, hi - j(10) * h * 0.14),
+          at(a + j(11) * w * 0.14, hi - j(12) * h * 0.14),
+        ];
+        const stone = new Path2D();
+        pts.forEach((p, i) => (i === 0 ? stone.moveTo(p.x, p.y) : stone.lineTo(p.x, p.y)));
+        stone.closePath();
+        ctx.fillStyle = colors.stone;
+        ctx.fill(stone);
+        // Hatched inside, one way or the other.
+        ctx.save();
+        ctx.clip(stone);
+        const xs = pts.map((p) => p.x);
+        const ys = pts.map((p) => p.y);
+        const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+        const rise = j(20) < 0.5;
+        const hatch = new Path2D();
+        for (let c = -(y1 - y0); c <= x1 - x0; c += RUBBLE_HATCH_PX) {
+          hatch.moveTo(x0 + c, rise ? y1 : y0);
+          hatch.lineTo(x0 + c + (y1 - y0), rise ? y0 : y1);
+        }
+        ctx.strokeStyle = colors.line;
+        ctx.globalAlpha *= 0.55;
+        ctx.lineWidth = 0.6;
+        ctx.stroke(hatch);
+        ctx.restore();
+        ctx.strokeStyle = colors.line;
+        ctx.lineWidth = 0.8;
+        ctx.lineJoin = "round";
+        ctx.stroke(stone);
+      }
+    }
+    ctx.restore();
+  }
   ctx.restore();
 }

@@ -19,7 +19,7 @@ export type WallType = "exterior" | "interior";
  * the rest have their own (see wallTypes.ts). A half wall is a framed pony wall, 42" high. A
  * room line isn't built at all: it divides an open space into rooms (kitchen, dining, living).
  */
-export type WallBuild = "framed" | "concrete" | "masonry" | "half" | "fence" | "line";
+export type WallBuild = "framed" | "concrete" | "brick" | "stone" | "half" | "fence" | "line";
 
 export type Wall = {
   id: string;
@@ -48,7 +48,7 @@ export type Room = {
   floor?: FloorFinish;
 };
 
-export type FloorMaterial = "hardwood" | "vinyl" | "tile" | "herringbone" | "carpet" | "concrete";
+export type FloorMaterial = "hardwood" | "vinyl" | "tile" | "herringbone" | "flagstone" | "carpet" | "concrete";
 export type TileSize = "12x12" | "12x24" | "24x24";
 /** Which way planks or tiles run: along the room's long side, across it, or at 45°. */
 export type FloorLayout = "long" | "short" | "diagonal";
@@ -100,6 +100,8 @@ export type Opening = {
    * (mulled), splitting its width equally, with a mullion at each joint. Defaults to 1.
    */
   units?: number;
+  /** Windows (not bays): a built-in seat under it, in the reveal of a deep wall and out into the room. */
+  seat?: boolean;
 };
 
 /**
@@ -113,7 +115,9 @@ export type FixtureKind =
   | "freestanding"
   | "shower"
   | "sink"
+  | "farmhouse-sink"
   | "range"
+  | "range-cooker"
   | "fridge"
   | "dishwasher"
   | "bar-fridge"
@@ -127,6 +131,7 @@ export type FixtureKind =
   | "armchair"
   | "coffee-table"
   | "dining-table"
+  | "round-table"
   | "desk"
   | "desk-l"
   | "bookshelf"
@@ -138,6 +143,7 @@ export type FixtureKind =
   | "round-column"
   | "fireplace"
   | "corner-fireplace"
+  | "inglenook"
   | "wood-stove"
   | "gas-fireplace"
   | "stair"

@@ -5,17 +5,21 @@ import { Group, Line, Shape } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import {
   BLUE_PENCIL,
+  BLUE_PENCIL_FILL,
+  FAINT_GRAPHITE,
   GRAPHITE,
   INK,
   LETTER_SPACING_EM,
   PAPER,
   POCHE,
   drawInkLine,
+  BRICK_HATCH_PX,
   hatchPolygons,
   seededRandom,
   stipplePolygons,
+  rubblePolygons,
 } from "@/lib/drafting";
-import type { Fixture, Floor, Point } from "@/lib/types";
+import type { Fixture, Floor, Point, Wall } from "@/lib/types";
 import { snapOff } from "@/lib/keys";
 import {
   HEARTH_FRONT_IN,
@@ -32,6 +36,8 @@ import {
   fixtureType,
   sharedChimneys,
   outsideChimney,
+  masonryRecess,
+  stoneBehind,
   sinkCount,
   type SharedChimney,
   type OutsideChimney,
@@ -84,6 +90,7 @@ export function FixtureDrawings({
             part,
             chimney: chimneys?.get(fixture.id),
             outside: part === "hearth" ? null : outsideChimney(floor, fixture, chimneys?.has(fixture.id)),
+            stone: part === "hearth" ? null : stoneBehind(floor, fixture),
             under: isStair(fixture.kind) ? arriving : undefined,
           });
         }
@@ -167,9 +174,15 @@ export function ChimneysFromBelow({ floors, zoom, pan }: { floors: Floor[]; zoom
               ctx.restore();
             };
             const body = [at(-W, stack.outside), at(W, stack.outside), at(W, stack.far), at(-W, stack.far)];
-            poly(body, INK, heavy, POCHE);
-            hatchPolygons(ctx, [body], at(0, 0), GRAPHITE);
-            hatchPolygons(ctx, [body], at(0, 0), GRAPHITE, -1);
+            // Of stone where it's built into a stone wall, as it's drawn on its own floor.
+            if (stoneBehind(floor, f)) {
+              const world = [[-W, stack.outside], [W, stack.outside], [W, stack.far], [-W, stack.far]].map(([u, v]) => fixturePoint(f, u, v));
+              rubblePolygons(ctx, [world], toScreen, pxPerFoot, { line: INK, stone: PAPER, mortar: FAINT_GRAPHITE });
+              poly(body, INK, heavy);
+            } else {
+              poly(body, INK, heavy, POCHE);
+              hatchPolygons(ctx, [body], toScreen({ x: 0, y: 0 }), GRAPHITE, 1, BRICK_HATCH_PX);
+            }
             const { width: fw, depth: fd } = stack.flue;
             const mid = (stack.outside + stack.far) / 2;
             poly([at(-fw / 2, mid - fd / 2), at(fw / 2, mid - fd / 2), at(fw / 2, mid + fd / 2), at(-fw / 2, mid + fd / 2)], GRAPHITE, fine, PAPER);
@@ -348,6 +361,8 @@ type DrawOptions = {
   chimney?: SharedChimney;
   /** A masonry fireplace's chimney, where it stands outside past the wall behind. */
   outside?: OutsideChimney | null;
+  /** The stone wall a masonry fire is set back into: it's built of that stone, part of the wall. */
+  stone?: Wall | null;
   /** A stair: which floor it's seen from (the one it climbs from, unless said), and the outlines of stairs coming up under it. */
   view?: StairView;
   under?: Point[][];
@@ -367,7 +382,7 @@ type DrawPart = "all" | "hearth" | "body";
 export function drawFixture(
   ctx: CanvasRenderingContext2D,
   f: Fixture,
-  { toScreen, pxPerFoot, color, font, part = "all", chimney, outside, view = "up", under }: DrawOptions
+  { toScreen, pxPerFoot, color, font, part = "all", chimney, outside, stone, view = "up", under }: DrawOptions
 ) {
   if (isStair(f.kind)) {
     if (part !== "hearth") drawStair(ctx, f, { toScreen, pxPerFoot, color, font, view, under });
@@ -459,6 +474,48 @@ export function drawFixture(
     drawInkLine(ctx, corners[3], corners[0], { color: c, width: w, seed: `${f.id}-${seed}3`, wobble: 0.2, ...over });
   };
 
+  /** Masonry of the stone wall it's built into: rubble, as the wall is drawn, in its mortar. */
+  const stonework = (pieces: Local[][]) =>
+    rubblePolygons(
+      ctx,
+      pieces.map((piece) => piece.map(([u, v]) => fixturePoint(f, u * flip, v))),
+      toScreen,
+      pxPerFoot,
+      color
+        ? { line: BLUE_PENCIL, stone: BLUE_PENCIL_FILL, mortar: BLUE_PENCIL }
+        : { line: INK, stone: PAPER, mortar: FAINT_GRAPHITE }
+    );
+  /** An open line through these points (round-cornered), not closed back to the first. */
+  const polyline = (pts: Local[], stroke: string, width: number) => {
+    const screen = pts.map(([u, v]) => at(u, v));
+    ctx.save();
+    ctx.beginPath();
+    screen.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.stroke();
+    ctx.restore();
+  };
+  /** Masonry in brick: filled, hatched as brick is in section, tied to the drawing. */
+  const brickwork = (pieces: Local[][]) => {
+    const screen = pieces.map((piece) => piece.map(([u, v]) => at(u, v)));
+    ctx.save();
+    ctx.fillStyle = POCHE;
+    for (const piece of screen) {
+      if (color) break;
+      ctx.beginPath();
+      piece.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    hatchPolygons(ctx, screen, toScreen({ x: 0, y: 0 }), light, 1, BRICK_HATCH_PX);
+  };
+  // Set back into a stone wall: where the wall's room face crosses it (v from its middle).
+  const face = stone ? -D + masonryRecess(f.kind, stone) : -D;
+
   switch (f.kind) {
     case "toilet": {
       // The bowl, then the tank over the back of it.
@@ -522,6 +579,46 @@ export function drawFixture(
         path(ellipse(u0 + bowl / 2, (v0 + v1) / 2 + 2 * IN, 1 * IN, 1 * IN, 16), light, fine);
       }
       line([0, back + 1 * IN], [0, v0 + 2.5 * IN], light, fine, "faucet");
+      break;
+    }
+    case "farmhouse-sink": {
+      // A deep fireclay bowl standing a little proud of the cabinets, its thick front showing.
+      const proud = 1 * IN;
+      const v0 = back + 2.5 * IN;
+      const u0 = -W + 1 * IN;
+      const u1 = W - 1 * IN;
+      path([[u0, v0], [u1, v0], [u1, D + proud], [u0, D + proud]], ink, heavy, PAPER);
+      // The front, a couple of inches thick, then the bowl inside its rim.
+      line([u0, D + proud - 2 * IN], [u1, D + proud - 2 * IN], light, fine, "apron");
+      path(roundedRect(u0 + 1.5 * IN, v0 + 1.5 * IN, u1 - 1.5 * IN, D + proud - 3 * IN, 2 * IN), light, fine);
+      path(ellipse(0, (v0 + D) / 2 + 1 * IN, 1.25 * IN, 1.25 * IN, 16), light, fine);
+      // A bridge faucet on the counter behind.
+      line([-3 * IN, back + 1 * IN], [3 * IN, back + 1 * IN], light, fine, "bridge");
+      line([0, back + 1 * IN], [0, v0 + 4 * IN], light, fine, "spout");
+      break;
+    }
+    case "range-cooker": {
+      // Cast iron: the body, a towel rail across the front, two hotplates under round domed
+      // lids at the left, and (on a three-oven one) a flat warming plate to the right.
+      box(-W, -D, W, D, "r");
+      const rail = D + 2 * IN;
+      line([-W + 3 * IN, rail], [W - 3 * IN, rail], ink, fine, "rail");
+      for (const u of [-W + 3 * IN, W - 3 * IN]) line([u, D], [u, rail], ink, fine, `bracket${u > 0 ? 1 : 0}`);
+      // The insulated top plate's back edge, then the lids on it.
+      line([-W, back + 3 * IN], [W, back + 3 * IN], light, fine, "plate");
+      const two = Math.min(f.width, 39 * IN);
+      const lidR = Math.min(7 * IN, two * 0.2, (f.depth - 5 * IN) * 0.38);
+      const lidV = back + 3 * IN + (D - (back + 3 * IN)) * 0.47;
+      for (const k of [0.27, 0.73]) {
+        const cu = -W + two * k;
+        path(ellipse(cu, lidV, lidR, lidR, 32), ink, fine, PAPER);
+        path(ellipse(cu, lidV, lidR * 0.3, lidR * 0.22, 16), light, fine);
+      }
+      if (f.width > two + 6 * IN) {
+        path(roundedRect(-W + two + 2 * IN, lidV - lidR, W - 3 * IN, lidV + lidR, 1.5 * IN), light, fine);
+      }
+      // The flue, rising from the back.
+      path(ellipse(W - 4.5 * IN, back + 1.5 * IN + 2.5 * IN, 2.5 * IN, 2.5 * IN, 20), light, fine);
       break;
     }
     case "range": {
@@ -652,6 +749,30 @@ export function drawFixture(
       box(-W, -D, W, D, "t");
       break;
     }
+    case "round-table": {
+      // Chairs spaced evenly round it, each turned to face the middle and pulled half under the
+      // top, drawn first so the table covers them: four at 42" (six from 54", eight from 60", if
+      // it's typed bigger).
+      const seat = 17 * IN;
+      const tuck = 6 * IN;
+      const count = f.width >= 60 / 12 - 1e-6 ? 8 : f.width >= 54 / 12 - 1e-6 ? 6 : 4;
+      const reach = W + seat / 2 - tuck;
+      for (let i = 0; i < count; i++) {
+        // Starting square to the room, a chair each side and at each end (offset half a step
+        // for six, so two sit at each long side's ends).
+        const t = (i / count) * Math.PI * 2 + (count === 6 ? Math.PI / 6 : 0);
+        const out: Local = [Math.cos(t), Math.sin(t)];
+        const across: Local = [-out[1], out[0]];
+        const c: Local = [out[0] * reach, out[1] * reach];
+        const pt = (a: number, b: number): Local => [c[0] + out[0] * a + across[0] * b, c[1] + out[1] * a + across[1] * b];
+        const h = seat / 2;
+        path([pt(-h, -h), pt(h, -h), pt(h, h), pt(-h, h)], light, fine, PAPER);
+        // Its back rail, on the side away from the table.
+        line(pt(h - 2 * IN, -h + 1.5 * IN), pt(h - 2 * IN, h - 1.5 * IN), light, fine, `rail${i}`);
+      }
+      path(ellipse(0, 0, W, D, 48), ink, heavy, PAPER);
+      break;
+    }
     case "desk": {
       // Its chair, tucked in at the front, then the desk over it.
       const seat = 19 * IN;
@@ -758,7 +879,30 @@ export function drawFixture(
       const hearthHalf = opening / 2 + HEARTH_SIDE_IN * IN;
       if (part !== "body") path(roundedRect(-hearthHalf, D - 1 * IN, hearthHalf, D + HEARTH_FRONT_IN * IN, 0), light, fine, PAPER);
       if (part === "hearth") break;
-      // The masonry, crosshatched as brick is in section, with the firebox cut into it: wide at
+      const fireDepthIn = Math.min(f.depth - 8 * IN, 20 * IN);
+      const fireboxOf = (): Local[] => [
+        [-opening / 2, D],
+        [-opening * 0.3, D - fireDepthIn],
+        [opening * 0.3, D - fireDepthIn],
+        [opening / 2, D],
+      ];
+      if (stone) {
+        // Built into a stone wall, of its stone: one mass with the wall, the firebox cut back
+        // into it, and only its face into the room (and its stack outside) outlined.
+        const pieces: Local[][] = [[[-W, -D], [W, -D], [W, D], [-W, D]]];
+        if (outside) pieces.push([[-W, -D], [W, -D], [W, outside.far], [-W, outside.far]]);
+        stonework(pieces);
+        path(fireboxOf(), ink, heavy, PAPER);
+        if (outside) {
+          const { width: fw, depth: fd } = outside.flue;
+          const mid = (outside.outside + outside.far) / 2;
+          path([[-fw / 2, mid - fd / 2], [fw / 2, mid - fd / 2], [fw / 2, mid + fd / 2], [-fw / 2, mid + fd / 2]], light, fine, PAPER);
+          polyline([[-W, outside.outside], [-W, outside.far], [W, outside.far], [W, outside.outside]], ink, heavy);
+        }
+        polyline([[-W, face], [-W, D], [W, D], [W, face]], ink, heavy);
+        break;
+      }
+      // The masonry, hatched as brick is in section, with the firebox cut into it: wide at
       // the opening, its sides splayed in to throw heat out into the room.
       const mass: Local[] = [[-W, -D], [W, -D], [W, D], [-W, D]];
       // Back to back with another, the two are one mass: its back is open where they overlap,
@@ -802,9 +946,10 @@ export function drawFixture(
         ctx.fill();
       });
       ctx.restore();
-      const anchor = chimney ? toScreen(chimney.leads ? f.center : chimney.partner.center) : at(0, 0);
-      hatchPolygons(ctx, pieces, anchor, light);
-      hatchPolygons(ctx, pieces, anchor, light, -1);
+      // Tied to the drawing, as a brick wall's hatching is: it runs on through a back-to-back
+      // pair, and lines up with brick walls it meets.
+      const anchor = toScreen({ x: 0, y: 0 });
+      hatchPolygons(ctx, pieces, anchor, light, 1, BRICK_HATCH_PX);
       for (const [a, b] of sides) {
         ctx.save();
         ctx.beginPath();
@@ -833,17 +978,80 @@ export function drawFixture(
       outline();
       break;
     }
+    case "inglenook": {
+      // A wide recess in the chimney's masonry: a jamb each side, the back behind the fire,
+      // and the stack out past the wall when it's on an outside one.
+      const jamb = 14 * IN;
+      const backT = 9 * IN;
+      const nookBack = -D + backT;
+      const nook = { u0: -W + jamb, u1: W - jamb };
+      const pieces: Local[][] = [
+        [[-W, -D], [nook.u0, -D], [nook.u0, D], [-W, D]],
+        [[nook.u1, -D], [W, -D], [W, D], [nook.u1, D]],
+        [[nook.u0, -D], [nook.u1, -D], [nook.u1, nookBack], [nook.u0, nookBack]],
+      ];
+      if (outside) pieces.push([[-W, -D], [W, -D], [W, outside.far], [-W, outside.far]]);
+      // The nook's floor is its hearth: stone, open to the room.
+      path([[nook.u0, nookBack], [nook.u1, nookBack], [nook.u1, D], [nook.u0, D]], light, fine, PAPER);
+      if (stone) stonework(pieces);
+      else brickwork(pieces);
+      // A settle built in along each side, its back to the jamb.
+      const nookW = nook.u1 - nook.u0;
+      const seat = Math.min(15 * IN, nookW * 0.25);
+      for (const [side, u0, u1] of [
+        [-1, nook.u0, nook.u0 + seat],
+        [1, nook.u1 - seat, nook.u1],
+      ] as const) {
+        box(u0, nookBack + 2 * IN, u1, D - 3 * IN, `seat${side}`, { width: fine, color: light });
+        const rail = side < 0 ? u0 + 2.5 * IN : u1 - 2.5 * IN;
+        line([rail, nookBack + 3.5 * IN], [rail, D - 4.5 * IN], light, fine, `rail${side}`);
+      }
+      // The fire on the hearth between them, in its basket against the back.
+      const gap = nookW - 2 * seat;
+      const basketW = Math.min(26 * IN, gap - 8 * IN);
+      const basket: Local[] = [
+        [-basketW / 2, nookBack + 4 * IN],
+        [basketW / 2, nookBack + 4 * IN],
+        [basketW / 2, nookBack + 16 * IN],
+        [-basketW / 2, nookBack + 16 * IN],
+      ];
+      path(basket, ink, heavy, PAPER);
+      for (let i = 1; i < 4; i++) {
+        const u = -basketW / 2 + (basketW * i) / 4;
+        line([u, nookBack + 4 * IN], [u, nookBack + 16 * IN], light, fine, `bar${i}`);
+      }
+      // The flue liner, in the stack outside.
+      if (outside) {
+        const { width: fw, depth: fd } = outside.flue;
+        const mid = (outside.outside + outside.far) / 2;
+        path([[-fw / 2, mid - fd / 2], [fw / 2, mid - fd / 2], [fw / 2, mid + fd / 2], [-fw / 2, mid + fd / 2]], light, fine, PAPER);
+      }
+      // The great beam over the front, above the cut, so dashed (where it bears on the jambs,
+      // the masonry hides it).
+      dashedBox(nook.u0, D - 10 * IN, nook.u1, D);
+      // The masonry's outline: round the jambs and the back of the nook. In a stone wall, only
+      // what stands out of it (and its stack outside).
+      const u: Local[] = [[-W, D], [nook.u0, D], [nook.u0, nookBack], [nook.u1, nookBack], [nook.u1, D], [W, D]];
+      if (stone) {
+        polyline([[-W, face], ...u, [W, face]], ink, heavy);
+        if (outside) polyline([[-W, outside.outside], [-W, outside.far], [W, outside.far], [W, outside.outside]], ink, heavy);
+      } else {
+        const far = outside ? outside.far : -D;
+        path([[-W, far], ...u, [W, far]], ink, heavy);
+      }
+      break;
+    }
     case "corner-fireplace": {
       // Built across a corner: its hearth out in front of the diagonal face first.
       if (part !== "body") path(cornerHearthLocal(f), light, fine, PAPER);
       if (part === "hearth") break;
-      // The masonry fills the corner, crosshatched, with the firebox cut into its face.
+      // The masonry fills the corner, hatched as brick, with the firebox cut into its face.
       const mass: Local[] = [[-W, -D], [W, -D], [-W, D]];
       path(mass, ink, heavy, color ? undefined : POCHE);
       const massScreen = mass.map(([u, v]) => at(u, v));
-      const anchor = at(0, 0);
-      hatchPolygons(ctx, [massScreen], anchor, light);
-      hatchPolygons(ctx, [massScreen], anchor, light, -1);
+      // Tied to the drawing, as a brick wall's hatching is, so the two line up where they meet.
+      const anchor = toScreen({ x: 0, y: 0 });
+      hatchPolygons(ctx, [massScreen], anchor, light, 1, BRICK_HATCH_PX);
       // Along the face (t) and back into the corner (-n), from the middle of the face.
       const face = Math.hypot(f.width, f.depth);
       const t = [-f.width / face, f.depth / face];

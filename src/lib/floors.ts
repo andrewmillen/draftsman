@@ -43,6 +43,13 @@ export const FLOOR_MATERIALS: Record<FloorMaterial, MaterialInfo> = {
     directional: true,
     waste: () => 0.15,
   },
+  flagstone: {
+    label: "Flagstone",
+    blurb: "Stone slabs, cottage style",
+    tip: "Big slabs of limestone or slate laid in courses of mixed sizes: the old cottage floor for kitchens, halls and boot rooms. Nearly indestructible, and it holds the warmth of a range or underfloor heat. Cold and hard without one.",
+    directional: true,
+    waste: () => 0.15,
+  },
   carpet: {
     label: "Carpet",
     blurb: "Soft and quiet",
@@ -59,7 +66,7 @@ export const FLOOR_MATERIALS: Record<FloorMaterial, MaterialInfo> = {
   },
 };
 
-export const MATERIAL_ORDER: FloorMaterial[] = ["hardwood", "vinyl", "tile", "herringbone", "carpet", "concrete"];
+export const MATERIAL_ORDER: FloorMaterial[] = ["hardwood", "vinyl", "tile", "herringbone", "flagstone", "carpet", "concrete"];
 
 export const TILE_SIZES: { id: TileSize; label: string; along: number; across: number; offset: number }[] = [
   { id: "12x12", label: "12×12", along: 1, across: 1, offset: 0 },

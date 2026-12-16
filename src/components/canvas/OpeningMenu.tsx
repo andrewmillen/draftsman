@@ -241,6 +241,21 @@ export default function OpeningMenu({
         </Row>
       )}
 
+      {!isDoor && !isBay && (
+        <Row label="Seat">
+          <Chip active={!opening.seat} onClick={() => onUpdate({ seat: undefined })}>
+            None
+          </Chip>
+          <Chip
+            active={Boolean(opening.seat)}
+            onClick={() => onUpdate({ seat: true })}
+            title="A built-in seat under the window, 18&quot; deep: in a thick stone wall it sits in the window's reveal"
+          >
+            Window seat
+          </Chip>
+        </Row>
+      )}
+
       <Row label="Place">
         <Chip
           onClick={onSpaceEvenly}
@@ -281,6 +296,7 @@ export default function OpeningMenu({
           {isCasement && " It's drawn swung open outdoors, with its swing dashed, so you can check it clears a path or deck."}
           {isBay && " Flip it to project the other way if it's drawn into the room instead of outdoors."}
           {units > 1 && " Joined side by side (mulled), the units share a frame, with a mullion at each joint."}
+          {opening.seat && " Its seat is built in under it, about 18\" deep from the glass, with a cushion on top."}
         </p>
       )}
 

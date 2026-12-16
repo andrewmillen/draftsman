@@ -25,6 +25,7 @@ import {
   fixtureType,
   setInto,
   stairOnPlan,
+  stoneBehind,
 } from "./fixtures";
 import { LANDING_FT, isStair } from "./stairs";
 import { counterOutline, counterPieces } from "./counters";
@@ -785,7 +786,9 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     // Columns belong in walls.
     if (fixtureType(f.kind).category === "structure") continue;
     const cores = fixtureCores(f);
-    const blockers = walls.filter((w) => cores.some((core) => convexOverlap(core, w.poly)));
+    // A fire built back into a stone wall is meant to be in it.
+    const builtInto = stoneBehind(floor, f);
+    const blockers = walls.filter((w) => w.wall.id !== builtInto?.id && cores.some((core) => convexOverlap(core, w.poly)));
     if (blockers.length === 0) continue;
     const name = fixtureNoun(f);
     issues.push({
@@ -1063,7 +1066,7 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   }
 
   // The dishwasher beside the sink, so dishes go straight from one to the other.
-  const sinks = floor.fixtures.filter((f) => f.kind === "sink");
+  const sinks = floor.fixtures.filter((f) => f.kind === "sink" || f.kind === "farmhouse-sink");
   if (sinks.length > 0) {
     for (const dw of floor.fixtures) {
       if (dw.kind !== "dishwasher") continue;

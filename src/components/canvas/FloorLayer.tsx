@@ -84,6 +84,35 @@ function vinylJoints(bounds: Frame["bounds"]) {
   };
 }
 
+/** Flagstone courses (feet): each 12", 18" or 24" deep; slabs 15" to 36" long. */
+const FLAGSTONE = { courses: [1, 1.5, 2], minLength: 1.25, maxLength: 3 };
+
+/**
+ * Flagstones in random courses: rows of mixed depths, slabs of mixed lengths in each, and now and
+ * then a deep slab split in two across it, so the joints wander as a laid stone floor's do.
+ */
+function drawFlagstone(f: Frame) {
+  const { ctx, bounds, scale } = f;
+  if (FLAGSTONE.courses[0] * scale < 6) return false;
+  const height = (k: number) => FLAGSTONE.courses[Math.floor(hash(k, 41) * FLAGSTONE.courses.length)];
+  // Courses outward from the room's first corner, so the floor holds still.
+  const courses: [number, number, number][] = [];
+  for (let v = 0, k = 0; v < bounds.v1; v += height(k), k++) courses.push([v, v + height(k), k]);
+  for (let v = 0, k = -1; v > bounds.v0; v -= height(k), k--) courses.push([v - height(k), v, k]);
+  for (const [v0, v1, k] of courses) {
+    line(ctx, bounds.u0, v0, bounds.u1, v0);
+    let u = bounds.u0 - hash(k, 43) * FLAGSTONE.maxLength;
+    for (let i = 0; u < bounds.u1; i++) {
+      const next = u + FLAGSTONE.minLength + hash(k, i, 47) * (FLAGSTONE.maxLength - FLAGSTONE.minLength);
+      line(ctx, next, v0, next, v1);
+      // A deep course's slab, now and then, is two smaller ones.
+      if (v1 - v0 >= 2 - 1e-6 && hash(k, i, 53) < 0.3) line(ctx, u, (v0 + v1) / 2, next, (v0 + v1) / 2);
+      u = next;
+    }
+  }
+  return true;
+}
+
 function drawTile(f: Frame, finish: FloorFinish) {
   const { ctx, bounds, scale } = f;
   const size = TILE_SIZES.find((t) => t.id === (finish.tileSize ?? DEFAULT_TILE_SIZE)) ?? TILE_SIZES[1];
@@ -223,6 +252,14 @@ function drawFinish(ctx: CanvasRenderingContext2D, points: Point[], finish: Floo
       if (drawHerringbone(frame)) ctx.stroke();
       else {
         // Too small to see the slats: a light tone, as a drafter would shade it.
+        ctx.globalAlpha *= 0.25;
+        ctx.fillStyle = FAINT_GRAPHITE;
+        ctx.fillRect(frame.bounds.u0, frame.bounds.v0, frame.bounds.u1 - frame.bounds.u0, frame.bounds.v1 - frame.bounds.v0);
+      }
+      break;
+    case "flagstone":
+      if (drawFlagstone(frame)) ctx.stroke();
+      else {
         ctx.globalAlpha *= 0.25;
         ctx.fillStyle = FAINT_GRAPHITE;
         ctx.fillRect(frame.bounds.u0, frame.bounds.v0, frame.bounds.u1 - frame.bounds.u0, frame.bounds.v1 - frame.bounds.v0);

@@ -17,6 +17,8 @@ import {
   UPPER_DEPTH_IN,
   fixtureName,
   fixtureSizeLabel,
+  familyOf,
+  sizeChoices,
   fixtureType,
   kindsIn,
   sharesChimney,
@@ -311,7 +313,7 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
     <PanelShell title={PLACING[category].title} cycleKey={PLACING[category].key}>
       <TypeGrid
         types={kindsIn(category)}
-        value={kind}
+        value={familyOf(kind)}
         columns={stair ? 4 : 3}
         onPick={(kind) => setFixturePreset({ kind })}
         icon={(kind) => <FixtureKindIcon kind={kind} size={30} />}
@@ -319,14 +321,14 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
 
       <WidthLabel label={stair ? "Width" : "Size"} />
       <div className="flex flex-wrap gap-1">
-        {type.sizes.map((s) => (
+        {sizeChoices(kind).map(({ kind: k, size: s }) => (
           <Chip
-            key={`${s.widthIn}x${s.depthIn}`}
-            active={s.widthIn === size.widthIn && s.depthIn === size.depthIn}
-            onClick={() => setFixturePreset({ kind, size: s })}
+            key={`${k}-${s.widthIn}x${s.depthIn}`}
+            active={k === kind && s.widthIn === size.widthIn && s.depthIn === size.depthIn}
+            onClick={() => setFixturePreset({ kind: k, size: s })}
             title={`${formatFeetInches(s.widthIn / 12)} × ${formatFeetInches(s.depthIn / 12)}`}
           >
-            {fixtureSizeLabel(kind, s)}
+            {fixtureSizeLabel(k, s)}
           </Chip>
         ))}
       </div>
@@ -429,7 +431,7 @@ function WallPanel() {
   return (
     <PanelShell title="Wall to draw" cycleKey="W">
       <TypeGrid types={WALL_PRESET_TYPES} value={build} columns={3} onPick={(id) => setWallPreset({ build: id })} icon={(id) => <WallBuildIcon build={id} />} />
-      {(build === "concrete" || build === "masonry") && (
+      {(build === "concrete" || build === "brick" || build === "stone") && (
         <>
           <WidthLabel label="Thickness" />
           <div className="flex flex-wrap gap-1">

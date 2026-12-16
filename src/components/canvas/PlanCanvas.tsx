@@ -69,6 +69,7 @@ import { BulbIcon } from "../ui/Icons";
 import WallLayer from "./WallLayer";
 import OpeningMenu, { canFlip, flipPart } from "./OpeningMenu";
 import { OpeningGhost, openingFrame } from "./OpeningLayer";
+import { insetSide } from "@/lib/insetWindows";
 import { clampOpeningOffset, isOverOpening, placeOpening, type OpeningPlacement } from "@/lib/openingPlacement";
 import WallShape from "./WallShape";
 import FixtureHits, { ChimneysFromBelow, FixtureDrawings, FixtureGhost, StairsFromBelow } from "./FixtureLayer";
@@ -104,6 +105,7 @@ import {
   flipFixture,
   type FlipAxis,
   fixtureSizeLabel,
+  isMasonryFire,
   kindsIn,
   fixtureInches,
   fixtureName,
@@ -122,7 +124,7 @@ import {
   wallBehind,
   sharedChimneys,
   outsideChimney,
-  stepFixtureSize,
+  stepSizeChoice,
   fixtureLayer,
   isPlant,
   fixturePoint,
@@ -389,7 +391,7 @@ function drawCrosshair(ctx: CanvasRenderingContext2D, c: Point) {
 }
 
 /** Fixtures besides stairs that walls are built tight against, so a dragged wall snaps to their sides. */
-const FLUSH_KINDS: ReadonlySet<FixtureKind> = new Set<FixtureKind>(["shower", "tub", "vanity", "sink"]);
+const FLUSH_KINDS: ReadonlySet<FixtureKind> = new Set<FixtureKind>(["shower", "tub", "vanity", "sink", "farmhouse-sink"]);
 
 export default function PlanCanvas() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1015,8 +1017,9 @@ export default function PlanCanvas() {
     const selected = selectedFixtureNow();
     const placing = placingFixtureKind(state);
     if (!selected && !placing) return;
-    const kind = selected ? selected.kind : placing!;
-    const size = stepFixtureSize(kind, selected ? fixtureInches(selected) : presetFixtureSize(state.fixturePreset, kind), step);
+    const from = selected ? selected.kind : placing!;
+    // A dining table's sizes run on into its round ones.
+    const { kind, size } = stepSizeChoice(from, selected ? fixtureInches(selected) : presetFixtureSize(state.fixturePreset, from), step);
     if (placing) setFixturePreset({ kind, size });
     if (selected) reshapeOne(selected, kind, size);
   }
@@ -1217,7 +1220,7 @@ export default function PlanCanvas() {
     return false;
   }
 
-  /** Tab with the Wall tool (or a concrete or masonry wall selected): the next thickness it comes in. */
+  /** Tab with the Wall tool (or a concrete, brick or stone wall selected): the next thickness it comes in. */
   function stepWallThickness(step: 1 | -1): boolean {
     const state = usePlanStore.getState();
     const wall = state.tool === "select" && state.selectedWallId ? activeFloor.walls.find((w) => w.id === state.selectedWallId) : null;
@@ -1606,7 +1609,7 @@ export default function PlanCanvas() {
     // A fridge, range, dishwasher, washer or dryer backed against this face: a run butts up to
     // its sides. (Not a sink: that's set into a counter, not beside one.)
     for (const f of activeFloor.fixtures) {
-      if (fixtureType(f.kind).category !== "appliance" || f.kind === "sink") continue;
+      if (fixtureType(f.kind).category !== "appliance" || f.kind === "sink" || f.kind === "farmhouse-sink") continue;
       for (const side of [-1, 1]) {
         const hit = projectToLoop(loop, fixturePoint(f, (side * f.width) / 2, -f.depth / 2));
         if (hit.distance <= 0.5) targets.push(hit.s);
@@ -1902,7 +1905,7 @@ export default function PlanCanvas() {
           widthCycleRef.current(kind, e.shiftKey ? -1 : 1);
           return;
         }
-        // The thickness of a concrete or masonry wall.
+        // The thickness of a concrete, brick or stone wall.
         if (fixtureActionsRef.current.thickness(e.shiftKey ? -1 : 1)) {
           e.preventDefault();
           if (target !== document.body) target.blur?.();
@@ -3133,7 +3136,7 @@ export default function PlanCanvas() {
             reshapeOne(f, f.kind, stairSizeIn("stair-u", widthIn), wellIn / 12);
           }}
           chimney={
-            fixtureMenuTarget.fixture.kind === "fireplace" &&
+            isMasonryFire(fixtureMenuTarget.fixture.kind) &&
             wallBehind(activeFloor, fixtureMenuTarget.fixture) &&
             !sharedChimneys(activeFloor.fixtures).has(fixtureMenuTarget.fixture.id)
               ? outsideChimney(activeFloor, fixtureMenuTarget.fixture)
@@ -3142,7 +3145,7 @@ export default function PlanCanvas() {
               : null
           }
           onChimney={(chimney) => updateFixture(fixtureMenuTarget.fixture.id, { chimney })}
-          onSize={(s) => reshapeFixtureAndPreset(fixtureMenuTarget.fixture, fixtureMenuTarget.fixture.kind, s)}
+          onSize={(s, kind) => reshapeFixtureAndPreset(fixtureMenuTarget.fixture, kind, s)}
           canFlip={{
             horizontal: canFlipFixture(activeFloor, fixtureMenuTarget.fixture, "horizontal"),
             vertical: canFlipFixture(activeFloor, fixtureMenuTarget.fixture, "vertical"),
@@ -3763,6 +3766,7 @@ export default function PlanCanvas() {
                 wallStart={openingGhost.wallStart}
                 wallEnd={openingGhost.wallEnd}
                 thickness={openingGhost.wall.thickness}
+                inset={insetSide(activeFloor, { id: "ghost", ...openingGhost.input }, openingGhost.wall) ?? undefined}
                 zoom={zoom}
                 pan={pan}
                 blocked={Boolean(openingGhost.blocked)}
