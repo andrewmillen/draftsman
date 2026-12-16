@@ -64,9 +64,16 @@ export const FLOOR_MATERIALS: Record<FloorMaterial, MaterialInfo> = {
     directional: false,
     waste: () => 0,
   },
+  garage: {
+    label: "Garage slab",
+    blurb: "Concrete, control joints",
+    tip: "A 4\" slab, broom-finished for grip and sloped about 1/8\" per foot toward the door so rain and snowmelt run out. Saw-cut joints every 10' or so let it crack along straight lines instead of anywhere. Seal it, or coat it in epoxy, against oil and road salt.",
+    directional: false,
+    waste: () => 0,
+  },
 };
 
-export const MATERIAL_ORDER: FloorMaterial[] = ["hardwood", "vinyl", "tile", "herringbone", "flagstone", "carpet", "concrete"];
+export const MATERIAL_ORDER: FloorMaterial[] = ["hardwood", "vinyl", "tile", "herringbone", "flagstone", "carpet", "concrete", "garage"];
 
 export const TILE_SIZES: { id: TileSize; label: string; along: number; across: number; offset: number }[] = [
   { id: "12x12", label: "12×12", along: 1, across: 1, offset: 0 },

@@ -6,7 +6,7 @@ import type { KonvaEventObject } from "konva/lib/Node";
 import { BLOCKED, BLUE_PENCIL, BLUE_PENCIL_FILL, FAINT_GRAPHITE, GRAPHITE, INK, PAPER, POCHE, drawInkLine, fillPolygon } from "@/lib/drafting";
 import type { Floor, Opening, Point, Tool } from "@/lib/types";
 import { pointAlongSegment, projectOntoSegment, wallPolygon } from "@/lib/geometry";
-import { isPair, isPairStyle, swingReach, windowUnits } from "@/lib/catalog";
+import { GARAGE_DOOR_HEIGHT_IN, isPair, isPairStyle, swingReach, windowUnits } from "@/lib/catalog";
 import { bayGeometry, bayWallParts, type Local } from "@/lib/bay";
 import { clampOpeningOffset, outwardSide } from "@/lib/openingPlacement";
 import { snapOff } from "@/lib/keys";
@@ -347,6 +347,12 @@ export function OpeningGhost({
 
 /** Door leaf thickness, drawn to scale (1 3/4" is a standard interior door). */
 const DOOR_LEAF_THICKNESS_FT = 1.75 / 12;
+/** A garage door's sections, about 2" thick, and how far they lap the jambs. */
+const GARAGE_PANEL_FT = 2 / 12;
+const GARAGE_LAP_FT = 2 / 12;
+/** The opener's rail runs on this far past the open door, to a motor about this big. */
+const GARAGE_RAIL_FT = 3;
+const GARAGE_MOTOR_FT = 1.25;
 
 type DoorDrawing = {
   opening: Opening;
@@ -368,6 +374,8 @@ type DoorDrawing = {
  * - pocket: no swing; the leaf partly drawn out of a dashed pocket inside the wall,
  * - bifold: each leaf's two panels drawn half folded, a V out from the jamb, with no arc (a pair
  *   from 4' wide, folding to each jamb),
+ * - garage: an overhead door, closed across the inside face of the wall, and dashed above it,
+ *   rolled up into the garage on its tracks, with the opener's rail running on back,
  * - opening: no door at all. The header (or arch) above is dashed across the gap along both wall
  *   faces: it's overhead, above the height a plan is cut at, and things above the cut are dashed.
  */
@@ -457,6 +465,44 @@ function drawDoor(ctx: CanvasRenderingContext2D, { opening, frame, toScreen, pxP
       ctx.moveTo(head.x, head.y);
       ctx.lineTo(head.x - ux * barb - uy * barb * 0.55 * s, head.y - uy * barb + ux * barb * 0.55 * s);
     }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (style === "garage") {
+    const w = opening.width;
+    const panelT = GARAGE_PANEL_FT;
+    // Hung behind the opening, against the wall's inside face, lapping the jambs a little.
+    const lap = Math.min(GARAGE_LAP_FT, w * 0.02);
+    drawLeafRect(
+      ctx,
+      [at(gapStart, -lap, half), at(gapStart, w + lap, half), at(gapStart, w + lap, half + panelT), at(gapStart, -lap, half + panelT)].map(toScreen),
+      color,
+      `${opening.id}:garage`
+    );
+    // Overhead, so dashed: the door rolled up to lie on its tracks, as deep as it's tall, and the
+    // opener's rail on back to its motor.
+    const from = half + panelT;
+    const to = from + GARAGE_DOOR_HEIGHT_IN / 12;
+    const rail = to + GARAGE_RAIL_FT;
+    const motor = GARAGE_MOTOR_FT;
+    const path = (points: Point[]) =>
+      points.map(toScreen).forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.save();
+    ctx.setLineDash([5, 3.5]);
+    ctx.strokeStyle = lightColor;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    path([at(gapStart, 0, from), at(gapStart, 0, to), at(gapStart, w, to), at(gapStart, w, from)]);
+    path([at(gapStart, w / 2, to), at(gapStart, w / 2, rail)]);
+    path([
+      at(gapStart, w / 2 - motor / 2, rail),
+      at(gapStart, w / 2 + motor / 2, rail),
+      at(gapStart, w / 2 + motor / 2, rail + motor * 0.7),
+      at(gapStart, w / 2 - motor / 2, rail + motor * 0.7),
+      at(gapStart, w / 2 - motor / 2, rail),
+    ]);
     ctx.stroke();
     ctx.restore();
     return;

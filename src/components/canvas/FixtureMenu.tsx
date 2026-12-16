@@ -5,6 +5,7 @@ import type { Fixture, FixtureKind, Point } from "@/lib/types";
 import {
   fixtureInches,
   fixtureLayer,
+  isPlant,
   kindsIn,
   fixtureName,
   fixtureNoun,
@@ -218,7 +219,7 @@ export default function FixtureMenu({
         ))}
       </Row>
 
-      {fixtureLayer(fixture.kind) === "furniture" && (
+      {(fixtureLayer(fixture.kind) === "furniture" || (fixtureLayer(fixture.kind) === "entourage" && !isPlant(fixture.kind))) && (
         <div className="mb-1 flex items-center gap-2">
           <span className="w-11 shrink-0 text-[11px] font-medium text-slate-400">Angle</span>
           <AngleSlider
@@ -238,7 +239,7 @@ export default function FixtureMenu({
         </div>
       )}
 
-      {fixtureLayer(fixture.kind) !== "furniture" && fixtureLayer(fixture.kind) !== "outdoors" && (
+      {fixtureLayer(fixture.kind) !== "furniture" && fixtureLayer(fixture.kind) !== "entourage" && (
         <Row label="Angle">
           <AngleField key={fixture.rotation} degrees={fixture.rotation} onChange={onAngle} />
         </Row>

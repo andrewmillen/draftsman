@@ -194,6 +194,8 @@ const kindName = (o: Opening) =>
         ? "pocket door"
         : o.style === "slider"
           ? "sliding door"
+          : o.style === "garage"
+            ? "garage door"
           : o.style === "bifold"
             ? "bifold door"
             : "door";
@@ -643,13 +645,15 @@ function squareChecks(floor: Floor): Issue[] {
 /** The ground floor wants a proper front door. */
 function entryChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   if (floor.level !== 0 || floor.rooms.length === 0) return [];
-  const outside = geos.filter(
+  const doorsOut = geos.filter(
     (g) =>
       g.opening.kind === "door" &&
       g.opening.style !== "opening" &&
       (g.wall.type ?? "exterior") === "exterior" &&
       g.wall.build !== "fence" // a gate isn't a way into the house
   );
+  // Nor is a garage door the front door.
+  const outside = doorsOut.filter((g) => g.opening.style !== "garage");
   if (outside.some((g) => g.opening.width >= ENTRY_DOOR_WIDTH - EPS)) return [];
   const area = floor.rooms.flatMap((r) => roomPolygon(r, floor));
   if (outside.length === 0) {
@@ -657,8 +661,11 @@ function entryChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
       {
         id: issueId("no-entry", [floor.id]),
         severity: "warning",
-        title: "No door to the outside",
-        detail: "Nothing on this floor's outside walls opens to the outdoors. Add an entry door, usually 3'-0\" wide.",
+        title: doorsOut.length > 0 ? "No entry door" : "No door to the outside",
+        detail:
+          doorsOut.length > 0
+            ? "Only a garage door opens to the outdoors on this floor. Add a door people come in by, usually 3'-0\" wide."
+            : "Nothing on this floor's outside walls opens to the outdoors. Add an entry door, usually 3'-0\" wide.",
         targets: {},
         area,
       },

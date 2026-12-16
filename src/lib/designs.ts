@@ -91,8 +91,12 @@ type DesignState = {
   revision: number;
   /** Re-reads the index (another tab may have changed it). */
   reload: () => void;
-  /** Makes a plan and returns its id. Without a starting plan it's blank; one started from a plan is framed to fit when first opened. */
-  create: (options?: { name?: string; plan?: PersistedPlan }) => string;
+  /**
+   * Makes a plan and returns its id. Without a starting plan it's blank; one started from a plan
+   * is framed to fit when first opened. `keep` carries over a plan's star, archive and dates (when
+   * it comes in from a file).
+   */
+  create: (options?: { name?: string; plan?: PersistedPlan; keep?: Partial<Pick<DesignMeta, "starred" | "archivedAt" | "createdAt" | "updatedAt">> }) => string;
   rename: (id: string, name: string) => void;
   duplicate: (id: string) => string | null;
   toggleStar: (id: string) => void;
@@ -124,7 +128,19 @@ export const useDesignStore = create<DesignState>()((set, get) => {
       const name = options?.name?.trim() ? freeName(options.name.trim(), designs) : freeName(UNTITLED, designs);
       // A starting plan has no view of its own yet (undefined keys aren't saved).
       writeJSON(dataKey(id), options?.plan ? { ...options.plan, zoom: undefined, pan: undefined } : blankPlan());
-      commit([{ id, name, createdAt: now, updatedAt: now, openedAt: now, starred: false, archivedAt: null }, ...designs]);
+      const keep = options?.keep ?? {};
+      commit([
+        {
+          id,
+          name,
+          createdAt: keep.createdAt ?? now,
+          updatedAt: keep.updatedAt ?? now,
+          openedAt: now,
+          starred: keep.starred ?? false,
+          archivedAt: keep.archivedAt ?? null,
+        },
+        ...designs,
+      ]);
       return id;
     },
 

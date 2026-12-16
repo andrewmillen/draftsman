@@ -48,7 +48,7 @@ export type Room = {
   floor?: FloorFinish;
 };
 
-export type FloorMaterial = "hardwood" | "vinyl" | "tile" | "herringbone" | "flagstone" | "carpet" | "concrete";
+export type FloorMaterial = "hardwood" | "vinyl" | "tile" | "herringbone" | "flagstone" | "carpet" | "concrete" | "garage";
 export type TileSize = "12x12" | "12x24" | "24x24";
 /** Which way planks or tiles run: along the room's long side, across it, or at 45°. */
 export type FloorLayout = "long" | "short" | "diagonal";
@@ -63,7 +63,8 @@ export type FloorFinish = {
 
 /** "opening" is a doorway with no door: a cased opening or archway. */
 /** A bifold's panels are hinged to each other and fold back to the jamb; wide ones are a pair. */
-export type DoorStyle = "single" | "double" | "french" | "slider" | "pocket" | "bifold" | "opening";
+/** A garage door is an overhead sectional door: it rolls up on tracks to lie under the ceiling. */
+export type DoorStyle = "single" | "double" | "french" | "slider" | "pocket" | "bifold" | "garage" | "opening";
 
 /**
  * How a window opens. Only casements swing (outward, hinged at a side), so only they draw a
@@ -135,6 +136,7 @@ export type FixtureKind =
   | "desk"
   | "desk-l"
   | "bookshelf"
+  | "car"
   | "tree"
   | "shrub"
   | "post"
@@ -258,7 +260,7 @@ export type Tool =
   | "furniture"
   | "stair"
   | "patio"
-  | "landscape"
+  | "entourage"
   | "path"
   | "sketch"
   | "text";

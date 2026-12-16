@@ -27,27 +27,30 @@ export type FixtureSize = { widthIn: number; depthIn: number };
 
 /**
  * Which set one belongs to, and so which tool places it: Bath (B), Appliances (A), Fireplaces
- * (E), Furniture (F) or Stairs (T). Islands are casework, placed with the Counter tool (C); columns are
- * structure, placed with the Wall tool (W).
+ * (E), Furniture (F), Stairs (T) or Entourage (L). Islands are casework, placed with the Counter tool
+ * (C); columns are structure, placed with the Wall tool (W).
+ *
+ * Entourage is what an architect draws into a plan for scale and life, that doesn't come with the
+ * house: trees, shrubs, cars.
  */
-export type FixtureCategory = "bath" | "appliance" | "fireplace" | "casework" | "furniture" | "structure" | "stair" | "landscape";
+export type FixtureCategory = "bath" | "appliance" | "fireplace" | "casework" | "furniture" | "structure" | "stair" | "entourage";
 /** The categories with a tool of their own, each remembering what it places next. */
-export type PlacingCategory = "bath" | "appliance" | "fireplace" | "furniture" | "stair" | "landscape";
-export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "fireplace", "furniture", "stair", "landscape"];
+export type PlacingCategory = "bath" | "appliance" | "fireplace" | "furniture" | "stair" | "entourage";
+export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "fireplace", "furniture", "stair", "entourage"];
 
 /**
- * Which layer a kind is drawn on: furniture has its own, to hide for a clean plan; columns and
- * stairs go with the walls, as part of the building; trees and shrubs with the rest outdoors.
+ * Which layer a kind is drawn on: furniture and entourage have their own, to hide for a clean
+ * plan; columns and stairs go with the walls, as part of the building.
  */
-export function fixtureLayer(kind: FixtureKind): "fixtures" | "furniture" | "walls" | "outdoors" {
+export function fixtureLayer(kind: FixtureKind): "fixtures" | "furniture" | "walls" | "entourage" {
   const category = fixtureType(kind).category;
-  if (category === "landscape") return "outdoors";
+  if (category === "entourage") return "entourage";
   return category === "furniture" ? "furniture" : category === "structure" || category === "stair" ? "walls" : "fixtures";
 }
 
 /** A tree or a shrub: round, drawn from above, and standing wherever it's put. */
 export function isPlant(kind: FixtureKind): boolean {
-  return fixtureType(kind).category === "landscape";
+  return kind === "tree" || kind === "shrub";
 }
 
 type FixtureType = {
@@ -105,6 +108,8 @@ export const BED_SIDE_CLEARANCE_IN = 24;
  */
 export const HEARTH_FRONT_IN = 20;
 export const HEARTH_SIDE_IN = 12;
+/** A mid-size sedan's width, mirrors and all (inches). Wider is an SUV. */
+export const CAR_SEDAN_WIDTH_IN = 80;
 /** An inglenook's depth from its face to the back of its masonry (inches). */
 export const INGLENOOK_DEPTH_IN = 42;
 /** A wood stove's hearth pad: 18" out in front of its door, 8" to the sides and behind. */
@@ -403,7 +408,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
   {
     id: "tree",
     label: "Tree",
-    category: "landscape",
+    category: "entourage",
     description: "A tree, drawn as its canopy from above with the trunk at its middle. Its size is the spread of its branches when grown. Keep big trees 10' or more from the house.",
     sizes: [10, 15, 20, 30].map((ft) => ({ widthIn: ft * 12, depthIn: ft * 12 })),
     sizeNames: { 120: "10'", 180: "15'", 240: "20'", 360: "30'" },
@@ -412,10 +417,24 @@ export const FIXTURE_TYPES: FixtureType[] = [
   {
     id: "shrub",
     label: "Shrub",
-    category: "landscape",
+    category: "entourage",
     description: "A shrub or bush, as wide as it grows. A row of them makes a hedge.",
     sizes: [2, 3, 4, 6].map((ft) => ({ widthIn: ft * 12, depthIn: ft * 12 })),
     sizeNames: { 24: "2'", 36: "3'", 48: "4'", 72: "6'" },
+    freeStanding: true,
+  },
+  {
+    id: "car",
+    label: "Car",
+    category: "entourage",
+    description:
+      "A car, to check a garage or a driveway fits it. Its width takes in the mirrors. Leave about 3' beside it to open the doors and get out, and room to walk round the front.",
+    // Wide as the body and both mirrors, long as bumper to bumper.
+    sizes: [
+      { widthIn: CAR_SEDAN_WIDTH_IN, depthIn: 192 },
+      { widthIn: 92, depthIn: 211 },
+    ],
+    sizeNames: { [CAR_SEDAN_WIDTH_IN]: "Mid-size sedan", 92: "Full-size SUV" },
     freeStanding: true,
   },
   {
@@ -586,6 +605,7 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   desk: { widthIn: 48, depthIn: 24 },
   "desk-l": { widthIn: 60, depthIn: 60 },
   bookshelf: { widthIn: 36, depthIn: 12 },
+  car: { widthIn: CAR_SEDAN_WIDTH_IN, depthIn: 192 },
   tree: { widthIn: 180, depthIn: 180 },
   shrub: { widthIn: 36, depthIn: 36 },
   post: { widthIn: 5.5, depthIn: 5.5 },
@@ -605,7 +625,7 @@ export const DEFAULT_PLACING_KINDS: Record<PlacingCategory, FixtureKind> = {
   fireplace: "fireplace",
   furniture: "bed",
   stair: "stair",
-  landscape: "tree",
+  entourage: "tree",
 };
 
 export function fixtureType(kind: FixtureKind): FixtureType {

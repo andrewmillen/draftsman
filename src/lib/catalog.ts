@@ -25,6 +25,12 @@ export const DOOR_STYLES: { id: DoorStyle; label: string; description: string }[
     description:
       "Panels hinged to each other that fold back against the jamb: the usual closet door. It folds out about half as far as a hinged door. From 4' wide it's a pair, folding to each side.",
   },
+  {
+    id: "garage",
+    label: "Garage",
+    description:
+      "An overhead sectional door: panels that roll up on tracks to lie under the ceiling. 9' wide for one car, 16' for two, 24' for three, all 7' tall (8' fits a van or a lifted truck). The open door is dashed overhead, with the opener's rail running back from it.",
+  },
   { id: "opening", label: "Opening", description: "No door: a cased opening or archway, to join rooms while keeping them distinct." },
 ];
 
@@ -74,6 +80,12 @@ export const BIFOLD_WIDTHS_IN = [24, 30, 32, 36, 48, 60, 72];
 export const BIFOLD_PAIR_MIN_IN = 48;
 /** Widths (inches) for sliding patio doors: two panels, 5', 6' or 8' across. */
 export const SLIDER_DOOR_WIDTHS_IN = [60, 72, 96];
+/** Widths (inches) for garage doors: one car, two, three. */
+export const GARAGE_DOOR_WIDTHS_IN = [108, 192, 288];
+/** What each garage door width is called. */
+export const GARAGE_DOOR_NAMES: Record<number, string> = { 108: "1 car", 192: "2 car", 288: "3 car" };
+/** A garage door's height: 7'. */
+export const GARAGE_DOOR_HEIGHT_IN = 84;
 /** Widths (inches) for cased openings and archways, which run wider than doors. */
 export const OPENING_WIDTHS_IN = [30, 36, 48, 60, 72, 96];
 /** Standard residential door height: 6'-8". */
@@ -135,12 +147,13 @@ export function doorWidthOptions(style: DoorStyle | undefined): number[] {
   if (style === "opening") return OPENING_WIDTHS_IN;
   if (style === "bifold") return BIFOLD_WIDTHS_IN;
   if (style === "slider") return SLIDER_DOOR_WIDTHS_IN;
+  if (style === "garage") return GARAGE_DOOR_WIDTHS_IN;
   return isPairStyle(style) ? PAIR_DOOR_WIDTHS_IN : SINGLE_DOOR_WIDTHS_IN;
 }
 
 /** Whether a door style has a leaf that swings out into the room. */
 export function swings(style: DoorStyle | undefined): boolean {
-  return style !== "pocket" && style !== "opening" && style !== "slider";
+  return style !== "pocket" && style !== "opening" && style !== "slider" && style !== "garage";
 }
 
 /** Whether a door or window has a casement-style pair of leaves, hinged at both jambs. */
@@ -179,6 +192,16 @@ export function nearestStandardWidth(style: DoorStyle | undefined, currentIn: nu
 function tradeDigits(inches: number): string {
   const rounded = Math.round(inches);
   return `${Math.floor(rounded / 12)}${rounded % 12}`;
+}
+
+/**
+ * A door's size as it's ordered: a trade code ("2868") for house doors, width by height for a
+ * garage door ("16' × 7'").
+ */
+export function doorSizeName(style: DoorStyle | undefined, widthIn: number): string {
+  if (style !== "garage") return doorCode(widthIn);
+  const feet = (inches: number) => (inches % 12 === 0 ? `${inches / 12}'` : `${Math.floor(inches / 12)}'-${Math.round(inches % 12)}"`);
+  return `${feet(Math.round(widthIn))} × ${feet(GARAGE_DOOR_HEIGHT_IN)}`;
 }
 
 /** The trade code for a door, e.g. 32" x 80" -> "2868". */

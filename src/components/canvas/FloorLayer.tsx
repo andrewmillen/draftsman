@@ -194,12 +194,30 @@ function drawStipple(f: Frame, kind: "carpet" | "concrete") {
   }
 }
 
+/** A garage slab's saw-cut control joints: no panel more than this across (feet). */
+const SLAB_PANEL_MAX = 10;
+
+/**
+ * Control joints: the room's extent split each way into equal panels no more than 10' across,
+ * squared to the walls (the frame is turned to the room's long side).
+ */
+function drawControlJoints(f: Frame) {
+  const { ctx, bounds } = f;
+  const split = (a: number, b: number, along: (t: number) => void) => {
+    const n = Math.max(1, Math.ceil((b - a) / SLAB_PANEL_MAX - 1e-6));
+    for (let i = 1; i < n; i++) along(a + ((b - a) * i) / n);
+  };
+  split(bounds.u0, bounds.u1, (u) => line(ctx, u, bounds.v0, u, bounds.v1));
+  split(bounds.v0, bounds.v1, (v) => line(ctx, bounds.u0, v, bounds.u1, v));
+}
+
 function drawFinish(ctx: CanvasRenderingContext2D, points: Point[], finish: FloorFinish, zoom: number, pan: Point) {
   const scale = PIXELS_PER_FOOT * zoom;
   const screen = points.map((p) => worldToScreen(p, zoom, pan));
+  // A garage slab isn't laid in a direction, but its joints run square to the walls.
   const directional = finish.material !== "carpet" && finish.material !== "concrete";
   // Boards and tile start from the room's first corner, so a course lines up with a wall.
-  const theta = directional ? floorDirection(points, finish.layout) : 0;
+  const theta = directional ? floorDirection(points, finish.material === "garage" ? "long" : finish.layout) : 0;
   const origin = directional ? points[0] : { x: 0, y: 0 };
   const cos = Math.cos(theta);
   const sin = Math.sin(theta);
@@ -270,6 +288,17 @@ function drawFinish(ctx: CanvasRenderingContext2D, points: Point[], finish: Floo
       ctx.fillStyle = GRAPHITE;
       ctx.globalAlpha *= 0.45;
       drawStipple(frame, finish.material);
+      ctx.fill();
+      break;
+    case "garage":
+      // Saw cuts, a touch stronger than finish lines, over a sparser concrete stipple.
+      ctx.lineWidth = 1 / scale;
+      drawControlJoints(frame);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.fillStyle = GRAPHITE;
+      ctx.globalAlpha *= 0.3;
+      drawStipple(frame, "concrete");
       ctx.fill();
       break;
   }

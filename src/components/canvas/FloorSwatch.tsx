@@ -57,13 +57,16 @@ export default function FloorSwatch({ material, className }: { material: FloorMa
       lines.push("M 14 6 H 34");
       break;
     }
+    case "garage":
     case "carpet":
     case "concrete": {
-      const cell = material === "carpet" ? 3.2 : 5;
+      const cell = material === "carpet" ? 3.2 : material === "garage" ? 6.5 : 5;
+      // A garage slab: a saw-cut joint across the middle of the sample.
+      if (material === "garage") lines.push(`M ${W / 2} 0 V ${H}`, `M 0 ${H / 2} H ${W}`);
       let seed = 7;
       const rand = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
       for (let x = 0; x < W; x += cell) for (let y = 0; y < H; y += cell) dots.push([x + rand() * cell, y + rand() * cell]);
-      if (material === "concrete") {
+      if (material === "concrete" || material === "garage") {
         for (let i = 0; i < 7; i++) {
           const x = 5 + rand() * (W - 10);
           const y = 4 + rand() * (H - 8);
@@ -79,7 +82,7 @@ export default function FloorSwatch({ material, className }: { material: FloorMa
       <g stroke="currentColor" strokeWidth={0.8} fill="none">
         {lines.length > 0 && <path d={lines.join(" ")} />}
         {material === "herringbone" && <path d={polys.join(" ")} transform={`translate(${W / 2} ${H / 2}) rotate(-45) translate(-20 0)`} />}
-        {material === "concrete" && <path d={polys.join(" ")} />}
+        {(material === "concrete" || material === "garage") && <path d={polys.join(" ")} />}
       </g>
       {dots.length > 0 && (
         <g fill="currentColor" opacity={0.75}>

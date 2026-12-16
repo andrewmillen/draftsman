@@ -482,7 +482,7 @@ export function presetWallThicknessIn(preset: WallPreset, build: WallBuild): num
 
 /** The tool that places a category of fixture, and the other way round. */
 export function toolCategory(tool: Tool): PlacingCategory | null {
-  return tool === "bath" || tool === "appliance" || tool === "fireplace" || tool === "furniture" || tool === "stair" || tool === "landscape"
+  return tool === "bath" || tool === "appliance" || tool === "fireplace" || tool === "furniture" || tool === "stair" || tool === "entourage"
     ? tool
     : null;
 }
@@ -1302,6 +1302,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         // Likewise a fixture, when fixtures are locked or hidden.
         if (id === "fixtures" && (layers.fixtures.locked || !layers.fixtures.visible)) return { layers, selectedFixtureId: null, selectedCounterId: null };
         if (id === "furniture" && (layers.furniture.locked || !layers.furniture.visible)) return { layers, selectedFixtureId: null };
+        if (id === "entourage" && (layers.entourage.locked || !layers.entourage.visible)) return { layers, selectedFixtureId: null };
         if (id === "outdoors" && (layers.outdoors.locked || !layers.outdoors.visible))
           return { layers, selectedFixtureId: null, selectedOutdoorId: null };
         // And a room being named, when room labels are hidden or locked.
@@ -1502,6 +1503,8 @@ export function restorePlan(persisted: unknown): PersistedPlan {
   const savedFixtures = saved.fixturePreset;
   // Each tool's next kind, if it's one of that tool's (older plans saved a single kind).
   const savedKinds = { ...savedFixtures?.kinds } as Partial<Record<PlacingCategory, FixtureKind>>;
+  // The Entourage tool was the Landscape tool.
+  savedKinds.entourage ??= (savedFixtures?.kinds as Partial<Record<string, FixtureKind>> | undefined)?.landscape;
   const legacyKind = (savedFixtures as { kind?: FixtureKind } | undefined)?.kind;
   if (legacyKind && FIXTURE_KINDS.includes(legacyKind)) {
     const c = fixtureType(legacyKind).category;

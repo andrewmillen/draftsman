@@ -37,6 +37,7 @@ import {
   sharedChimneys,
   outsideChimney,
   masonryRecess,
+  CAR_SEDAN_WIDTH_IN,
   stoneBehind,
   sinkCount,
   type SharedChimney,
@@ -391,7 +392,8 @@ export function drawFixture(
   const hearthed = f.kind === "fireplace" || f.kind === "corner-fireplace" || f.kind === "wood-stove";
   if (part === "hearth" && !hearthed) return;
   // Furniture is drawn lighter still, in graphite: it's not built in.
-  const furniture = fixtureType(f.kind).category === "furniture";
+  // Furniture, and a car, are drawn lighter: they stand in the house, not part of it.
+  const furniture = fixtureType(f.kind).category === "furniture" || f.kind === "car";
   const ink = color ?? (furniture ? GRAPHITE : INK);
   const light = color ?? GRAPHITE;
   // Lighter than walls: fixtures are drawn in a medium line, their details in a fine one.
@@ -829,6 +831,82 @@ export function drawFixture(
         ctx.globalAlpha *= 0.55;
         path(scallop(R * 0.55, 0.18, Math.max(5, Math.round(lobes * 0.6))), light, fine * 0.8);
         ctx.restore();
+      }
+      break;
+    }
+    case "car": {
+      // From above, nose at the front: the body, its glass and roof, and the mirrors out each side.
+      const suv = f.width * 12 > CAR_SEDAN_WIDTH_IN + 1;
+      const mirror = (suv ? 5.5 : 3.5) * IN;
+      const B = W - mirror;
+      /** Along the car, a share of its length back from the nose. */
+      const fromNose = (t: number) => D - t * f.depth;
+      const rearR = (suv ? 6 : 9) * IN;
+      const noseR = (suv ? 9 : 15) * IN;
+      // A sedan's nose narrows a little; an SUV's is square.
+      const N = B * (suv ? 0.97 : 0.93);
+      const corner = (cu: number, cv: number, r: number, a0: number, a1: number, out: Local[]) => {
+        for (let k = 0; k <= 6; k++) {
+          const a = a0 + ((a1 - a0) * k) / 6;
+          out.push([cu + r * Math.cos(a), cv + r * Math.sin(a)]);
+        }
+      };
+      const body: Local[] = [];
+      corner(-B + rearR, -D + rearR, rearR, Math.PI, 1.5 * Math.PI, body);
+      corner(B - rearR, -D + rearR, rearR, 1.5 * Math.PI, 2 * Math.PI, body);
+      body.push([B, fromNose(0.3)]);
+      corner(N - noseR, D - noseR, noseR, 0, 0.5 * Math.PI, body);
+      corner(-N + noseR, D - noseR, noseR, 0.5 * Math.PI, Math.PI, body);
+      body.push([-B, fromNose(0.3)]);
+
+      // The mirrors, at the foot of the windshield, drawn first so the body laps them.
+      const ws = suv ? 0.25 : 0.29;
+      for (const s of [1, -1]) {
+        path(
+          [
+            [s * (B - 2 * IN), fromNose(ws - 0.005)],
+            [s * (B + mirror), fromNose(ws + 0.01)],
+            [s * (B + mirror), fromNose(ws + 0.035)],
+            [s * (B - 2 * IN), fromNose(ws + 0.045)],
+          ],
+          ink,
+          fine,
+          PAPER
+        );
+      }
+      path(body, ink, heavy, PAPER);
+
+      // The glass: windshield up to the roof, side windows, and the back window down to the trunk
+      // (a sedan) or the tailgate (an SUV, whose roof runs nearly to the back).
+      const roofFront = suv ? 0.36 : 0.43;
+      const roofBack = suv ? 0.9 : 0.71;
+      const rearGlass = suv ? 0.955 : 0.81;
+      const glassW = B * 0.88;
+      const roofW = B * 0.76;
+      path(
+        [
+          [-glassW, fromNose(ws)],
+          [glassW, fromNose(ws)],
+          [roofW, fromNose(roofFront)],
+          [roofW, fromNose(roofBack)],
+          [glassW * 0.97, fromNose(rearGlass)],
+          [-glassW * 0.97, fromNose(rearGlass)],
+          [-roofW, fromNose(roofBack)],
+          [-roofW, fromNose(roofFront)],
+        ],
+        light,
+        fine
+      );
+      line([-roofW, fromNose(roofFront)], [roofW, fromNose(roofFront)], light, fine, "roofF");
+      line([-roofW, fromNose(roofBack)], [roofW, fromNose(roofBack)], light, fine, "roofB");
+      if (suv) {
+        // Roof rails.
+        for (const s of [1, -1]) line([s * roofW * 0.8, fromNose(roofFront + 0.04)], [s * roofW * 0.8, fromNose(roofBack - 0.03)], light, fine, `rail${s}`);
+      }
+      // Headlamps at the nose's corners, tail lamps at the back.
+      for (const s of [1, -1]) {
+        polyline([[s * N * 0.88, D - noseR * 0.75], [s * N * 0.55, D - 1.5 * IN]], light, fine);
+        polyline([[s * B * 0.95, -D + rearR * 0.9], [s * B * 0.62, -D + 1.5 * IN]], light, fine);
       }
       break;
     }

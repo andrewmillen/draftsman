@@ -323,13 +323,21 @@ export function DoorStyleIcon({ style, size = 28, className }: { style: string; 
           <path d="M5.5 22.5h21M5.5 27.5h21" strokeDasharray="2.2 1.8" {...thin} />
         </>
       )}
+      {style === "garage" && (
+        <>
+          <path d="M0.5 25h2.5M29 25h2.5" {...wall} />
+          <path d="M3 23.2h26v1.8H3Z" {...thin} />
+          <path d="M3 21.5V6.5h26v15" strokeDasharray="2.2 1.8" {...arc} />
+          <path d="M16 6.5V2.5" strokeDasharray="1.6 1.4" {...arc} />
+        </>
+      )}
       {style === "bifold" && (
         <>
           <path d="M0.5 25h3M28.5 25h3" {...wall} />
           <path d="M3.5 25l5.5-8.5L14.5 25M28.5 25L23 16.5 17.5 25" />
         </>
       )}
-      {style !== "single" && style !== "double" && style !== "french" && style !== "slider" && style !== "pocket" && style !== "bifold" && style !== "opening" && (
+      {style !== "single" && style !== "double" && style !== "french" && style !== "slider" && style !== "pocket" && style !== "bifold" && style !== "garage" && style !== "opening" && (
         <>
           <path d="M0.5 25h5M26.5 25h5" {...wall} />
           <path d="M5.5 22.5h21M5.5 27.5h21M5.5 22.5v5M26.5 22.5v5" {...thin} />
@@ -545,6 +553,13 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
         <>
           <circle cx="16" cy="16" r="8" />
           <path d="M13.5 8V4.5h5V8M13.5 24v3.5h5V24M8 13.5H4.5v5H8M24 13.5h3.5v5H24" {...thin} />
+        </>
+      )}
+      {kind === "car" && (
+        <>
+          <path d="M11.5 29.5h9a3 3 0 0 0 3-3V8.5c0-3.5-2.5-6-7.5-6s-7.5 2.5-7.5 6v18a3 3 0 0 0 3 3Z" />
+          <path d="M10.5 10.5h11l-1.8 4.5v8l1.3 3H11l1.3-3v-8Z" {...thin} />
+          <path d="M8.5 11.5 6.5 12.5v1.5l2-.5M23.5 11.5l2 1v1.5l-2-.5" {...thin} />
         </>
       )}
       {kind === "desk" && (
@@ -848,6 +863,20 @@ export const ArchiveIcon = (p: IconProps) => (
 export const RestoreIcon = (p: IconProps) => (
   <Svg {...p}>
     <path d="M5 13v6h14v-6M12 15V4M8 8l4-4 4 4" />
+  </Svg>
+);
+
+/** An arrow down into a tray: save a copy as a file. */
+export const DownloadIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M5 14v5h14v-5M12 4v11M8 11l4 4 4-4" />
+  </Svg>
+);
+
+/** A sheet with an arrow coming into it: bring in a plan file. */
+export const ImportIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9 4h6l4 4v11a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-3M15 4v4h4M3 12h9M9 9l3 3-3 3" />
   </Svg>
 );
 

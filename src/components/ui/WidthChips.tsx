@@ -16,6 +16,7 @@ export default function WidthChips({
   onPick,
   maxIn = Infinity,
   minIn = 12,
+  names,
 }: {
   options: number[];
   /** Current width in inches. */
@@ -25,6 +26,8 @@ export default function WidthChips({
   maxIn?: number;
   /** Narrowest a typed width can be. */
   minIn?: number;
+  /** What a width is called, shown before it ("2 car"). */
+  names?: Record<number, string>;
 }) {
   return (
     <>
@@ -38,7 +41,7 @@ export default function WidthChips({
             onClick={() => onPick(w)}
             title={tooWide ? "Too wide for this wall" : formatFeetInches(w / 12)}
           >
-            {w}&quot;
+            {names?.[w] ? `${names[w]} · ${formatFeetInches(w / 12)}` : <>{w}&quot;</>}
           </Chip>
         );
       })}

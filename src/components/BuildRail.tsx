@@ -3,8 +3,9 @@
 import { usePlanStore } from "@/lib/store";
 import {
   DOOR_STYLES,
+  GARAGE_DOOR_NAMES,
   WINDOW_STYLES,
-  doorCode,
+  doorSizeName,
   doorWidthOptions,
   isPair,
   nearestStandardWidth,
@@ -21,11 +22,12 @@ import {
   sizeChoices,
   fixtureType,
   kindsIn,
+  isPlant,
   sharesChimney,
   type PlacingCategory,
 } from "@/lib/fixtures";
 import { RISERS, isStair } from "@/lib/stairs";
-import { OUTDOOR_KINDS, OUTDOOR_MATERIALS, PATH_WIDTHS_IN, SURFACE_KINDS, outdoorMaterial } from "@/lib/outdoors";
+import { OUTDOOR_KINDS, OUTDOOR_MATERIALS, SURFACE_KINDS, outdoorMaterial } from "@/lib/outdoors";
 import { WALL_PRESET_ORDER, presetFixtureSize, presetWallThicknessIn } from "@/lib/store";
 import type { Tool, WallBuild } from "@/lib/types";
 import { WALL_BUILDS } from "@/lib/wallTypes";
@@ -69,7 +71,7 @@ const FITTING_TOOLS: RailTool[] = [
 /** Outside the house. */
 const EXTERIOR_TOOLS: RailTool[] = [
   { id: "patio", label: "Patio", shortcut: "P", tip: "Draw patios, decks and porches · press P again for the next type, ⇧P to go back", Icon: PatioIcon },
-  { id: "landscape", label: "Landscape", shortcut: "L", tip: "Add trees and shrubs, or draw a path · press L again for the next type, ⇧L to go back", Icon: LandscapeIcon },
+  { id: "entourage", label: "Entourage", shortcut: "L", tip: "Add trees, shrubs and cars: drawn in for scale and life · press L again for the next type, ⇧L to go back", Icon: LandscapeIcon },
 ];
 
 /** Each placing tool's panel: its title and the key that steps through it. */
@@ -79,7 +81,7 @@ const PLACING: Record<PlacingCategory, { title: string; key: string }> = {
   fireplace: { title: "Fireplace to place", key: "E" },
   furniture: { title: "Furniture to place", key: "F" },
   stair: { title: "Stair to place", key: "T" },
-  landscape: { title: "Landscape to place", key: "L" },
+  entourage: { title: "Entourage to place", key: "L" },
 };
 
 /** The Counter tool's types. */
@@ -103,11 +105,14 @@ export default function BuildRail() {
     (s) => s.selectedOpeningId !== null || s.selectedFixtureId !== null || s.selectedCounterId !== null || s.selectedOutdoorId !== null
   );
   const outdoorsLocked = usePlanStore((s) => s.layers.outdoors.locked || !s.layers.outdoors.visible);
+  const entourageLocked = usePlanStore((s) => s.layers.entourage.locked || !s.layers.entourage.visible);
   const fixturesLocked = usePlanStore((s) => s.layers.fixtures.locked || !s.layers.fixtures.visible);
   const furnitureLocked = usePlanStore((s) => s.layers.furniture.locked || !s.layers.furniture.visible);
   const lockedNote = (id: Tool) =>
-    id === "patio" || id === "landscape"
+    id === "patio"
       ? outdoorsLocked && "outdoors is locked or hidden"
+      : id === "entourage"
+      ? entourageLocked && "entourage is locked or hidden"
       : id === "furniture"
       ? furnitureLocked && "furniture is locked or hidden"
       : id === "bath" || id === "counter" || id === "appliance" || id === "fireplace"
@@ -117,7 +122,7 @@ export default function BuildRail() {
     <RailButton
       key={t.id}
       tool={t}
-      active={tool === t.id || (t.id === "landscape" && tool === "path")}
+      active={tool === t.id}
       locked={Boolean(lockedNote(t.id))}
       lockedNote={lockedNote(t.id) || undefined}
       tooltipSide="left"
@@ -137,7 +142,7 @@ export default function BuildRail() {
       {tool === "furniture" && !editingOne && !furnitureLocked && <FixturePanel category="furniture" />}
       {tool === "counter" && !editingOne && !fixturesLocked && <CounterPanel />}
       {tool === "patio" && !editingOne && !outdoorsLocked && <PatioPanel />}
-      {(tool === "landscape" || tool === "path") && !editingOne && !outdoorsLocked && <LandscapePanel />}
+      {tool === "entourage" && !editingOne && !entourageLocked && <EntouragePanel />}
       <nav aria-label="Building tools" className={`flex flex-col gap-0.5 p-1.5 ${FLOATING_SURFACE}`}>
         {SHELL_TOOLS.map(button)}
         <span role="separator" className="mx-2 my-1 h-px bg-slate-200" />
@@ -231,6 +236,7 @@ function DoorPanel() {
   const setDoorPreset = usePlanStore((s) => s.setDoorPreset);
   const style = DOOR_STYLES.find((s) => s.id === preset.style) ?? DOOR_STYLES[0];
   const cased = preset.style === "opening";
+  const garage = preset.style === "garage";
   const size = formatFeetInches(preset.widthIn / 12);
 
   return (
@@ -244,7 +250,12 @@ function DoorPanel() {
 
       <WidthLabel />
       <div className="flex flex-wrap gap-1">
-        <WidthChips options={doorWidthOptions(preset.style)} value={preset.widthIn} onPick={(w) => setDoorPreset({ widthIn: w })} />
+        <WidthChips
+          options={doorWidthOptions(preset.style)}
+          value={preset.widthIn}
+          onPick={(w) => setDoorPreset({ widthIn: w })}
+          names={garage ? GARAGE_DOOR_NAMES : undefined}
+        />
       </div>
 
       <Note>
@@ -252,10 +263,15 @@ function DoorPanel() {
           <>
             <span className="font-semibold text-slate-700">{size} cased opening.</span> {style.description}
           </>
+        ) : garage ? (
+          <>
+            <span className="font-semibold text-slate-700">{doorSizeName("garage", preset.widthIn)} garage door.</span>{" "}
+            {style.description}
+          </>
         ) : (
           <>
             <span className="font-semibold text-slate-700">
-              {doorCode(preset.widthIn)} {style.label.toLowerCase()}
+              {doorSizeName(preset.style, preset.widthIn)} {style.label.toLowerCase()}
             </span>{" "}
             ({size} × 6&apos;-8&quot;). {style.description}
           </>
@@ -561,78 +577,51 @@ function PatioPanel() {
   );
 }
 
-const LANDSCAPE_TYPES = [
-  ...kindsIn("landscape").map((t) => ({ id: t.id as string, label: t.label, description: t.description })),
-  { id: "path", label: "Path", description: OUTDOOR_KINDS.path.description },
-];
-
-/** What the Landscape tool puts down next: a tree or a shrub (and its size), or a path. */
-function LandscapePanel() {
-  const tool = usePlanStore((s) => s.tool);
-  const setTool = usePlanStore((s) => s.setTool);
+/**
+ * What the Entourage tool puts down next: a tree, a shrub or a car, and its size. Entourage is
+ * what's drawn into a plan for scale and life, and doesn't come with the house.
+ */
+function EntouragePanel() {
   const preset = usePlanStore((s) => s.fixturePreset);
   const setFixturePreset = usePlanStore((s) => s.setFixturePreset);
-  const outdoorPreset = usePlanStore((s) => s.outdoorPreset);
-  const setOutdoorPreset = usePlanStore((s) => s.setOutdoorPreset);
-  const plant = preset.kinds.landscape;
-  const value = tool === "path" ? "path" : plant;
-  const type = fixtureType(plant);
-  const size = presetFixtureSize(preset, plant);
+  const kind = preset.kinds.entourage;
+  const type = fixtureType(kind);
+  const size = presetFixtureSize(preset, kind);
+  const plant = isPlant(kind);
 
   return (
-    <PanelShell title={PLACING.landscape.title} cycleKey="L">
+    <PanelShell title={PLACING.entourage.title} cycleKey="L">
       <TypeGrid
-        types={LANDSCAPE_TYPES}
-        value={value}
+        types={kindsIn("entourage")}
+        value={kind}
         columns={3}
-        onPick={(id) => {
-          if (id === "path") {
-            setTool("path");
-            return;
-          }
-          setTool("landscape");
-          setFixturePreset({ kind: id as typeof plant });
-        }}
-        icon={(k) => (k === "path" ? <OutdoorKindIcon kind="path" size={30} /> : <FixtureKindIcon kind={k} size={30} />)}
+        onPick={(id) => setFixturePreset({ kind: id })}
+        icon={(k) => <FixtureKindIcon kind={k} size={30} />}
       />
-      {tool === "path" ? (
-        <>
-          <WidthLabel label="Width" plain />
-          <div className="flex flex-wrap gap-1">
-            {PATH_WIDTHS_IN.map((w) => (
-              <Chip key={w} active={w === outdoorPreset.pathWidthIn} onClick={() => setOutdoorPreset({ pathWidthIn: w })}>
-                {formatFeetInches(w / 12)}
-              </Chip>
-            ))}
-          </div>
-          <MaterialChips kind="path" />
-          <Note>
-            <span className="font-semibold text-slate-700">Path, {formatFeetInches(outdoorPreset.pathWidthIn / 12)} wide.</span>{" "}
-            Click along its middle, a point at each bend, then click the last point again (or press <Kbd>Enter</Kbd>) to finish.
-          </Note>
-        </>
-      ) : (
-        <>
-          <WidthLabel label="Spread" />
-          <div className="flex flex-wrap gap-1">
-            {type.sizes.map((s) => (
-              <Chip
-                key={s.widthIn}
-                active={s.widthIn === size.widthIn}
-                onClick={() => setFixturePreset({ kind: plant, size: s })}
-              >
-                {fixtureSizeLabel(plant, s)}
-              </Chip>
-            ))}
-          </div>
-          <Note>
-            <span className="font-semibold text-slate-700">
-              {type.label}, {fixtureSizeLabel(plant, size)} across.
-            </span>{" "}
-            {type.description} It stands where you click.
-          </Note>
-        </>
-      )}
+      <WidthLabel label={plant ? "Spread" : "Size"} />
+      <div className="flex flex-wrap gap-1">
+        {type.sizes.map((s) => (
+          <Chip
+            key={s.widthIn}
+            active={s.widthIn === size.widthIn}
+            onClick={() => setFixturePreset({ kind, size: s })}
+            title={plant ? undefined : `${formatFeetInches(s.widthIn / 12)} × ${formatFeetInches(s.depthIn / 12)}`}
+          >
+            {fixtureSizeLabel(kind, s)}
+          </Chip>
+        ))}
+      </div>
+      <Note>
+        <span className="font-semibold text-slate-700">
+          {plant
+            ? `${type.label}, ${fixtureSizeLabel(kind, size)} across.`
+            : `${type.label}, ${formatFeetInches(size.widthIn / 12)} × ${formatFeetInches(size.depthIn / 12)}.`}
+        </span>{" "}
+        {type.description} It stands where you click{plant ? "" : <>; press <Kbd>R</Kbd> to turn it</>}.
+        <span className="mt-1.5 block">
+          Entourage is what&apos;s drawn in for scale and life, not built. Hide it under View → Layers for a clean plan.
+        </span>
+      </Note>
     </PanelShell>
   );
 }

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { createPortal } from "react-dom";
 import { useDesignStore } from "@/lib/designs";
-import { useActiveFloor, usePlanStore } from "@/lib/store";
+import { toPersisted, useActiveFloor, usePlanStore } from "@/lib/store";
+import { exportPlan } from "@/lib/planFiles";
 import { LAYERS, type LayerId } from "@/lib/layers";
 import { FLOOR_MATERIALS, floorTotals } from "@/lib/floors";
 import type { Floor } from "@/lib/types";
@@ -15,6 +16,7 @@ import {
   CloudCheckIcon,
   CompassIcon,
   DimensionIcon,
+  DownloadIcon,
   EyeIcon,
   EyeOffIcon,
   FloorIcon,
@@ -34,6 +36,7 @@ import {
   FixtureIcon,
   FurnitureIcon,
   LandscapeIcon,
+  PatioIcon,
   SketchIcon,
   IsolateIcon,
   TextIcon,
@@ -110,6 +113,9 @@ export default function Toolbar({ designId }: { designId: string }) {
             Saved
           </span>
         </Tooltip>
+        <IconButton label="Export: save a copy of this plan as a file" onClick={() => exportPlan(designId, toPersisted(usePlanStore.getState()))}>
+          <DownloadIcon size={18} />
+        </IconButton>
         <span className="mx-0.5 h-5 w-px bg-slate-200" />
         <IconButton label={sunOn ? "Close the sun study" : "Sun study: where sunlight falls, any day and hour"} onClick={toggleSun} active={sunOn}>
           <SunIcon size={18} />
@@ -333,7 +339,8 @@ const LAYER_ICONS: Record<LayerId, React.ReactNode> = {
   walls: <WallIcon size={18} />,
   fixtures: <FixtureIcon size={18} />,
   furniture: <FurnitureIcon size={18} />,
-  outdoors: <LandscapeIcon size={18} />,
+  entourage: <LandscapeIcon size={18} />,
+  outdoors: <PatioIcon size={18} />,
   floors: <FloorIcon size={18} />,
   rooms: <RoomLabelIcon size={18} />,
   dimensions: <DimensionIcon size={18} />,

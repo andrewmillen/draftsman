@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import type { DoorStyle, Opening, Point, WindowStyle } from "@/lib/types";
 import {
   DOOR_STYLES,
+  GARAGE_DOOR_NAMES,
   WINDOW_STYLES,
-  doorCode,
+  doorSizeName,
   doorWidthOptions,
   isPair,
   nearestStandardWidth,
@@ -53,6 +54,8 @@ export function canFlip(part: "hinge" | "swing", opening: Opening): boolean {
     return part === "swing" || !isPair(opening);
   }
   if (opening.style === "opening") return false;
+  // A garage door flips to roll up into the other side; it has no hinge to move.
+  if (opening.style === "garage") return part === "swing";
   if (part === "hinge") return !isPair(opening);
   // A slider doesn't swing, but which side its sliding panel runs on does flip.
   return swings(opening.style) || opening.style === "slider";
@@ -180,10 +183,10 @@ export default function OpeningMenu({
           </div>
           <div
             className="font-hand text-sm text-slate-500"
-            title={isDoor && !isCased ? "Trade size: width then height, in feet and inches" : undefined}
+            title={isDoor && !isCased && style !== "garage" ? "Trade size: width then height, in feet and inches" : undefined}
           >
             {isDoor && !isCased
-              ? doorCode(widthIn)
+              ? doorSizeName(style, widthIn)
               : `${formatFeetInches(widthIn / 12)} wide${units > 1 ? ` · ${units} × ${formatFeetInches(widthIn / 12 / units)}` : ""}`}
           </div>
         </div>
@@ -218,7 +221,7 @@ export default function OpeningMenu({
       )}
 
       <Row label="Width">
-        <WidthChips options={widths} value={widthIn} onPick={setWidth} maxIn={maxFitIn} />
+        <WidthChips options={widths} value={widthIn} onPick={setWidth} maxIn={maxFitIn} names={style === "garage" && isDoor ? GARAGE_DOOR_NAMES : undefined} />
       </Row>
 
       {canMull && (
@@ -302,7 +305,13 @@ export default function OpeningMenu({
 
       {isDoor && !isCased && styleInfo && (
         <p className="mt-2.5 border-t border-slate-100 pt-2.5 text-[11px] leading-snug text-slate-500">
-          {styleInfo.description} A {doorCode(widthIn)} is {formatFeetInches(widthIn / 12)} wide by 6&apos;-8&quot; tall.
+          {styleInfo.description}
+          {style !== "garage" && (
+            <>
+              {" "}
+              A {doorSizeName(style, widthIn)} is {formatFeetInches(widthIn / 12)} wide by 6&apos;-8&quot; tall.
+            </>
+          )}
         </p>
       )}
     </div>

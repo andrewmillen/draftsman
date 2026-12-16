@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { followOtherTabs, readDesign, useDesignStore, type DesignMeta } from "@/lib/designs";
+import { PLAN_FILE_ACCEPT, exportAllPlans, exportPlan, importPlanFiles } from "@/lib/planFiles";
 import { STARTER_NAME, starterPlan } from "@/lib/starter";
 import { measureRoom } from "@/lib/rooms";
 import type { PersistedPlan } from "@/lib/store";
@@ -13,8 +14,10 @@ import {
   ArchiveIcon,
   ChevronDownIcon,
   CopyIcon,
+  DownloadIcon,
   GridViewIcon,
   HomeIcon,
+  ImportIcon,
   InfoIcon,
   ListViewIcon,
   LogoMark,
@@ -41,6 +44,8 @@ const SORTS: { id: Sort; label: string }[] = [
 
 const PREFS_KEY = "draftsman:home";
 const UNDO_MS = 6000;
+/** A note at the foot of the page, with maybe one thing to do about it (Undo, Open). */
+type Toast = { message: React.ReactNode; action?: { label: string; run: () => void } };
 
 function loadPrefs(): { view: View; sort: Sort } {
   try {
@@ -115,8 +120,10 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [prefs, setPrefs] = useState(loadPrefs);
   const [now, setNow] = useState(() => Date.now());
-  /** The plan just archived, while its Undo is on offer. */
-  const [archived, setArchived] = useState<DesignMeta | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  /** Files are being dragged over the page. */
+  const [dropping, setDropping] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   /** The archived plan being deleted, while the warning is up. */
   const [deleting, setDeleting] = useState<DesignMeta | null>(null);
 
@@ -126,10 +133,10 @@ export default function Home() {
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (!archived) return;
-    const timer = setTimeout(() => setArchived(null), UNDO_MS);
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), UNDO_MS);
     return () => clearTimeout(timer);
-  }, [archived]);
+  }, [toast]);
 
   const updatePrefs = (patch: Partial<typeof prefs>) => {
     const next = { ...prefs, ...patch };
@@ -147,10 +154,47 @@ export default function Home() {
     router.push(`/plan/${id}`);
   };
 
+  /** Adds the plans in some files, then says what came in (and what didn't). */
+  const importFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    const { added, failed } = await importPlanFiles(files);
+    const bad = failed.length === 1 ? `“${failed[0]}” isn't a Draftsman plan` : `${failed.length} files weren't Draftsman plans`;
+    if (added.length === 0) {
+      setToast({ message: failed.length > 0 ? `Nothing imported: ${bad}` : "Nothing imported" });
+      return;
+    }
+    const kept = new Set(added.map((a) => a.id));
+    const anyActive = useDesignStore.getState().designs.some((d) => kept.has(d.id) && d.archivedAt === null);
+    setSection(anyActive ? "all" : "archive");
+    setQuery("");
+    const one = added.length === 1 ? added[0] : null;
+    setToast({
+      message: (
+        <>
+          Imported {one ? <span className="font-semibold">{one.name}</span> : `${added.length} plans`}
+          {failed.length > 0 && <span className="text-slate-300"> · {bad}</span>}
+        </>
+      ),
+      action: one ? { label: "Open", run: () => router.push(`/plan/${one.id}`) } : undefined,
+    });
+  };
+
+  const exportAll = () => {
+    const n = exportAllPlans();
+    setToast({ message: n > 0 ? `Exported ${n} plan${n === 1 ? "" : "s"} to one file` : "No plans to export yet" });
+  };
+
   const actions: PlanActions = {
     onArchive: (design) => {
       archive(design.id);
-      setArchived(design);
+      setToast({
+        message: (
+          <>
+            Archived <span className="font-semibold">{design.name}</span>
+          </>
+        ),
+        action: { label: "Undo", run: () => unarchive(design.id) },
+      });
     },
     onRestore: (design) => unarchive(design.id),
     onDelete: setDeleting,
@@ -167,7 +211,38 @@ export default function Home() {
   const fresh = section === "all" && active.length === 0 && !q;
 
   return (
-    <div className="flex h-screen bg-paper text-slate-800">
+    <div
+      className="relative flex h-screen bg-paper text-slate-800"
+      onDragEnter={(e) => hasFiles(e) && setDropping(true)}
+      onDragOver={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDropping(true);
+      }}
+      onDragLeave={(e) => {
+        // Only when leaving the page, not when moving between things on it.
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+      }}
+      onDrop={(e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        setDropping(false);
+        void importFiles([...e.dataTransfer.files]);
+      }}
+    >
+      <input
+        ref={fileInput}
+        type="file"
+        accept={PLAN_FILE_ACCEPT}
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = "";
+          void importFiles(files);
+        }}
+      />
       <Sidebar
         section={section}
         onSection={setSection}
@@ -175,6 +250,9 @@ export default function Home() {
         archivedCount={putAway.length}
         starred={sortDesigns(starred, "name")}
         onNew={() => startPlan()}
+        onImport={() => fileInput.current?.click()}
+        onExportAll={exportAll}
+        canExport={designs.length > 0}
       />
 
       <main className="min-w-0 flex-1 overflow-y-auto">
@@ -241,21 +319,36 @@ export default function Home() {
         </div>
       </main>
 
-      {archived && (
+      {toast && (
         <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center">
-          <div className="pointer-events-auto flex animate-pop-in items-center gap-3 rounded-xl bg-slate-900 py-2 pl-4 pr-2 text-sm text-white shadow-pop">
-            <span>
-              Archived <span className="font-semibold">{archived.name}</span>
-            </span>
-            <button
-              onClick={() => {
-                unarchive(archived.id);
-                setArchived(null);
-              }}
-              className="rounded-lg px-2.5 py-1 font-semibold text-brand-200 transition-colors hover:bg-white/10"
-            >
-              Undo
-            </button>
+          <div
+            role="status"
+            className={`pointer-events-auto flex max-w-xl animate-pop-in items-center gap-3 rounded-xl bg-slate-900 py-2 pl-4 text-sm text-white shadow-pop ${
+              toast.action ? "pr-2" : "pr-4"
+            }`}
+          >
+            <span className="min-w-0">{toast.message}</span>
+            {toast.action && (
+              <button
+                onClick={() => {
+                  toast.action!.run();
+                  setToast(null);
+                }}
+                className="shrink-0 rounded-lg px-2.5 py-1 font-semibold text-brand-200 transition-colors hover:bg-white/10"
+              >
+                {toast.action.label}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {dropping && (
+        <div className="pointer-events-none fixed inset-0 z-[70] grid place-items-center bg-paper/80 p-6">
+          <div className="flex animate-pop-in flex-col items-center rounded-2xl border-2 border-dashed border-slate-300 bg-white px-12 py-10 text-center shadow-pop">
+            <ImportIcon size={28} className="text-slate-500" />
+            <div className="mt-3 text-sm font-semibold text-slate-900">Drop to import</div>
+            <p className="mt-1 text-sm text-slate-500">Each plan comes in as a new plan. Nothing you have is changed.</p>
           </div>
         </div>
       )}
@@ -281,6 +374,9 @@ function Sidebar({
   archivedCount,
   starred,
   onNew,
+  onImport,
+  onExportAll,
+  canExport,
 }: {
   section: Section;
   onSection: (s: Section) => void;
@@ -288,6 +384,9 @@ function Sidebar({
   archivedCount: number;
   starred: DesignMeta[];
   onNew: () => void;
+  onImport: () => void;
+  onExportAll: () => void;
+  canExport: boolean;
 }) {
   const navItem = (id: Section, label: string, icon: React.ReactNode, count: number) => (
     <button
@@ -319,6 +418,13 @@ function Sidebar({
         <PlusIcon size={18} />
         New plan
       </button>
+      <button
+        onClick={onImport}
+        className="mt-2 flex h-9 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-slate-700 ring-1 ring-inset ring-slate-200 transition-colors hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200"
+      >
+        <ImportIcon size={18} />
+        Import
+      </button>
 
       <nav className="mt-5 flex flex-col gap-0.5">
         {navItem("all", "All plans", <HomeIcon size={18} />, allCount)}
@@ -344,7 +450,23 @@ function Sidebar({
 
       <div className="mt-auto flex gap-2 rounded-xl bg-slate-50 p-3 text-[11.5px] leading-snug text-slate-500">
         <InfoIcon size={16} className="mt-px shrink-0 text-slate-400" />
-        <span>Plans save as you draw, in this browser. Another browser or computer won&apos;t see them.</span>
+        <span>
+          Plans save as you draw, in this browser. Another browser or computer won&apos;t see them
+          {canExport ? (
+            <>
+              : to move them or keep a copy,{" "}
+              <button
+                onClick={onExportAll}
+                className="font-semibold text-slate-700 underline decoration-slate-300 underline-offset-2 transition-colors hover:text-slate-900 hover:decoration-slate-500"
+              >
+                export them all
+              </button>
+              .
+            </>
+          ) : (
+            "."
+          )}
+        </span>
       </div>
     </aside>
   );
@@ -386,6 +508,9 @@ function SortMenu({ sort, onSort }: { sort: Sort; onSort: (s: Sort) => void }) {
     </div>
   );
 }
+
+/** Whether a drag carries files (not text or a link dragged from the page). */
+const hasFiles = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
 
 /** Closes a popover on a click outside it or Escape. */
 function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | null>, close: () => void) {
@@ -669,7 +794,7 @@ function PlanMenu({
     <div className="relative z-10" ref={ref}>
       <button
         onClick={(e) => {
-          setUp(window.innerHeight - e.currentTarget.getBoundingClientRect().bottom < 250);
+          setUp(window.innerHeight - e.currentTarget.getBoundingClientRect().bottom < 290);
           onOpenChange(!open);
         }}
         aria-label={`More for ${design.name}`}
@@ -687,6 +812,7 @@ function PlanMenu({
             <>
               {item("Rename", <PencilIcon size={17} />, onRename)}
               {item("Duplicate", <CopyIcon size={17} />, () => duplicate(design.id))}
+              {item("Export", <DownloadIcon size={17} />, () => exportPlan(design.id))}
               {item(design.starred ? "Unstar" : "Star", <StarIcon size={17} />, () => toggleStar(design.id))}
               <div className="my-1 h-px bg-slate-100" />
               {item("Archive", <ArchiveIcon size={17} />, () => actions.onArchive(design))}
@@ -694,6 +820,7 @@ function PlanMenu({
           ) : (
             <>
               {item("Restore", <RestoreIcon size={17} />, () => actions.onRestore(design))}
+              {item("Export", <DownloadIcon size={17} />, () => exportPlan(design.id))}
               <div className="my-1 h-px bg-slate-100" />
               {item("Delete", <TrashIcon size={17} />, () => actions.onDelete(design), true)}
             </>
