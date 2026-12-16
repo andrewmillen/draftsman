@@ -43,7 +43,7 @@ import {
   type SharedChimney,
   type OutsideChimney,
 } from "@/lib/fixtures";
-import { isStair } from "@/lib/stairs";
+import { isStair, stairPlan } from "@/lib/stairs";
 import { drawStair, type StairView } from "./stairDrawing";
 import { PIXELS_PER_FOOT, screenToWorld, worldToScreen } from "@/lib/units";
 
@@ -243,7 +243,10 @@ function FixtureHit({
   onMoveStart: () => void;
   onMoveEnd: () => void;
 }) {
-  const outline = fixtureOutline(fixture)
+  // A stair is picked up by its treads below the cut: past its break line it's overhead, and a
+  // click there is for what's on the floor under it.
+  const flip = fixture.mirrored ? -1 : 1;
+  const outline = (isStair(fixture.kind) ? stairPlan(fixture).below.map(([u, v]) => fixturePoint(fixture, u * flip, v)) : fixtureOutline(fixture))
     .map((p) => worldToScreen(p, zoom, pan))
     .flatMap((p) => [p.x, p.y]);
   // Between where it was grabbed and its center, so it doesn't jump to the cursor.
@@ -371,9 +374,11 @@ type DrawOptions = {
 
 /**
  * A fireplace's hearth is floor, so it goes under furniture; the rest of the fixture over it.
- * "all" draws both, as a preview does.
+ * "all" draws both, as a preview does. A stair seen from below comes in two halves too: what's
+ * under the plan's cut, drawn with the walls, then ("overhead") the dashes past its break line,
+ * over everything on the floor.
  */
-type DrawPart = "all" | "hearth" | "body";
+type DrawPart = "all" | "hearth" | "body" | "overhead";
 
 /**
  * A fixture's plan symbol, the way they're drawn on construction documents: the fixture's
@@ -386,9 +391,10 @@ export function drawFixture(
   { toScreen, pxPerFoot, color, font, part = "all", chimney, outside, stone, view = "up", under }: DrawOptions
 ) {
   if (isStair(f.kind)) {
-    if (part !== "hearth") drawStair(ctx, f, { toScreen, pxPerFoot, color, font, view, under });
+    if (part !== "hearth") drawStair(ctx, f, { toScreen, pxPerFoot, color, font, view, under, part: part === "overhead" ? "overhead" : part === "body" ? "cut" : "all" });
     return;
   }
+  if (part === "overhead") return;
   const hearthed = f.kind === "fireplace" || f.kind === "corner-fireplace" || f.kind === "wood-stove";
   if (part === "hearth" && !hearthed) return;
   // Furniture is drawn lighter still, in graphite: it's not built in.

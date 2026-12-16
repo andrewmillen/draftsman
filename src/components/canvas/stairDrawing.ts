@@ -25,9 +25,12 @@ type Options = {
   under?: Point[][];
   /**
    * Just the stair, or just its UP/DN lettering (drawn last, so a stair over this one's head
-   * doesn't paint over it), or both.
+   * doesn't paint over it), or both. Or, seen from below, its two halves apart: "cut", what's
+   * under the plan's cut (its lettering too), drawn with the walls; and "overhead", the dashes
+   * beyond the break line, drawn over everything on the floor, as anything overhead is. Under the
+   * high end of a flight there's floor, and whatever's on it (a closet, a desk) shows.
    */
-  part?: "all" | "body" | "label";
+  part?: "all" | "body" | "label" | "cut" | "overhead";
 };
 
 /** The stretch of a segment (as fractions along it) inside a convex polygon, edges included. */
@@ -72,6 +75,10 @@ export function drawStair(
   const ink = color ?? INK;
   const light = color ?? GRAPHITE;
   if (part === "label") return drawLabel(ctx, plan, at, { pxPerFoot, font, view, light });
+  // Looking down a stair, it's all there to see: nothing's overhead.
+  if (view === "down" && part === "overhead") return;
+  const cut = part !== "overhead";
+  const overhead = part !== "cut";
   const heavy = Math.max(0.9, Math.min(1.3, pxPerFoot * 0.05));
   const fine = heavy * 0.75;
 
@@ -119,13 +126,10 @@ export function drawStair(
     ctx.restore();
   };
 
-  // The floor's hatching stops at a stair: it's an opening in the floor above, and its own
-  // treads below.
-  if (view === "down") fill(plan.outline);
-  else {
-    fill(plan.below);
-    outsideBelow(() => fill(plan.outline));
-  }
+  // The floor's hatching stops at a stair's treads. Looking down it, that's the whole of it (an
+  // opening in this floor); from below, only up to the cut: past it, the floor runs on under the
+  // flight overhead.
+  if (cut) fill(view === "down" ? plan.outline : plan.below);
 
   const strings: [Local, Local][] = [
     ...plan.outline.map((p, i) => [p, plan.outline[(i + 1) % plan.outline.length]] as [Local, Local]),
@@ -135,7 +139,8 @@ export function drawStair(
     if (view === "down") return solid(a, b, width, seed);
     // Below the cut in ink; above it dashed, as what's overhead is.
     const within = insideConvex(a, b, plan.below);
-    if (within) solid(lerp(a, b, within[0]), lerp(a, b, within[1]), width, seed);
+    if (within && cut) solid(lerp(a, b, within[0]), lerp(a, b, within[1]), width, seed);
+    if (!overhead) return;
     outsideBelow(() => {
       if (!within) return dashed(a, b);
       if (within[0] > 1e-6) dashed(a, lerp(a, b, within[0]));
@@ -144,6 +149,7 @@ export function drawStair(
   };
   plan.risers.forEach(([a, b], i) => rule(a, b, fine, `r${i}`));
   strings.forEach(([a, b], i) => rule(a, b, heavy, `s${i}`));
+  if (!cut) return;
 
   if (view === "up") {
     // The break line: a slant across the flight with a kink in it, run a little past each string.
@@ -173,7 +179,7 @@ export function drawStair(
     solid(tip, [tip[0] - dir[0] * barb - dir[1] * barb * 0.45 * side, tip[1] - dir[1] * barb + dir[0] * barb * 0.45 * side], fine, `h${side}`, light);
   }
 
-  if (part === "all") drawLabel(ctx, plan, at, { pxPerFoot, font, view, light });
+  if (part === "all" || part === "cut") drawLabel(ctx, plan, at, { pxPerFoot, font, view, light });
 }
 
 /** UP or DN at the arrow's tail, just off the stair, upright on the sheet. */

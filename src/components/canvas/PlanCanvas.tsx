@@ -62,7 +62,7 @@ import { checkFloor, issuesFor } from "@/lib/checks";
 import { NO_GUIDES, evenlySpaced, snapOpeningOffset, type OpeningGuides } from "@/lib/openingSnap";
 import WallToolbar from "./WallToolbar";
 import SmartGuides from "./SmartGuides";
-import { alignFaces, alignOffset, alignPoint, outlineEdges, type AlignGuide } from "@/lib/alignment";
+import { alignFaces, alignOffset, alignPoint, flushAnchors, outlineEdges, type AlignGuide } from "@/lib/alignment";
 import { isStair } from "@/lib/stairs";
 import ZoomControls from "./ZoomControls";
 import { BulbIcon } from "../ui/Icons";
@@ -800,16 +800,22 @@ export default function PlanCanvas() {
   // from the floor below), as a stair well's walls are; of showers and alcove tubs, framed in on
   // three sides; and of vanities and sinks, often set in a niche. A wall dragged beside one sets
   // its face flush with it.
-  const flushEdges = useMemo(
+  const flushOutlines = useMemo(
     () =>
-      outlineEdges(
-        [
-          ...activeFloor.fixtures.filter((f) => isStair(f.kind) || FLUSH_KINDS.has(f.kind)),
-          ...(floorBelow?.fixtures ?? []).filter((f) => isStair(f.kind)),
-        ].map(fixtureOutline)
-      ),
+      [
+        ...activeFloor.fixtures.filter((f) => isStair(f.kind) || FLUSH_KINDS.has(f.kind)),
+        ...(floorBelow?.fixtures ?? []).filter((f) => isStair(f.kind)),
+      ].map(fixtureOutline),
     [activeFloor.fixtures, floorBelow]
   );
+  const flushEdges = useMemo(() => outlineEdges(flushOutlines), [flushOutlines]);
+  // Drawing a wall: where its centerline goes to sit flush beside them. It's inside the house, so
+  // a framed one is a partition.
+  const drawThickness =
+    wallPreset.build === "framed" || wallPreset.build === "column"
+      ? WALL_TYPES.interior.thickness
+      : presetWallThicknessIn(wallPreset, wallPreset.build) / 12;
+  const wallAnchors = useMemo(() => flushAnchors(flushOutlines, drawThickness), [flushOutlines, drawThickness]);
 
   /**
    * Where a whole wall dragged by `delta` settles: either end lined up with another corner, or,
@@ -1636,6 +1642,7 @@ export default function PlanCanvas() {
       gridEnabled: showGrid,
       gridSize,
       orthogonal,
+      anchors: wallAnchors,
     });
   }
 
@@ -3308,7 +3315,8 @@ export default function PlanCanvas() {
               selectedWallId={visibleSelectedWallId}
               selectedWallIds={highlighted.walls}
             />
-            {/* Columns and stairs are part of the building: drawn with the walls. */}
+            {/* Columns and stairs are part of the building: drawn with the walls (a stair up to its
+                break line; what's overhead past it comes last, over all on the floor). */}
             <FixtureDrawings
               floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => fixtureLayer(f.kind) === "walls") }}
               zoom={zoom}
@@ -3316,6 +3324,7 @@ export default function PlanCanvas() {
               font={font}
               selectedIds={fixtureIds}
               below={floorBelow}
+              part="body"
             />
             {floorBelow && <StairsFromBelow below={floorBelow} zoom={zoom} pan={pan} font={font} part="label" />}
             {/* Hearths (they're floor); furniture on the floor; base cabinets, the fixtures set
@@ -3363,6 +3372,16 @@ export default function PlanCanvas() {
                 <CounterDrawings floor={activeFloor} kind="upper" zoom={zoom} pan={pan} selectedIds={counterIds} />
               </>
             )}
+            {/* Stairs overhead, past their break lines: dashed over whatever's on the floor under them. */}
+            <FixtureDrawings
+              floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => isStair(f.kind)) }}
+              zoom={zoom}
+              pan={pan}
+              font={font}
+              selectedIds={fixtureIds}
+              below={floorBelow}
+              part="overhead"
+            />
             {/* Sunlight falls across the floor and whatever stands on it. */}
             {sunOn && (
               <>

@@ -23,12 +23,17 @@ type AlignOptions = {
    * only positions along it are considered.
    */
   ray?: { origin: Point; through: Point };
+  /** More points to line up with, besides the corners (see flushAnchors). */
+  extra?: Point[];
 };
 
-function candidates(floor: Floor, exclude?: Set<string>): Point[] {
-  return Object.values(floor.nodes)
-    .filter((n) => !exclude?.has(n.id))
-    .map((n) => n.point);
+function candidates(floor: Floor, exclude?: Set<string>, extra: Point[] = []): Point[] {
+  return [
+    ...Object.values(floor.nodes)
+      .filter((n) => !exclude?.has(n.id))
+      .map((n) => n.point),
+    ...extra,
+  ];
 }
 
 /** Guides for every corner already lined up with `point` (nearest one per axis). */
@@ -55,7 +60,7 @@ function guidesAt(point: Point, others: Point[]): AlignGuide[] {
  * it to where it crosses a corner's vertical or horizontal line.
  */
 export function alignPoint(point: Point, floor: Floor, opts: AlignOptions): Aligned {
-  const others = candidates(floor, opts.exclude);
+  const others = candidates(floor, opts.exclude, opts.extra);
   if (others.length === 0) return { point, guides: [] };
   const { tolerance, ray } = opts;
 
@@ -130,6 +135,42 @@ export function alignOffset(
  * (axis "x", running from y = `from` to `to`) or y = `at` (axis "y", from x = `from` to `to`).
  */
 export type FlushEdge = { axis: "x" | "y"; at: number; from: number; to: number };
+
+/**
+ * Where a wall `thickness` thick would have its centerline to sit flush against the outside of
+ * each square edge of these outlines (a stair's sides): the edge's two ends, moved out by half
+ * the thickness. Lined up with like corners while drawing, a wall started beside a stair lands
+ * with its face on the stair's side, and ends square with the stair's end.
+ */
+export function flushAnchors(outlines: Point[][], thickness: number): Point[] {
+  const anchors: Point[] = [];
+  for (const poly of outlines) {
+    poly.forEach((a, i) => {
+      const b = poly[(i + 1) % poly.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      const square = Math.abs(a.x - b.x) < 1e-6 || Math.abs(a.y - b.y) < 1e-6;
+      if (!square || len < 1e-6) return;
+      // Out: away from the outline's inside.
+      let n = { x: -(b.y - a.y) / len, y: (b.x - a.x) / len };
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (inside({ x: mid.x + n.x * 0.01, y: mid.y + n.y * 0.01 }, poly)) n = { x: -n.x, y: -n.y };
+      const off = thickness / 2;
+      anchors.push({ x: a.x + n.x * off, y: a.y + n.y * off }, { x: b.x + n.x * off, y: b.y + n.y * off });
+    });
+  }
+  return anchors;
+}
+
+/** Even-odd point in polygon (geometry.ts has one too, but imports this module). */
+function inside(p: Point, poly: Point[]): boolean {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i];
+    const b = poly[j];
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) hit = !hit;
+  }
+  return hit;
+}
 
 /** The square edges of each outline given (a stair's sides, its landing's), as flush edges. */
 export function outlineEdges(outlines: Point[][]): FlushEdge[] {

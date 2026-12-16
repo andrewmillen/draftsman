@@ -917,13 +917,26 @@ export function pointInFixture(f: Fixture, p: Point, pad = 0): boolean {
   const { u, v } = toFixtureLocal(f, p);
   if (Math.abs(u) > f.width / 2 + pad || Math.abs(v) > f.depth / 2 + pad) return false;
   if (!isStair(f.kind)) return true;
-  // Not in the crook of an L stair: that's floor.
-  const lu = f.mirrored ? -u : u;
-  return stairPlan(f).pieces.some((piece) => {
-    const us = piece.map(([x]) => x);
-    const vs = piece.map(([, y]) => y);
-    return lu >= Math.min(...us) - pad && lu <= Math.max(...us) + pad && v >= Math.min(...vs) - pad && v <= Math.max(...vs) + pad;
-  });
+  // Only its treads below the plan's cut: past the break line the flight is overhead, and there's
+  // floor under it (and the crook of an L stair is floor too).
+  return inLocalPolygon(f.mirrored ? -u : u, v, stairPlan(f).below, pad);
+}
+
+/** Whether (u, v) is inside a polygon, or within `pad` of its edges. */
+function inLocalPolygon(u: number, v: number, poly: [number, number][], pad: number): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ui, vi] = poly[i];
+    const [uj, vj] = poly[j];
+    if (vi > v !== vj > v && u < ((uj - ui) * (v - vi)) / (vj - vi) + ui) inside = !inside;
+    if (pad > 0) {
+      const du = uj - ui;
+      const dv = vj - vi;
+      const t = Math.max(0, Math.min(1, ((u - ui) * du + (v - vi) * dv) / (du * du + dv * dv || 1)));
+      if (Math.hypot(u - ui - du * t, v - vi - dv * t) <= pad) return true;
+    }
+  }
+  return inside;
 }
 
 /** The topmost fixture under a point. */
@@ -935,10 +948,12 @@ export function fixtureAt(floor: Floor, p: Point, pad = 0): Fixture | null {
   return null;
 }
 
-/** Fixtures bottom to top, as drawn and clicked: islands first, so a sink set into one sits on it. */
+/** Fixtures bottom to top, as drawn and clicked: stairs, then islands, then the rest. */
 export function fixtureStack(fixtures: Fixture[]): Fixture[] {
-  if (!fixtures.some((f) => f.kind === "island")) return fixtures;
-  return [...fixtures.filter((f) => f.kind === "island"), ...fixtures.filter((f) => f.kind !== "island")];
+  // Stairs first, then islands: what's under a flight, or set into an island, comes over it.
+  const rank = (f: Fixture) => (isStair(f.kind) ? 0 : f.kind === "island" ? 1 : 2);
+  if (!fixtures.some((f) => rank(f) < 2)) return fixtures;
+  return [...fixtures].sort((a, b) => rank(a) - rank(b));
 }
 
 /** Whether `f` is set into `island`: a sink, range or dishwasher with its middle on the island's top. */

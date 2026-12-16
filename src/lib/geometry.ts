@@ -72,6 +72,7 @@ export type SnapTarget = {
  *    meets it exactly,
  * 3. the angle-snapped, grid-snapped free point, lined up with other corners where one is near
  *    (smart guides; see alignment.ts).
+ * Corners and junctions also line up with `anchors`: where a wall sits flush beside a stair.
  */
 export function resolveSnap(
   raw: Point,
@@ -83,6 +84,8 @@ export function resolveSnap(
     gridSize: number;
     /** Shift held: lock the segment to horizontal or vertical. */
     orthogonal?: boolean;
+    /** Points to line up with besides corners: where a wall sits flush beside a stair (see flushAnchors). */
+    anchors?: Point[];
   }
 ): SnapTarget {
   const { origin, tolerance, gridEnabled, gridSize } = opts;
@@ -92,7 +95,10 @@ export function resolveSnap(
   if (node) return { point: node.point, nodeId: node.id, wallId: null };
 
   const angled = origin ? snapAngle(origin.point, raw) : raw;
-  const snapped = gridEnabled ? snapToGrid(angled, gridSize) : angled;
+  // The grid sets how long a wall is, never its angle: from a corner off the grid (one set flush
+  // beside a stair, say), a grid point off the snapped line would leave the wall a hair askew.
+  const gridded = gridEnabled ? snapToGrid(angled, gridSize) : angled;
+  const snapped = origin && gridEnabled ? onRay(origin.point, angled, gridded) : gridded;
 
   let best: { point: Point; wallId: string; dist: number } | null = null;
   for (const wall of floor.walls) {
@@ -124,11 +130,16 @@ export function resolveSnap(
       }
     }
     if (inOpening(projectOntoSegment(point, start, end))) continue;
+    // Starting a wall off this one, beside a stair: slide along to where it'll sit flush.
+    if (!origin) {
+      const flush = slideToAnchor(point, start, end, opts.anchors, tolerance);
+      if (flush && !inOpening(projectOntoSegment(flush, start, end))) point = flush;
+    }
     best = { point, wallId: wall.id, dist };
   }
   const exclude = origin?.nodeId ? new Set([origin.nodeId]) : undefined;
   if (best) {
-    const { guides } = alignPoint(best.point, floor, { tolerance: 0, exclude });
+    const { guides } = alignPoint(best.point, floor, { tolerance: 0, exclude, extra: opts.anchors });
     return { point: best.point, nodeId: null, wallId: best.wallId, guides };
   }
 
@@ -136,8 +147,36 @@ export function resolveSnap(
     tolerance,
     exclude,
     ray: origin ? { origin: origin.point, through: angled } : undefined,
+    extra: opts.anchors,
   });
   return { point: aligned.point, nodeId: null, wallId: null, guides: aligned.guides };
+}
+
+/** `p` moved square onto the line from `origin` through `through`. */
+function onRay(origin: Point, through: Point, p: Point): Point {
+  const d = { x: through.x - origin.x, y: through.y - origin.y };
+  const len2 = d.x * d.x + d.y * d.y;
+  if (len2 < 1e-12) return p;
+  const t = ((p.x - origin.x) * d.x + (p.y - origin.y) * d.y) / len2;
+  return { x: origin.x + d.x * t, y: origin.y + d.y * t };
+}
+
+/**
+ * The point on the wall from `start` to `end` square across from the anchor nearest `point`
+ * (within `tolerance`), lying within the wall: where a wall meeting it would sit flush with a stair.
+ */
+function slideToAnchor(point: Point, start: Point, end: Point, anchors: Point[] | undefined, tolerance: number): Point | null {
+  if (!anchors?.length) return null;
+  const len = distance(start, end);
+  let best: { p: Point; d: number } | null = null;
+  for (const a of anchors) {
+    const along = projectOntoSegment(a, start, end);
+    if (along <= tolerance || along >= len - tolerance) continue;
+    const p = pointAlongSegment(start, end, along);
+    const d = distance(p, point);
+    if (d < tolerance && (!best || d < best.d)) best = { p, d };
+  }
+  return best?.p ?? null;
 }
 
 /**
@@ -159,7 +198,7 @@ function resolveOrthogonalSnap(
   raw: Point,
   floor: Floor,
   origin: SnapTarget,
-  opts: { tolerance: number; gridEnabled: boolean; gridSize: number }
+  opts: { tolerance: number; gridEnabled: boolean; gridSize: number; anchors?: Point[] }
 ): SnapTarget {
   const { tolerance } = opts;
   const locked = constrainToAxis(origin.point, raw, opts.gridEnabled ? opts.gridSize : undefined);
@@ -198,11 +237,11 @@ function resolveOrthogonalSnap(
   }
   const exclude = origin.nodeId ? new Set([origin.nodeId]) : undefined;
   if (best) {
-    const { guides } = alignPoint(best.point, floor, { tolerance: 0, exclude });
+    const { guides } = alignPoint(best.point, floor, { tolerance: 0, exclude, extra: opts.anchors });
     return { point: best.point, nodeId: null, wallId: best.wallId, guides };
   }
 
-  const aligned = alignPoint(locked, floor, { tolerance, exclude, ray: { origin: origin.point, through: axisPoint } });
+  const aligned = alignPoint(locked, floor, { tolerance, exclude, ray: { origin: origin.point, through: axisPoint }, extra: opts.anchors });
   return { point: aligned.point, nodeId: null, wallId: null, guides: aligned.guides };
 }
 
