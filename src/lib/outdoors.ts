@@ -1,5 +1,5 @@
 import type { Floor, Outdoor, OutdoorKind, OutdoorMaterial, Point } from "./types";
-import { distance, pointInPolygon, polygonArea } from "./geometry";
+import { constrainToAngle, distance, lockedDirection, onLine, pointInPolygon, polygonArea } from "./geometry";
 import { computeWallOutlines } from "./wallOutlines";
 import { isRoomLine } from "./wallTypes";
 
@@ -237,10 +237,13 @@ export function snapOutdoorPoint(
     /** Leave this one's corners out (it's being edited). */
     excludeId?: string;
     free?: boolean;
+    /** Shift held: keep it on a line from this point (the one before) at a multiple of 45°. */
+    lockFrom?: Point | null;
   }
 ): OutdoorSnap {
-  if (opts.free) return { point: raw, closes: false, guides: [] };
   const tol = opts.tolerance;
+  const lockFrom = opts.lockFrom;
+  if (opts.free) return { point: lockFrom ? constrainToAngle(lockFrom, raw) : raw, closes: false, guides: [] };
   const faces = wallFaces(floor);
   const corners: Point[] = [
     ...faces.flatMap(([a, b]) => [a, b]),
@@ -249,6 +252,8 @@ export function snapOutdoorPoint(
       .flatMap((o) => (isSurface(o.kind) ? o.points : outdoorPolygons(o).flat())),
   ];
   const anchors = opts.anchors ?? [];
+
+  if (lockFrom) return snapOnLine(raw, lockFrom, corners, opts.first ?? null, tol, opts.grid);
 
   if (opts.first && distance(raw, opts.first) <= tol) return { point: opts.first, closes: true, guides: [] };
   const corner = nearestWithin(raw, [...corners, ...anchors], tol);
@@ -284,6 +289,32 @@ export function snapOutdoorPoint(
   };
   const guides = [lineX, lineY].filter((l): l is AxisLine => !!l).map((l) => ({ from: l.source, to: point }));
   return { point, closes: false, guides };
+}
+
+/**
+ * With Shift: on the line from `from` at the nearest multiple of 45°, catching only what lies
+ * on it (the first corner, to close; a corner of the house or another shape), else lined up
+ * along it with a corner nearby, else stepped along it on the grid.
+ */
+function snapOnLine(raw: Point, from: Point, corners: Point[], first: Point | null, tol: number, grid: number | null): OutdoorSnap {
+  const dir = lockedDirection(from, raw);
+  const locked = constrainToAngle(from, raw, grid ?? 1 / 12);
+  const on = (p: Point) => onLine(p, from, dir) && (p.x - from.x) * dir.x + (p.y - from.y) * dir.y > 1e-6;
+  if (first && on(first) && distance(locked, first) <= tol) return { point: first, closes: true, guides: [] };
+  const corner = nearestWithin(locked, corners.filter(on), tol);
+  if (corner) return { point: corner, closes: false, guides: [] };
+  // Where the line crosses a corner's x or y, if one's close: lined up with it.
+  let best: { point: Point; source: Point; d: number } | null = null;
+  for (const c of corners) {
+    for (const t of [dir.x !== 0 ? (c.x - from.x) / dir.x : NaN, dir.y !== 0 ? (c.y - from.y) / dir.y : NaN]) {
+      if (!(t > 1e-6)) continue;
+      const p = { x: from.x + dir.x * t, y: from.y + dir.y * t };
+      const d = distance(p, locked);
+      if (d <= tol && (!best || d < best.d)) best = { point: p, source: c, d };
+    }
+  }
+  if (best) return { point: best.point, closes: false, guides: [{ from: best.source, to: best.point }] };
+  return { point: locked, closes: false, guides: [] };
 }
 
 type AxisLine = { value: number; source: Point };

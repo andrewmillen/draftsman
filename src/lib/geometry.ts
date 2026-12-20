@@ -82,7 +82,7 @@ export function resolveSnap(
     tolerance: number;
     gridEnabled: boolean;
     gridSize: number;
-    /** Shift held: lock the segment to horizontal or vertical. */
+    /** Shift held: lock the segment to a multiple of 45° (square, or on the diagonal). */
     orthogonal?: boolean;
     /** Points to line up with besides corners: where a wall sits flush beside a stair (see flushAnchors). */
     anchors?: Point[];
@@ -190,9 +190,39 @@ export function constrainToAxis(origin: Point, raw: Point, gridSize?: number): P
     : { x: origin.x, y: snap(raw.y) };
 }
 
+/** The direction (a unit vector) from `origin` toward `raw`, turned to the nearest 45°. */
+export function lockedDirection(origin: Point, raw: Point): Point {
+  const step = Math.PI / 4;
+  const angle = Math.round(Math.atan2(raw.y - origin.y, raw.x - origin.x) / step) * step;
+  const d = { x: Math.cos(angle), y: Math.sin(angle) };
+  // Exactly on the axes, not a hair off them.
+  return { x: Math.abs(d.x) < 1e-9 ? 0 : Math.round(d.x * 1e12) / 1e12, y: Math.abs(d.y) < 1e-9 ? 0 : Math.round(d.y * 1e12) / 1e12 };
+}
+
 /**
- * Snapping with the segment locked to 0deg/90deg. Corners and wall junctions still snap, but
- * only where they lie on the locked line, so holding Shift always yields a square wall.
+ * Locks `raw` to the nearest line through `origin` at a multiple of 45°: square (as
+ * constrainToAxis) or on the diagonal. Along a diagonal the grid rounds how far it runs across
+ * and down alike, so from a corner on the grid it ends on the grid.
+ */
+export function constrainToAngle(origin: Point, raw: Point, gridSize?: number): Point {
+  const dir = lockedDirection(origin, raw);
+  if (dir.x === 0 || dir.y === 0) return constrainToAxis(origin, raw, gridSize);
+  const snap = (v: number) => (gridSize ? Math.round(v / gridSize) * gridSize : v);
+  // How far across (and so down) it runs: the projection onto the diagonal, over √2.
+  const along = (raw.x - origin.x) * dir.x + (raw.y - origin.y) * dir.y;
+  const leg = Math.max(0, snap(along * Math.SQRT1_2));
+  return { x: origin.x + Math.sign(dir.x) * leg, y: origin.y + Math.sign(dir.y) * leg };
+}
+
+/** Whether `p` lies on the line through `origin` running along `dir`. */
+export function onLine(p: Point, origin: Point, dir: Point): boolean {
+  return Math.abs((p.x - origin.x) * dir.y - (p.y - origin.y) * dir.x) < 1e-6;
+}
+
+/**
+ * Snapping with the segment locked to a multiple of 45° (square, or on the diagonal). Corners
+ * and wall junctions still snap, but only where they lie on the locked line, so holding Shift
+ * always yields a wall at one of those angles.
  */
 function resolveOrthogonalSnap(
   raw: Point,
@@ -201,10 +231,9 @@ function resolveOrthogonalSnap(
   opts: { tolerance: number; gridEnabled: boolean; gridSize: number; anchors?: Point[] }
 ): SnapTarget {
   const { tolerance } = opts;
-  const locked = constrainToAxis(origin.point, raw, opts.gridEnabled ? opts.gridSize : undefined);
-  const horizontal = Math.abs(raw.x - origin.point.x) >= Math.abs(raw.y - origin.point.y);
-  const onAxis = (p: Point) =>
-    horizontal ? Math.abs(p.y - origin.point.y) < 1e-6 : Math.abs(p.x - origin.point.x) < 1e-6;
+  const locked = constrainToAngle(origin.point, raw, opts.gridEnabled ? opts.gridSize : undefined);
+  const dir = lockedDirection(origin.point, raw);
+  const onAxis = (p: Point) => onLine(p, origin.point, dir);
 
   for (const node of Object.values(floor.nodes)) {
     if (node.id === origin.nodeId) continue;
@@ -213,7 +242,7 @@ function resolveOrthogonalSnap(
     }
   }
 
-  const axisPoint = horizontal ? { x: origin.point.x + 1, y: origin.point.y } : { x: origin.point.x, y: origin.point.y + 1 };
+  const axisPoint = { x: origin.point.x + dir.x, y: origin.point.y + dir.y };
   let best: { point: Point; wallId: string; dist: number } | null = null;
   for (const wall of floor.walls) {
     if (origin.nodeId && (wall.startNodeId === origin.nodeId || wall.endNodeId === origin.nodeId)) continue;

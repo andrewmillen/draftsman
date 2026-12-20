@@ -11,7 +11,10 @@ import { roomLineJoints, seriesJoints, wallInSeries, type ExtrudeIds } from "@/l
 import { PIXELS_PER_FOOT, formatFeetInches, screenToWorld, worldToScreen } from "@/lib/units";
 import { snapOff } from "@/lib/keys";
 import {
+  constrainToAngle,
   constrainToAxis,
+  lockedDirection,
+  onLine,
   distance,
   resolveSnap,
   snapToGrid,
@@ -326,7 +329,7 @@ function contextualHint({
       if (wallTool.column)
         return `Click to add a ${wallTool.name} · Snaps to corners and into walls, ⌘ for free · Tab for the size, W for the next`;
       return drafting
-        ? `Click to place the next corner · Hold Shift for 90° · Esc to stop · W for ${wallTool.next}`
+        ? `Click to place the next corner · Shift locks to 45° steps · Esc to stop · W for ${wallTool.next}`
         : `Click to start a ${wallTool.name} · Snaps to corners, along walls, and 15° angles · ${
             wallTool.sized ? "Tab for the thickness, " : ""
           }W for ${wallTool.next}`;
@@ -701,7 +704,7 @@ export default function PlanCanvas() {
     });
   }
 
-  /** Where a dragged corner lands: Shift keeps its wall square to the corner at the other end. */
+  /** Where a dragged corner lands: Shift keeps its wall at a multiple of 45° from the corner at the other end. */
   // Smart guides for the corner or wall being dragged.
   const [dragGuides, setDragGuides] = useState<AlignGuide[]>([]);
   const snapTolerance = SNAP_TOLERANCE_PX / (PIXELS_PER_FOOT * zoom);
@@ -729,11 +732,10 @@ export default function PlanCanvas() {
   const joinRef = useRef<{ nodeId: string; target: JoinTarget | null } | null>(null);
 
   /** A corner or wall the dragged corner `nodeId` is close enough to join, if any. */
-  function findJoinTarget(point: Point, nodeId: string, axis: { origin: Point; horizontal: boolean } | null): JoinTarget | null {
+  function findJoinTarget(point: Point, nodeId: string, axis: { origin: Point; dir: Point } | null): JoinTarget | null {
     const attached = activeFloor.walls.filter((w) => w.startNodeId === nodeId || w.endNodeId === nodeId);
     const neighbors = new Set(attached.flatMap((w) => [w.startNodeId, w.endNodeId]));
-    const onAxis = (p: Point) =>
-      !axis || (axis.horizontal ? Math.abs(p.y - axis.origin.y) < 1e-6 : Math.abs(p.x - axis.origin.x) < 1e-6);
+    const onAxis = (p: Point) => !axis || onLine(p, axis.origin, axis.dir);
 
     let bestNode: { nodeId: string; point: Point; d: number } | null = null;
     for (const node of Object.values(activeFloor.nodes)) {
@@ -742,7 +744,7 @@ export default function PlanCanvas() {
       if (d < snapTolerance && (!bestNode || d < bestNode.d)) bestNode = { nodeId: node.id, point: node.point, d };
     }
     if (bestNode) return { nodeId: bestNode.nodeId, point: bestNode.point };
-    if (axis) return null; // with Shift, only corners that are square to the wall
+    if (axis) return null; // with Shift, only corners on the locked line (square, or at 45°)
 
     let bestWall: { wallId: string; point: Point; d: number } | null = null;
     for (const wall of activeFloor.walls) {
@@ -776,16 +778,12 @@ export default function PlanCanvas() {
       joinRef.current = { nodeId, target: null };
       setJoinTarget(null);
       setDragGuides([]);
-      return shift ? constrainToAxis(otherEnd, point) : point;
+      return shift ? constrainToAngle(otherEnd, point) : point;
     }
     const grid = showGrid ? gridSize : undefined;
     const exclude = new Set([nodeId]);
-    const locked = shift ? constrainToAxis(otherEnd, point, grid) : null;
-    const target = findJoinTarget(
-      locked ?? point,
-      nodeId,
-      locked ? { origin: otherEnd, horizontal: Math.abs(locked.y - otherEnd.y) < 1e-9 } : null
-    );
+    const locked = shift ? constrainToAngle(otherEnd, point, grid) : null;
+    const target = findJoinTarget(locked ?? point, nodeId, locked ? { origin: otherEnd, dir: lockedDirection(otherEnd, point) } : null);
     joinRef.current = { nodeId, target };
     setJoinTarget(target);
     if (target) {
@@ -793,10 +791,10 @@ export default function PlanCanvas() {
       return target.point;
     }
     const aligned = shift
-      ? alignPoint(constrainToAxis(otherEnd, point, grid), activeFloor, {
+      ? alignPoint(constrainToAngle(otherEnd, point, grid), activeFloor, {
           tolerance: snapTolerance,
           exclude,
-          ray: { origin: otherEnd, through: constrainToAxis(otherEnd, point) },
+          ray: { origin: otherEnd, through: constrainToAngle(otherEnd, point) },
         })
       : alignPoint(grid ? snapToGrid(point, grid) : point, activeFloor, { tolerance: snapTolerance, exclude });
     setDragGuides(aligned.guides);
@@ -1449,7 +1447,7 @@ export default function PlanCanvas() {
   }
 
   /** Where a click for the patio or path being drawn lands (see snapOutdoorPoint). */
-  function outdoorSnapAt(pointer: Point, free: boolean, draft: Point[] | null): OutdoorSnap {
+  function outdoorSnapAt(pointer: Point, free: boolean, draft: Point[] | null, shift = false): OutdoorSnap {
     const last = draft?.[draft.length - 1];
     const closable = outdoorKindNow !== null && isSurface(outdoorKindNow) && draft !== null && draft.length >= 3;
     return snapOutdoorPoint(activeFloor, screenToWorld(pointer, zoom, pan), {
@@ -1458,6 +1456,7 @@ export default function PlanCanvas() {
       anchors: last ? [last] : [],
       first: closable ? draft[0] : null,
       free,
+      lockFrom: shift ? last : null,
     });
   }
 
@@ -1659,8 +1658,9 @@ export default function PlanCanvas() {
   const resnapRef = useRef<(shift: boolean) => void>(() => {});
   useEffect(() => {
     resnapRef.current = (shift) => {
-      if (tool !== "wall" || !lastPointerRef.current) return;
-      setHoverTarget(snapAt(lastPointerRef.current, chainStart, shift));
+      if (!lastPointerRef.current) return;
+      if (tool === "wall") setHoverTarget(snapAt(lastPointerRef.current, chainStart, shift));
+      else if (drawingOutdoor && outdoorDraft) setOutdoorCursor(outdoorSnapAt(lastPointerRef.current, false, outdoorDraft, shift));
     };
   });
   useEffect(() => {
@@ -2472,7 +2472,7 @@ export default function PlanCanvas() {
     }
 
     lastPointerRef.current = pointer;
-    if (drawingOutdoor) setOutdoorCursor(outdoorSnapAt(pointer, snapOff(e.evt), outdoorDraft));
+    if (drawingOutdoor) setOutdoorCursor(outdoorSnapAt(pointer, snapOff(e.evt), outdoorDraft, e.evt.shiftKey));
     if (drawingTool && !canEditWalls) return;
     if (tool === "wall" && !columnMode) setHoverTarget(snapAt(pointer, chainStart, e.evt.shiftKey));
     if (tool === "door" || tool === "window" || tool === "counter" || placingCategory || tool === "wall") {
@@ -2629,7 +2629,7 @@ export default function PlanCanvas() {
         // Each click puts down a corner (a point, on a path). Back on the first corner, or on
         // the last point again (a double-click), finishes it.
         if (drawingOutdoor) {
-          const snap = outdoorSnapAt(pointer, snapOff(e.evt), outdoorDraft);
+          const snap = outdoorSnapAt(pointer, snapOff(e.evt), outdoorDraft, e.evt.shiftKey);
           if (!outdoorDraft) {
             selectOutdoor(null);
             setOutdoorDraft([snap.point]);
