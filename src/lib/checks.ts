@@ -28,7 +28,7 @@ import {
   stoneBehind,
 } from "./fixtures";
 import { LANDING_FT, isStair } from "./stairs";
-import { counterOutline, counterPieces } from "./counters";
+import { counterOutline, counterPieces, standsOnFloor } from "./counters";
 import { wallEnds } from "./wallAxis";
 import { isRoomLine } from "./wallTypes";
 
@@ -721,7 +721,16 @@ function polygonGap(a: Point[], b: Point[]): number {
   return best;
 }
 
-const counterNoun = (c: Counter) => (c.kind === "base" ? "counter" : "upper cabinets");
+const RUN_NOUNS: Record<Counter["kind"], string> = {
+  base: "counter",
+  upper: "upper cabinets",
+  rod: "closet rod",
+  shelves: "shelves",
+  tall: "built-in cabinets",
+};
+const counterNoun = (c: Counter) => RUN_NOUNS[c.kind];
+/** "runs" or "run": a counter runs, shelves run. */
+const runVerb = (c: Counter) => (c.kind === "base" || c.kind === "rod" ? "runs" : "run");
 
 /** A polygon drawn in a little toward its middle. */
 function shrunk(pts: Point[], by = 0.96): Point[] {
@@ -953,6 +962,8 @@ function fixtureChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
 function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   const issues: Issue[] = [];
   const base = floor.counters.filter((c) => c.kind === "base");
+  // What takes up floor: counters, closet shelves, full-height cabinets.
+  const standing = floor.counters.filter((c) => standsOnFloor(c.kind));
 
   // A run drawn across a doorway, or uppers hung across a window.
   const acrossDoors = new Set<string>();
@@ -969,17 +980,20 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
       { x: a.x - g.normal.x * reach, y: a.y - g.normal.y * reach },
     ];
     for (const c of floor.counters) {
-      if (!isDoor && c.kind === "base") continue; // a counter under a window is fine
+      // Under a window, a counter's fine, and so is a rod (clothes hang below it or either side).
+      if (!isDoor && (c.kind === "base" || c.kind === "rod")) continue;
       if (!counterPieces(c).some((piece) => convexOverlap(piece, strip))) continue;
       const noun = counterNoun(c);
       if (isDoor) acrossDoors.add(`${c.id}:${g.opening.id}`);
       issues.push({
         id: issueId("counter-opening", [c.id, g.opening.id]),
         severity: isDoor ? "error" : "warning",
-        title: isDoor ? `The ${noun} ${c.kind === "base" ? "runs" : "run"} across a door` : "Upper cabinets cover a window",
+        title: isDoor ? `The ${noun} ${runVerb(c)} across a door` : `${capital(noun)} cover a window`,
         detail: isDoor
           ? `It's drawn across the ${kindName(g.opening)}, so nobody can get through. Stop the run at the door's edge.`
-          : "Wall cabinets hang where the window is. Stop them either side of it, or leave the uppers off this wall.",
+          : c.kind === "upper"
+            ? "Wall cabinets hang where the window is. Stop them either side of it, or leave the uppers off this wall."
+            : "They stand in front of the window. Stop them either side of it, or put them on another wall.",
         targets: { counters: [c.id], openings: [g.opening.id] },
         area: [...strip, ...counterOutline(c)],
       });
@@ -994,7 +1008,7 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     if (sectors.length === 0) continue;
     if (floor.fixtures.some((f) => sectors.some((s) => overFixture(s, f)))) continue;
     const blocks = (secs: Point[][]) =>
-      base.filter((c) => counterPieces(c).some((piece) => secs.some((s) => convexOverlap(s, piece))));
+      standing.filter((c) => counterPieces(c).some((piece) => secs.some((s) => convexOverlap(s, piece))));
     const hit = blocks(sectors);
     if (hit.length === 0 || hit.some((c) => acrossDoors.has(`${c.id}:${g.opening.id}`))) continue;
     const fix: IssueFix | undefined =
@@ -1006,7 +1020,7 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     issues.push({
       id: issueId("swing-counter", [g.opening.id, ...hit.map((c) => c.id)]),
       severity: "error",
-      title: `${capital(kindName(g.opening))} swings into the counter`,
+      title: `${capital(kindName(g.opening))} swings into the ${counterNoun(hit[0])}`,
       detail: "It can't open all the way. Rehinge it, swing it the other way, or shorten the run.",
       targets: { openings: [g.opening.id], counters: hit.map((c) => c.id) },
       area: [...sectors.flat(), ...hit.flatMap((c) => counterOutline(c))],
@@ -1017,14 +1031,13 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
   // Anything that stands on the floor, drawn into a counter (a sink or range sets into one; a
   // fridge or a tub doesn't).
   for (const f of floor.fixtures) {
-    if (fixtureType(f.kind).inCounter) continue;
     const cores = fixtureCores(f);
-    const hit = base.filter((c) => counterPieces(c).some((piece) => cores.some((core) => convexOverlap(piece, core))));
+    const hit = (fixtureType(f.kind).inCounter ? standing.filter((c) => c.kind !== "base") : standing).filter((c) => counterPieces(c).some((piece) => cores.some((core) => convexOverlap(piece, core))));
     if (hit.length === 0) continue;
     issues.push({
       id: issueId("fixture-counter", [f.id, ...hit.map((c) => c.id)]),
       severity: "error",
-      title: `The ${fixtureNoun(f)} runs into the counter`,
+      title: `The ${fixtureNoun(f)} runs into the ${counterNoun(hit[0])}`,
       detail: "They're drawn on top of each other. Move it clear, or shorten the run to make room for it.",
       targets: { fixtures: [f.id], counters: hit.map((c) => c.id) },
       area: [...fixtureCorners(f), ...hit.flatMap((c) => counterOutline(c))],
@@ -1037,7 +1050,7 @@ function kitchenChecks(floor: Floor, geos: OpeningGeo[]): Issue[] {
     if (island.kind !== "island") continue;
     const obstacles: { edges: [Point, Point][]; label: string }[] = [
       ...walls.map((poly) => ({ edges: ringEdges(poly), label: "wall" })),
-      ...base.flatMap((c) => counterPieces(c).map((piece) => ({ edges: ringEdges(piece), label: "counter" }))),
+      ...standing.flatMap((c) => counterPieces(c).map((piece) => ({ edges: ringEdges(piece), label: counterNoun(c) }))),
       ...floor.fixtures
         .filter((f) => f.id !== island.id && !setInto(f, island))
         .map((f) => ({ edges: ringEdges(fixtureCorners(f)), label: fixtureNoun(f) })),

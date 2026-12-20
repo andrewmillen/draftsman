@@ -134,7 +134,14 @@ export function alignOffset(
  * A straight edge a wall can be set flush against, such as a side of a stair: the line x = `at`
  * (axis "x", running from y = `from` to `to`) or y = `at` (axis "y", from x = `from` to `to`).
  */
-export type FlushEdge = { axis: "x" | "y"; at: number; from: number; to: number };
+export type FlushEdge = {
+  axis: "x" | "y";
+  at: number;
+  from: number;
+  to: number;
+  /** Which way is out of the outline it's a side of: toward greater `axis`, or less. */
+  out: 1 | -1;
+};
 
 /**
  * Where a wall `thickness` thick would have its centerline to sit flush against the outside of
@@ -178,8 +185,14 @@ export function outlineEdges(outlines: Point[][]): FlushEdge[] {
   for (const poly of outlines) {
     poly.forEach((a, i) => {
       const b = poly[(i + 1) % poly.length];
-      if (Math.abs(a.x - b.x) < 1e-6) edges.push({ axis: "x", at: a.x, from: Math.min(a.y, b.y), to: Math.max(a.y, b.y) });
-      else if (Math.abs(a.y - b.y) < 1e-6) edges.push({ axis: "y", at: a.y, from: Math.min(a.x, b.x), to: Math.max(a.x, b.x) });
+      const upright = Math.abs(a.x - b.x) < 1e-6;
+      if (!upright && Math.abs(a.y - b.y) >= 1e-6) return;
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 1e-6) return;
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const beyond = upright ? { x: mid.x + 0.01, y: mid.y } : { x: mid.x, y: mid.y + 0.01 };
+      const out = inside(beyond, poly) ? -1 : 1;
+      if (upright) edges.push({ axis: "x", at: a.x, from: Math.min(a.y, b.y), to: Math.max(a.y, b.y), out });
+      else edges.push({ axis: "y", at: a.y, from: Math.min(a.x, b.x), to: Math.max(a.x, b.x), out });
     });
   }
   return edges;
@@ -232,4 +245,49 @@ export function alignFaces(
   const fromAlong = near(along) === along ? (Math.abs(edge.from - along) < Math.abs(edge.to - along) ? edge.to : edge.from) : near(along);
   const pt = (alongV: number) => (vertical ? { x: face, y: alongV } : { x: alongV, y: face });
   return { adjust, guides: [{ from: pt(fromAlong), to: pt(along) }] };
+}
+
+/**
+ * For dragging a wall's corner: where it goes, near an edge, for a wall as thick as one of
+ * `thicknesses` to sit flush along the edge's outside, or to end square with the edge's end. Only
+ * edges it's beside count (within `reach` feet of them), so a stair across the room doesn't pull
+ * it. Per axis, null where nothing's in reach.
+ */
+export function flushCorner(
+  point: Point,
+  thicknesses: number[],
+  edges: FlushEdge[],
+  opts: { tolerance: number; reach?: number }
+): { x: number | null; y: number | null; guides: (at: Point) => AlignGuide[] } {
+  const reach = opts.reach ?? 1;
+  type Hit = { value: number; d: number; from: Point };
+  const best: { x: Hit | null; y: Hit | null } = { x: null, y: null };
+  const consider = (axis: "x" | "y", value: number, from: Point) => {
+    const d = Math.abs(value - point[axis]);
+    if (d < opts.tolerance && (!best[axis] || d < best[axis]!.d - 1e-9)) best[axis] = { value, d, from };
+  };
+  for (const edge of edges) {
+    const along = edge.axis === "x" ? "y" : "x";
+    const at = (across: number, alongV: number): Point => (edge.axis === "x" ? { x: across, y: alongV } : { x: alongV, y: across });
+    if (point[along] < edge.from - reach || point[along] > edge.to + reach) continue;
+    for (const t of thicknesses) {
+      const line = edge.at + (edge.out * t) / 2;
+      if (Math.abs(point[edge.axis] - line) > Math.max(reach, opts.tolerance)) continue;
+      // Beside it; and square with whichever of its ends is near.
+      const nearEnd = Math.abs(point[along] - edge.from) <= Math.abs(point[along] - edge.to) ? edge.from : edge.to;
+      consider(edge.axis, line, at(edge.at, nearEnd === edge.from ? edge.to : edge.from));
+      consider(along, nearEnd, at(edge.at, nearEnd));
+    }
+  }
+  const { x, y } = best;
+  return {
+    x: x?.value ?? null,
+    y: y?.value ?? null,
+    // From the stair's corner to the wall's, down each axis it settled on.
+    guides: (p) =>
+      [
+        x && { from: { x: p.x, y: x.from.y }, to: p },
+        y && { from: { x: y.from.x, y: p.y }, to: p },
+      ].filter((g): g is AlignGuide => !!g && Math.hypot(g.from.x - g.to.x, g.from.y - g.to.y) > 1e-6),
+  };
 }

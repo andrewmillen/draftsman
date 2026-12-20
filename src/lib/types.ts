@@ -112,6 +112,7 @@ export type Opening = {
 export type FixtureKind =
   | "toilet"
   | "vanity"
+  | "pedestal-sink"
   | "tub"
   | "freestanding"
   | "shower"
@@ -181,8 +182,11 @@ export type Fixture = {
   well?: number;
 };
 
-/** Base cabinets with a countertop, or wall (upper) cabinets above them. */
-export type CounterKind = "base" | "upper";
+/**
+ * What's fitted along the walls: base cabinets with a countertop, wall (upper) cabinets above
+ * them, or, for a closet, a rod with its shelf, open shelves, or full-height cabinets.
+ */
+export type CounterKind = "base" | "upper" | "rod" | "shelves" | "tall";
 
 /**
  * A run of counter or cabinets along the walls. `points` trace its back, against the walls'
@@ -245,6 +249,11 @@ export type Outdoor = {
   kind: OutdoorKind;
   /** A patio, deck, porch or bed: its outline's corners, in order. A path: the points along its middle. */
   points: Point[];
+  /**
+   * A planting bed's corners that are rounded off into a flowing edge, one for each of `points`
+   * (see outdoorOutline). All square when not set.
+   */
+  curves?: boolean[];
   material?: OutdoorMaterial;
   /** A path's width (feet). */
   width?: number;

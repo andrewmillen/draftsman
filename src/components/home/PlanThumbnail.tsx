@@ -10,7 +10,7 @@ const { INK, PAPER } = PALETTES.paper;
 import { polygonLabelPoint } from "@/lib/geometry";
 import { roomPolygon } from "@/lib/rooms";
 import { fixtureOutline } from "@/lib/fixtures";
-import { counterOutline } from "@/lib/counters";
+import { counterOutline, standsOnFloor } from "@/lib/counters";
 
 /** Feet between grid lines in a preview. */
 const GRID_FT = 4;
@@ -121,7 +121,7 @@ export default function PlanThumbnail({
 
       {/* Counters, then fixtures, as plain outlines: at this size, a tub or a toilet is just its footprint. */}
       {(floor.counters ?? [])
-        .filter((c) => c.kind === "base")
+        .filter((c) => standsOnFloor(c.kind))
         .map((c) => (
           <polygon
             key={c.id}

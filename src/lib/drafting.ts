@@ -213,6 +213,28 @@ export function drawInkLine(ctx: CanvasRenderingContext2D, a: Point, b: Point, o
   ctx.restore();
 }
 
+/** A curve drawn by hand in ink: through a line of close-set points, with the same pen grain as drawInkLine. */
+export function drawInkCurve(ctx: CanvasRenderingContext2D, pts: Point[], opts: Pick<InkLineOptions, "color" | "width" | "seed">) {
+  if (pts.length < 2) return;
+  const { color = INK, width = 1.25, seed } = opts;
+  const rand = seededRandom(seed);
+  const trace = (dx: number, dy: number) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x + dx, p.y + dy) : ctx.lineTo(p.x + dx, p.y + dy)));
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  trace(0, 0);
+  ctx.globalAlpha *= 0.35;
+  ctx.lineWidth = width * 0.6;
+  trace((rand() * 2 - 1) * 0.35, (rand() * 2 - 1) * 0.35);
+  ctx.restore();
+}
+
 export function fillPolygon(ctx: CanvasRenderingContext2D, points: Point[], color: string, alpha = 1) {
   if (points.length < 3) return;
   ctx.save();

@@ -1,7 +1,7 @@
 import type { Fixture, FixtureKind, Floor, Point, Wall } from "./types";
 import { wallPolygon } from "./geometry";
 import { roomAt } from "./rooms";
-import { angledCorners, counterPieces } from "./counters";
+import { angledCorners, counterPieces, isCabinet, standsOnFloor } from "./counters";
 import { wallEnds } from "./wallAxis";
 import {
   LANDING_FT as STAIR_LANDING_FT,
@@ -147,6 +147,19 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Vanity",
     description: `From ${DOUBLE_VANITY_IN}" wide it's a double, with two sinks.`,
     sizes: [24, 30, 36, 48, 60, 72].map((widthIn) => ({ widthIn, depthIn: 21 })),
+  },
+  {
+    id: "pedestal-sink",
+    category: "bath",
+    label: "Pedestal",
+    name: "Pedestal sink",
+    description:
+      'Saves room in a powder room or a tight bath. There\'s no storage under it, so leave wall for a shelf or a medicine cabinet, and 21" clear in front.',
+    sizes: [
+      { widthIn: 18, depthIn: 16 },
+      { widthIn: 24, depthIn: 19 },
+      { widthIn: 30, depthIn: 22 },
+    ],
   },
   {
     id: "tub",
@@ -599,6 +612,7 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   "gas-fireplace": { widthIn: 48, depthIn: 20 },
   toilet: { widthIn: 20, depthIn: 30 },
   vanity: { widthIn: 36, depthIn: 21 },
+  "pedestal-sink": { widthIn: 24, depthIn: 19 },
   tub: { widthIn: 60, depthIn: 30 },
   freestanding: { widthIn: 59, depthIn: 30 },
   shower: { widthIn: 36, depthIn: 36 },
@@ -1433,12 +1447,12 @@ export function placeFixture(
   // run (a sink, a range) goes right in, but still not into the corner of an L, where the other
   // leg's cabinets are: only runs along this wall let it in.
   for (const counter of floor.counters) {
-    if (counter.kind !== "base") continue;
+    if (!standsOnFloor(counter.kind)) continue;
     for (const piece of counterPieces(counter)) {
       const run = { x: piece[1].x - piece[0].x, y: piece[1].y - piece[0].y };
       const along = Math.abs(run.x * dir.y - run.y * dir.x) < 0.1 * Math.hypot(run.x, run.y);
       // (A fridge goes in too: dropped on a run, the run's cut to make room for it.)
-      if ((type.inCounter || cutsCounters(spec.kind)) && along) continue;
+      if (along && ((type.inCounter && counter.kind === "base") || (cutsCounters(spec.kind) && isCabinet(counter.kind)))) continue;
       const span = project(piece);
       if (span) spans.push(span);
     }

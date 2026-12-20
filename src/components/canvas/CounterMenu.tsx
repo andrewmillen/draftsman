@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Counter, CounterKind, Point } from "@/lib/types";
 import { arrowStepIn, formatFeetInches, parseFeetInches } from "@/lib/units";
-import { ANGLED_CORNER_SIZES_IN, BASE_DEPTHS_IN, UPPER_DEPTHS_IN, angledCorners, counterLength } from "@/lib/counters";
+import { ANGLED_CORNER_SIZES_IN, RUN_DEPTHS_IN, angledCorners, counterLength, isClosetKind } from "@/lib/counters";
 import { COUNTER_DEPTH_IN, UPPER_DEPTH_IN } from "@/lib/fixtures";
 import { placePanel } from "./placePanel";
 import { Chip, IconButton, POPOVER_SURFACE, Row } from "../ui/primitives";
@@ -25,7 +25,30 @@ export const COUNTER_KINDS: { id: CounterKind; label: string; name: string; desc
     name: "Upper cabinets",
     description: `Wall cabinets, ${UPPER_DEPTH_IN}" deep. They hang above the height a plan is cut at, so they're drawn dashed.`,
   },
+  {
+    id: "rod",
+    label: "Rod",
+    name: "Closet rod",
+    description: `Clothes on hangers need 24" from the wall. With a rod on both sides of a walk-in, leave a 36" aisle between them.`,
+  },
+  {
+    id: "shelves",
+    label: "Shelves",
+    name: "Closet shelves",
+    description: `16" deep holds towels, linens and folded clothes; 12" is enough for shoes or a pantry.`,
+  },
+  {
+    id: "tall",
+    label: "Built-in",
+    name: "Built-in cabinets",
+    description: `Full height, floor to ceiling. 24" deep hangs clothes, 18" holds linens, 12" books. Leave 36" in front to open the doors.`,
+  },
 ];
+
+/** The kinds one can be switched to, and C steps through: a kitchen's, or a closet's. */
+export function counterSet(kind: CounterKind): CounterKind[] {
+  return COUNTER_KINDS.map((k) => k.id).filter((k) => isClosetKind(k) === isClosetKind(kind));
+}
 
 export function counterKind(kind: CounterKind) {
   return COUNTER_KINDS.find((k) => k.id === kind) ?? COUNTER_KINDS[0];
@@ -84,7 +107,7 @@ function DepthInput({ depth, onDepth }: { depth: number; onDepth: (feet: number)
   );
 }
 
-/** The floating panel for a selected counter run: base or upper, its depth and corners, and delete. */
+/** The floating panel for a selected run: its type, depth and corners, and delete. */
 export default function CounterMenu({
   counter,
   anchor,
@@ -108,9 +131,9 @@ export default function CounterMenu({
   onCorner: (size: number | undefined) => void;
   onDelete: () => void;
 }) {
-  const depths = counter.kind === "base" ? BASE_DEPTHS_IN : UPPER_DEPTHS_IN;
+  const depths = RUN_DEPTHS_IN[counter.kind];
   // Only a run that turns into the room has a corner to angle.
-  const hasInsideCorner = angledCorners({ ...counter, angledCorner: ANGLED_CORNER_SIZES_IN[0] }).length > 0;
+  const hasInsideCorner = !isClosetKind(counter.kind) && angledCorners({ ...counter, angledCorner: ANGLED_CORNER_SIZES_IN[0] }).length > 0;
   const info = counterKind(counter.kind);
   const panelRef = useRef<HTMLDivElement>(null);
   const [panelSize, setPanelSize] = useState({ width: MENU_WIDTH, height: 160 });
@@ -155,7 +178,7 @@ export default function CounterMenu({
       </div>
 
       <Row label="Type">
-        {COUNTER_KINDS.map((k) => (
+        {COUNTER_KINDS.filter((k) => counterSet(counter.kind).includes(k.id)).map((k) => (
           <Chip key={k.id} active={counter.kind === k.id} onClick={() => onKind(k.id)} title={k.description}>
             {k.label}
           </Chip>
@@ -169,7 +192,9 @@ export default function CounterMenu({
             active={Math.abs(counter.depth * 12 - d) < 0.01}
             onClick={() => onDepth(d / 12)}
             title={
-              counter.kind === "upper"
+              isClosetKind(counter.kind)
+                ? undefined
+                : counter.kind === "upper"
                 ? d === 24 ? "Over a fridge" : undefined
                 : d === 25 ? "Standard: 24\" cabinets and a 1\" overhang" : "Deeper, for stools on the far side or a wider work surface"
             }

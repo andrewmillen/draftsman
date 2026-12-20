@@ -8,6 +8,7 @@ import {
   OUTDOOR_MATERIALS,
   PATH_WIDTHS_IN,
   SURFACE_KINDS,
+  isCurved,
   isPatioKind,
   isSurface,
   outdoorArea,
@@ -33,6 +34,7 @@ export default function OutdoorMenu({
   onKind,
   onMaterial,
   onWidth,
+  onCurved,
   onDelete,
 }: {
   outdoor: Outdoor;
@@ -45,6 +47,8 @@ export default function OutdoorMenu({
   onMaterial: (material: OutdoorMaterial) => void;
   /** Feet. */
   onWidth: (width: number) => void;
+  /** A bed's edges: curved, or straight. */
+  onCurved: (curved: boolean) => void;
   onDelete: () => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -114,6 +118,17 @@ export default function OutdoorMenu({
         </Row>
       )}
 
+      {outdoor.kind === "bed" && (
+        <Row label="Edges">
+          <Chip active={!isCurved(outdoor)} onClick={() => onCurved(false)}>
+            Straight
+          </Chip>
+          <Chip active={isCurved(outdoor)} onClick={() => onCurved(true)} title="Curves every corner that isn't against the house">
+            Curved
+          </Chip>
+        </Row>
+      )}
+
       {info.materials.length > 1 && (
         <Row label="Made of">
           {info.materials.map((m) => (
@@ -125,6 +140,7 @@ export default function OutdoorMenu({
       )}
 
       <p className="mt-2 text-[11.5px] leading-snug text-slate-400">
+        {outdoor.kind === "bed" && "Click a corner to switch just that one between square and curved. "}
         Drag a corner to reshape it, or the small knob on a side for a new corner. Double-click a corner to take it out.
       </p>
     </div>

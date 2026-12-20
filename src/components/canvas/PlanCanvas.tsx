@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Group, Layer, Rect, Shape, Stage, Text } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import type Konva from "konva";
-import { usePlanStore, useActiveFloor, useFloorBelow } from "@/lib/store";
+import { COUNTER_ORDER, usePlanStore, useActiveFloor, useFloorBelow } from "@/lib/store";
 import { nanoid } from "nanoid";
 import type { Counter, CounterKind, Fixture, FixtureKind, Floor, Opening, Outdoor, OutdoorKind, Point, Tool } from "@/lib/types";
 import { roomLineJoints, seriesJoints, wallInSeries, type ExtrudeIds } from "@/lib/planOps";
@@ -17,6 +17,7 @@ import {
   onLine,
   distance,
   resolveSnap,
+  slideToAnchor,
   snapToGrid,
   wallPolygon,
   type SnapTarget,
@@ -70,7 +71,7 @@ import { checkFloor, issuesFor } from "@/lib/checks";
 import { NO_GUIDES, evenlySpaced, snapOpeningOffset, type OpeningGuides } from "@/lib/openingSnap";
 import WallToolbar from "./WallToolbar";
 import SmartGuides from "./SmartGuides";
-import { alignFaces, alignOffset, alignPoint, flushAnchors, outlineEdges, type AlignGuide } from "@/lib/alignment";
+import { alignFaces, alignOffset, alignPoint, flushAnchors, flushCorner, outlineEdges, type AlignGuide } from "@/lib/alignment";
 import { isStair } from "@/lib/stairs";
 import ZoomControls from "./ZoomControls";
 import { BulbIcon } from "../ui/Icons";
@@ -86,7 +87,7 @@ import { SUN_PANEL_HEIGHT } from "@/lib/sun";
 import FixtureMenu from "./FixtureMenu";
 import RotateHandle from "./RotateHandle";
 import CounterHits, { CounterDraft, CounterDrawings, CounterEndHandles } from "./CounterLayer";
-import CounterMenu, { counterKind } from "./CounterMenu";
+import CounterMenu, { counterKind, counterSet } from "./CounterMenu";
 import { OutdoorDraft, OutdoorDrawings, OutdoorHandles, OutdoorHits, OutdoorSides } from "./OutdoorLayer";
 import { EraserRing, SketchDrawing, pencilCursor } from "./SketchLayer";
 import { sketchNotesAlong, sketchStrokes, straighten, strokeEndNear, strokesAlong, strokesNear } from "@/lib/sketch";
@@ -98,15 +99,21 @@ import {
   OUTDOOR_KINDS,
   SURFACE_KINDS,
   cleanPoints,
+  curvesFor,
+  isCurved,
+  mergeCorners,
+  onWallFace,
   isPatioKind,
   isSurface,
   outdoorMaterial,
   outdoorPolygons,
+  outdoors,
+  outdoorSide,
   snapOutdoorMove,
   snapOutdoorPoint,
   type OutdoorSnap,
 } from "@/lib/outdoors";
-import { counterFront, counterLength, counterOnLoop, faceNear, loopLength, loopPoint, projectToLoop, traceRun, unwrapLoop } from "@/lib/counters";
+import { DEFAULT_RUN_DEPTH_IN, counterFront, counterLength, counterOnLoop, faceNear, loopLength, loopPoint, projectToLoop, traceRun, unwrapLoop } from "@/lib/counters";
 import {
   canFlipFixture,
   fixtureAt,
@@ -139,8 +146,6 @@ import {
   isPlant,
   fixturePoint,
   fixtureType,
-  COUNTER_DEPTH_IN,
-  UPPER_DEPTH_IN,
   type FixtureSize,
   type PlacingCategory,
 } from "@/lib/fixtures";
@@ -216,11 +221,19 @@ const CATEGORY_KEY = {
 } as const;
 const KEY_TOOLS = { b: "bath", a: "appliance", e: "fireplace", f: "furniture", t: "stair", l: "landscape" } as const;
 
-const COUNTER_KIND_ORDER = ["base", "upper", "island"] as const;
+const COUNTER_KIND_ORDER = COUNTER_ORDER;
 /** How deep each kind of run is, in feet. */
 function counterDepth(kind: CounterKind): number {
-  return (kind === "base" ? COUNTER_DEPTH_IN : UPPER_DEPTH_IN) / 12;
+  return DEFAULT_RUN_DEPTH_IN[kind] / 12;
 }
+/** With the Counter tool: what a click starts, and what C gives next. */
+const RUN_HINTS: Record<CounterKind, { start: string; next: string }> = {
+  base: { start: "a run of base cabinets", next: "uppers" },
+  upper: { start: "a run of upper cabinets", next: "an island" },
+  rod: { start: "a closet rod", next: "shelves" },
+  shelves: { start: "closet shelves", next: "built-in cabinets" },
+  tall: { start: "built-in cabinets", next: "base cabinets" },
+};
 /** How close (feet) to a wall's face a click must be to start a counter run there. */
 const COUNTER_REACH_FT = 2.5;
 
@@ -285,7 +298,7 @@ function contextualHint({
   /** What the selected counter run is ("counter", "upper cabinets"), if one is selected. */
   selectedCounter: string | null;
   /** With the Counter tool: what it lays, and whether a run is being drawn. */
-  counterTool: { kind: "base" | "upper" | "island"; drawing: boolean; island: string };
+  counterTool: { kind: CounterKind | "island"; drawing: boolean; island: string };
   /** With the Wall tool: what it draws ("concrete wall"), the next one W gives, and whether that comes in thicknesses. */
   wallTool: { name: string; next: string; column: boolean; sized: boolean };
 }): string {
@@ -298,12 +311,10 @@ function contextualHint({
   switch (tool) {
     case "counter":
       if (counterTool.kind === "island")
-        return `Click to add a ${counterTool.island} · Tab for the next size, R to turn it · C for base cabinets`;
+        return `Click to add a ${counterTool.island} · Tab for the next size, R to turn it · C for a closet rod`;
       if (counterTool.drawing) return "Click to end the run · It follows the walls round corners · Esc to stop";
-      if (selectedCounter) return "C switches base and upper · Click along a wall to start another run";
-      return `Click along a wall to start a run of ${counterTool.kind === "base" ? "base cabinets" : "upper cabinets"} · C for ${
-        counterTool.kind === "base" ? "uppers" : "an island"
-      }`;
+      if (selectedCounter) return "C switches its type · Click along a wall to start another run";
+      return `Click along a wall to start ${RUN_HINTS[counterTool.kind].start} · C for ${RUN_HINTS[counterTool.kind].next}`;
     case "stair":
       if (selectedFixture)
         return "T for the next type, Tab for the next width · R turns it · Arrow keys nudge · Click elsewhere to add another";
@@ -365,7 +376,7 @@ function contextualHint({
           : "S for the next type, Tab for the next width · Drag or arrow keys slide it, ⌘ for free";
       if (selectedFixture)
         return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Drag (⌘ for free, ⇧ in line, ⌥ a copy) or arrow keys to move · ⇧-click picks more · X removes`;
-      if (selectedCounter) return "C switches base and upper cabinets · Delete or X removes";
+      if (selectedCounter) return "C switches its type · Drag an end to make it longer or shorter · Delete or X removes";
       if (selectedRoom) return "Name the room and pick its floor · Enter to finish · Click another room to edit it";
       if (selectedWall && selectedWallInSeries)
         return "W for the next material · Drag or arrow keys move it, ⌥-drag a copy, ⌃-drag pulls it out of its run · ⇧-click picks more · X removes";
@@ -731,6 +742,20 @@ export default function PlanCanvas() {
   const [joinTarget, setJoinTarget] = useState<JoinTarget | null>(null);
   const joinRef = useRef<{ nodeId: string; target: JoinTarget | null } | null>(null);
 
+  // What walls are built tight against: the sides of the stairs here (and of those coming up
+  // from the floor below), as a stair well's walls are; of showers and alcove tubs, framed in on
+  // three sides; and of vanities and sinks, often set in a niche. A wall dragged beside one sets
+  // its face flush with it.
+  const flushOutlines = useMemo(
+    () =>
+      [
+        ...activeFloor.fixtures.filter((f) => isStair(f.kind) || FLUSH_KINDS.has(f.kind)),
+        ...(floorBelow?.fixtures ?? []).filter((f) => isStair(f.kind)),
+      ].map(fixtureOutline),
+    [activeFloor.fixtures, floorBelow]
+  );
+  const flushEdges = useMemo(() => outlineEdges(flushOutlines), [flushOutlines]);
+
   /** A corner or wall the dragged corner `nodeId` is close enough to join, if any. */
   function findJoinTarget(point: Point, nodeId: string, axis: { origin: Point; dir: Point } | null): JoinTarget | null {
     const attached = activeFloor.walls.filter((w) => w.startNodeId === nodeId || w.endNodeId === nodeId);
@@ -765,12 +790,29 @@ export default function PlanCanvas() {
         bestWall = { wallId: wall.id, point: onWall, d };
       }
     }
-    return bestWall ? { wallId: bestWall.wallId, point: bestWall.point } : null;
+    if (!bestWall) return null;
+    // Beside a stair, slide along the wall it's joining to where it'll sit flush.
+    const host = activeFloor.walls.find((w) => w.id === bestWall.wallId);
+    const a = host && activeFloor.nodes[host.startNodeId]?.point;
+    const b = host && activeFloor.nodes[host.endNodeId]?.point;
+    const anchors = cornerThicknesses(nodeId).flatMap((t) => flushAnchors(flushOutlines, t));
+    const flush = a && b ? slideToAnchor(bestWall.point, a, b, anchors, snapTolerance) : null;
+    const clear =
+      flush &&
+      !activeFloor.openings.some(
+        (o) => o.wallId === bestWall.wallId && Math.abs(distance(a!, flush) - o.offset) < o.width / 2 + host!.thickness / 2
+      );
+    return { wallId: bestWall.wallId, point: clear ? flush : bestWall.point };
+  }
+
+  /** How thick the walls meeting at a corner are, each once. */
+  function cornerThicknesses(nodeId: string): number[] {
+    return [...new Set(activeFloor.walls.filter((w) => w.startNodeId === nodeId || w.endNodeId === nodeId).map((w) => w.thickness))];
   }
 
   /**
-   * Where a dragged corner lands: onto a corner or wall it can join, else square to its wall with
-   * Shift, lined up with other corners. With ⌘ (`free`), exactly where it's put (still square
+   * Where a dragged corner lands: onto a corner or wall it can join, else flush beside a stair it's
+   * brought up to, else square to its wall with Shift, lined up with other corners. With ⌘ (`free`), exactly where it's put (still square
    * with Shift).
    */
   function placeCorner(point: Point, otherEnd: Point, shift: boolean, nodeId: string, free = false): Point {
@@ -795,27 +837,23 @@ export default function PlanCanvas() {
           tolerance: snapTolerance,
           exclude,
           ray: { origin: otherEnd, through: constrainToAngle(otherEnd, point) },
+          extra: cornerThicknesses(nodeId).flatMap((t) => flushAnchors(flushOutlines, t)),
         })
       : alignPoint(grid ? snapToGrid(point, grid) : point, activeFloor, { tolerance: snapTolerance, exclude });
+    // Beside a stair, flush with it comes first: that's surely what's meant, even when another
+    // corner or the grid is nearer. (Measured from the cursor, so the grid can't step over it.)
+    const flush = shift ? null : flushCorner(point, cornerThicknesses(nodeId), flushEdges, { tolerance: snapTolerance });
+    if (flush && (flush.x !== null || flush.y !== null)) {
+      const at = { x: flush.x ?? aligned.point.x, y: flush.y ?? aligned.point.y };
+      setDragGuides([...alignPoint(at, activeFloor, { tolerance: 0, exclude }).guides, ...flush.guides(at)]);
+      return at;
+    }
     setDragGuides(aligned.guides);
     return aligned.point;
   }
 
-  // What walls are built tight against: the sides of the stairs here (and of those coming up
-  // from the floor below), as a stair well's walls are; of showers and alcove tubs, framed in on
-  // three sides; and of vanities and sinks, often set in a niche. A wall dragged beside one sets
-  // its face flush with it.
-  const flushOutlines = useMemo(
-    () =>
-      [
-        ...activeFloor.fixtures.filter((f) => isStair(f.kind) || FLUSH_KINDS.has(f.kind)),
-        ...(floorBelow?.fixtures ?? []).filter((f) => isStair(f.kind)),
-      ].map(fixtureOutline),
-    [activeFloor.fixtures, floorBelow]
-  );
-  const flushEdges = useMemo(() => outlineEdges(flushOutlines), [flushOutlines]);
-  // Drawing a wall: where its centerline goes to sit flush beside them. It's inside the house, so
-  // a framed one is a partition.
+  // Drawing a wall: where its centerline goes to sit flush beside a stair (see flushOutlines).
+  // It's inside the house, so a framed one is a partition.
   const drawThickness =
     wallPreset.build === "framed" || wallPreset.build === "column"
       ? WALL_TYPES.interior.thickness
@@ -1314,14 +1352,15 @@ export default function PlanCanvas() {
   }
 
   /**
-   * C again: with a run selected, switches it between base and upper cabinets; otherwise steps
-   * what the Counter tool lays (base, upper, island).
+   * C again: with a run selected, switches it to the next of its set (base and upper cabinets, or
+   * a closet's rod, shelves and built-ins); otherwise steps what the Counter tool lays.
    */
   function cycleCounterKind(step: 1 | -1 = 1) {
     const state = usePlanStore.getState();
     const selected = selectedCounterNow();
     if (selected) {
-      const kind: CounterKind = selected.kind === "base" ? "upper" : "base";
+      const set = counterSet(selected.kind);
+      const kind = set[(set.indexOf(selected.kind) + step + set.length) % set.length];
       updateCounter(selected.id, { kind, depth: counterDepth(kind) });
       if (state.tool === "counter") setCounterPreset({ kind });
       return;
@@ -1469,7 +1508,8 @@ export default function PlanCanvas() {
     const clean = cleanPoints(points, surface);
     if (clean.length < (surface ? 3 : 2)) return;
     const material = outdoorMaterial({ kind, material: outdoorPreset.materials[kind] });
-    const added = addOutdoor({ kind, points: clean, material, ...(surface ? {} : { width: outdoorPreset.pathWidthIn / 12 }) });
+    const curves = kind === "bed" && outdoorPreset.bedCurved ? { curves: curvesFor(activeFloor, clean) } : {};
+    const added = addOutdoor({ kind, points: clean, material, ...curves, ...(surface ? {} : { width: outdoorPreset.pathWidthIn / 12 }) });
     if (select) selectOutdoor(added.id);
   }
 
@@ -1502,20 +1542,32 @@ export default function PlanCanvas() {
   }
 
   // Reshaping a patio or path by a corner, or moving the whole of it.
-  const outdoorEdit = useRef<{ id: string; index: number; closed: boolean; points: Point[] } | null>(null);
+  const outdoorEdit = useRef<{
+    id: string;
+    index: number;
+    closed: boolean;
+    points: Point[];
+    curves?: boolean[];
+    /** Where it was against the house when picked up. */
+    onWall: boolean;
+  } | null>(null);
   const outdoorMove = useRef<{ outdoor: Outdoor; origin: Point[] } | null>(null);
   const [outdoorGesture, setOutdoorGesture] = useState(false);
 
   function startOutdoorCorner(o: Outdoor, index: number, insert: boolean) {
     beginBatch();
     const points = [...o.points];
+    const curves = o.curves && [...o.curves];
     if (insert) {
       const a = points[index - 1];
       const b = points[index % points.length];
-      points.splice(index, 0, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-      updateOutdoor(o.id, { points });
+      // Pulled out of a curve, it starts on it, and the edge still curves through it.
+      const side = isSurface(o.kind) ? outdoorSide(o, index - 1) : [a, b];
+      curves?.splice(index, 0, side.length > 2);
+      points.splice(index, 0, side.length > 2 ? side[Math.floor(side.length / 2)] : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      updateOutdoor(o.id, { points, ...(curves && { curves }) });
     }
-    outdoorEdit.current = { id: o.id, index, closed: isSurface(o.kind), points };
+    outdoorEdit.current = { id: o.id, index, closed: isSurface(o.kind), points, curves, onWall: onWallFace(activeFloor, points[index]) };
     setOutdoorGesture(true);
   }
 
@@ -1547,10 +1599,37 @@ export default function PlanCanvas() {
     setOutdoorGesture(false);
     setDragGuides([]);
     if (!edit) return;
+    // A curved corner brought up against the house squares off, so the edge doesn't run into the wall.
+    if (edit.curves?.[edit.index] && !edit.onWall && onWallFace(activeFloor, edit.points[edit.index])) {
+      edit.curves = edit.curves.map((c, i) => c && i !== edit.index);
+      updateOutdoor(edit.id, { curves: edit.curves });
+    }
     // A corner dropped onto its neighbour merges with it.
-    const clean = cleanPoints(edit.points, edit.closed);
-    if (clean.length !== edit.points.length && clean.length >= (edit.closed ? 3 : 2)) updateOutdoor(edit.id, { points: clean });
+    const clean = edit.closed ? mergeCorners(edit.points, edit.curves) : { points: cleanPoints(edit.points, false) };
+    if (clean.points.length !== edit.points.length && clean.points.length >= (edit.closed ? 3 : 2)) updateOutdoor(edit.id, clean);
     endBatch();
+  }
+
+  // A click on a bed's corner switches it; the second click of a double-click takes it out
+  // instead, so that switch is taken back first.
+  const cornerToggled = useRef<{ id: string; index: number; at: number } | null>(null);
+
+  function toggleOutdoorCorner(id: string, index: number) {
+    const o = outdoors(activeFloor).find((x) => x.id === id);
+    if (!o || o.kind !== "bed") return;
+    cornerToggled.current = { id, index, at: Date.now() };
+    updateOutdoor(id, { curves: o.points.map((_, i) => (i === index ? !o.curves?.[i] : !!o.curves?.[i])) });
+  }
+
+  function removeOutdoorCorner(id: string, index: number) {
+    const toggled = cornerToggled.current;
+    cornerToggled.current = null;
+    if (toggled && toggled.id === id && toggled.index === index && Date.now() - toggled.at < 1000) undo();
+    const state = usePlanStore.getState();
+    const o = state.floors.find((f) => f.id === state.activeFloorId)?.outdoors?.find((x) => x.id === id);
+    if (!o) return;
+    const without = <T,>(list: T[]) => list.filter((_, i) => i !== index);
+    updateOutdoor(id, { points: without(o.points), ...(o.curves && { curves: without(o.curves) }) });
   }
 
   function startOutdoorMove(o: Outdoor) {
@@ -1616,8 +1695,12 @@ export default function PlanCanvas() {
     }
     // The ends of runs already drawn, so another can carry on from one (a deeper one, say).
     for (const c of activeFloor.counters) {
-      if (c.kind !== of.kind || c.id === of.exclude || c.points.length < 2) continue;
-      for (const end of [c.points[0], c.points[c.points.length - 1]]) {
+      // (Uppers line up with uppers, and what's on the floor with what's on the floor.)
+      if ((c.kind === "upper") !== (of.kind === "upper") || c.id === of.exclude || c.points.length < 2) continue;
+      // Either end, at the wall or at its front: the front of one ending in a corner is on the
+      // wall beside it, where another run stops short of it.
+      const front = counterFront(c.points, c.depth);
+      for (const end of [c.points[0], c.points[c.points.length - 1], front[0], front[front.length - 1]]) {
         const hit = projectToLoop(loop, end);
         if (hit.distance <= 0.05) targets.push(hit.s);
       }
@@ -2885,7 +2968,7 @@ export default function PlanCanvas() {
         return outdoorDraft.length >= 3
           ? "Click the next corner · Click the first corner (or press Enter) to finish · ⌫ takes back a corner, Esc to stop"
           : "Click the next corner · ⌫ takes back a corner, Esc to stop";
-      if (selectedOutdoor) return "Drag a corner to reshape it · Click elsewhere to draw another · L for a path";
+      if (selectedOutdoor) return "Click a corner to curve it or square it, drag it to reshape · Click elsewhere to draw another · L for a path";
       return "Click the bed's first corner · Catches on the house's walls and corners, ⌘ for free · L for a path";
     }
     if (tool === "landscape" && !selectedFixture) {
@@ -3219,6 +3302,13 @@ export default function PlanCanvas() {
             updateOutdoor(outdoorMenuTarget.outdoor.id, { width });
             setOutdoorPreset({ pathWidthIn: Math.round(width * 12) });
           }}
+          onCurved={(curved) => {
+            const { id, points } = outdoorMenuTarget.outdoor;
+            if (curved === isCurved(outdoorMenuTarget.outdoor)) return;
+            const clear = curvesFor(activeFloor, points);
+            updateOutdoor(id, { curves: curved ? (clear.some(Boolean) ? clear : points.map(() => true)) : undefined });
+            setOutdoorPreset({ bedCurved: curved });
+          }}
           onDelete={() => deleteOutdoor(outdoorMenuTarget.outdoor.id)}
         />
       )}
@@ -3398,7 +3488,7 @@ export default function PlanCanvas() {
             )}
             {layers.fixtures.visible && (
               <>
-                <CounterDrawings floor={activeFloor} kind="base" zoom={zoom} pan={pan} selectedIds={counterIds} />
+                <CounterDrawings floor={activeFloor} zoom={zoom} pan={pan} selectedIds={counterIds} />
                 <FixtureDrawings
                   floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => fixtureLayer(f.kind) === "fixtures") }}
                   zoom={zoom}
@@ -3407,7 +3497,7 @@ export default function PlanCanvas() {
                   selectedIds={fixtureIds}
                   part="body"
                 />
-                <CounterDrawings floor={activeFloor} kind="upper" zoom={zoom} pan={pan} selectedIds={counterIds} />
+                <CounterDrawings floor={activeFloor} overhead zoom={zoom} pan={pan} selectedIds={counterIds} />
               </>
             )}
             {/* Stairs overhead, past their break lines: dashed over whatever's on the floor under them. */}
@@ -3724,7 +3814,7 @@ export default function PlanCanvas() {
             )}
 
             {/* A selected patio's or path's corners, to reshape it. */}
-            {selectedOutdoor && outdoorsEditable && (tool === "select" || tool === "patio" || tool === "path") && !outdoorDraft && (
+            {selectedOutdoor && outdoorsEditable && (tool === "select" || tool === "patio" || tool === "path" || tool === "bed") && !outdoorDraft && (
               <OutdoorHandles
                 outdoor={selectedOutdoor}
                 zoom={zoom}
@@ -3732,7 +3822,9 @@ export default function PlanCanvas() {
                 onStart={(index, insert) => startOutdoorCorner(selectedOutdoor, index, insert)}
                 onDrag={dragOutdoorCorner}
                 onEnd={endOutdoorCorner}
-                onRemove={(index) => updateOutdoor(selectedOutdoor.id, { points: selectedOutdoor.points.filter((_, i) => i !== index) })}
+                onToggle={selectedOutdoor.kind === "bed" ? (index) => toggleOutdoorCorner(selectedOutdoor.id, index) : undefined}
+                // Once the second click's own (empty) drag has ended: undoing inside its batch would muddle the history.
+                onRemove={(index) => window.setTimeout(() => removeOutdoorCorner(selectedOutdoor.id, index), 0)}
               />
             )}
 
@@ -3850,6 +3942,7 @@ export default function PlanCanvas() {
                   material={outdoorMaterial({ kind: outdoorKindNow, material: outdoorPreset.materials[outdoorKindNow] })}
                   width={outdoorPreset.pathWidthIn / 12}
                   points={outdoorRect ? rectCorners(outdoorRect) : (outdoorDraft ?? [])}
+                  curved={outdoorKindNow === "bed" && outdoorPreset.bedCurved}
                   cursor={outdoorRect ? null : (outdoorCursor?.point ?? null)}
                   closes={!outdoorRect && Boolean(outdoorCursor?.closes)}
                   zoom={zoom}
@@ -3861,7 +3954,7 @@ export default function PlanCanvas() {
                 )}
               </Group>
             )}
-            {selectedOutdoor && !outdoorDraft && (tool === "select" || tool === "patio" || tool === "path") && (
+            {selectedOutdoor && !outdoorDraft && (tool === "select" || tool === "patio" || tool === "path" || tool === "bed") && (
               <OutdoorSides outdoor={selectedOutdoor} zoom={zoom} pan={pan} font={font} />
             )}
 

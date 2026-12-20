@@ -554,6 +554,27 @@ export function drawFixture(
       }
       break;
     }
+    case "pedestal-sink": {
+      // Flat to the wall, rounded at the front; the basin, its faucet on the ledge behind, and the drain.
+      const r = Math.min(W * 0.8, f.depth * 0.6);
+      const front: Local[] = Array.from({ length: 17 }, (_, i) => {
+        const t = (i / 16) * Math.PI;
+        // Rounder at the corners than an ellipse, as a basin's rim is.
+        const c = Math.cos(t);
+        const s = Math.sin(t);
+        const k = Math.pow(Math.pow(Math.abs(c), 2.6) + Math.pow(Math.abs(s), 2.6), -1 / 2.6);
+        return [W * c * k, D - r + r * s * k];
+      });
+      path([[-W, back], [W, back], ...front], ink, heavy, PAPER);
+      const ledge = 4.5 * IN;
+      const rv = (f.depth - ledge - 1.75 * IN) / 2;
+      const cv = back + ledge + rv;
+      path(ellipse(0, cv, W - 2.25 * IN, rv), light, fine);
+      line([0, back + 1.5 * IN], [0, cv - rv + 1.5 * IN], light, fine, "faucet");
+      for (const s of [1, -1]) line([s * 3 * IN, back + 1.75 * IN], [s * 3 * IN, back + 3.25 * IN], light, fine, `tap${s}`);
+      path(ellipse(0, cv, 0.85 * IN, 0.85 * IN, 16), light, fine);
+      break;
+    }
     case "tub": {
       box(-W, -D, W, D, "t");
       // The basin inside the rim: rounder at the head end, the drain at the foot (left unless mirrored).

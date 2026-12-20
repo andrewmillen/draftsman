@@ -39,7 +39,8 @@ import {
 import { RISERS, isStair } from "@/lib/stairs";
 import { OUTDOOR_KINDS, OUTDOOR_MATERIALS, PATH_WIDTHS_IN, SURFACE_KINDS, outdoorMaterial } from "@/lib/outdoors";
 import { WALL_PRESET_ORDER, presetFixtureSize, presetWallThicknessIn } from "@/lib/store";
-import type { FixtureKind, Tool, WallBuild } from "@/lib/types";
+import { DEFAULT_RUN_DEPTH_IN } from "@/lib/counters";
+import type { CounterKind, FixtureKind, Tool, WallBuild } from "@/lib/types";
 import { WALL_BUILDS } from "@/lib/wallTypes";
 import {
   ApplianceIcon,
@@ -73,8 +74,8 @@ const SHELL_TOOLS: RailTool[] = [
 ];
 /** What goes in it. */
 const FITTING_TOOLS: RailTool[] = [
-  { id: "bath", label: "Bath", shortcut: "B", tip: "Add toilets, vanities, tubs and showers", Icon: FixtureIcon },
-  { id: "counter", label: "Counter", shortcut: "C", tip: "Draw counters and cabinets along walls, or add an island", Icon: CounterIcon },
+  { id: "bath", label: "Bath", shortcut: "B", tip: "Add toilets, sinks, tubs and showers", Icon: FixtureIcon },
+  { id: "counter", label: "Counter", shortcut: "C", tip: "Draw counters and cabinets, add an island, or fit out a closet", Icon: CounterIcon },
   { id: "appliance", label: "Appliance", shortcut: "A", tip: "Add the sink, range, fridge, dishwasher, bar fridge, washer and dryer", Icon: ApplianceIcon },
   { id: "fireplace", label: "Fireplace", shortcut: "E", tip: "Add a fireplace or wood stove, with its hearth", Icon: FireplaceIcon },
   { id: "furniture", label: "Furniture", shortcut: "F", tip: "Add beds, sofas, tables and chairs", Icon: FurnitureIcon },
@@ -98,11 +99,35 @@ const PLACING: Record<PlacingCategory, { title: string; key: string }> = {
 };
 
 /** The Counter tool's types. */
-const COUNTER_TYPES: { id: "base" | "upper" | "island"; label: string; description: string }[] = [
+const COUNTER_TYPES: { id: CounterKind | "island"; label: string; description: string }[] = [
   { id: "base", label: "Base", description: `Base cabinets and countertop, ${COUNTER_DEPTH_IN}" deep` },
   { id: "upper", label: "Upper", description: `Wall cabinets, ${UPPER_DEPTH_IN}" deep, drawn dashed` },
   { id: "island", label: "Island", description: "A kitchen island, out in the room" },
+  { id: "rod", label: "Closet rod", description: "A closet rod with a shelf over it, 24\" deep" },
+  { id: "shelves", label: "Shelves", description: "Open shelves for a closet or pantry, 16\" deep" },
+  { id: "tall", label: "Built-in", description: "Full-height cabinets or a wardrobe wall, 24\" deep" },
 ];
+
+/** What each run's note says: its name and depth, and how to use it. */
+const RUN_NOTES: Record<CounterKind, { name: string; text: string }> = {
+  base: {
+    name: "Base cabinets",
+    text: "Click along a wall to start a run and again to end it; it follows the walls round corners, so an L or a U is one run. Then set a sink, range and dishwasher into it with the Appliance tool (A).",
+  },
+  upper: { name: "Upper cabinets", text: "Click along a wall to start a run and again to end it." },
+  rod: {
+    name: "Closet rod",
+    text: "Click along a closet's wall to start it and again to end it; it follows the walls round corners. In a walk-in, leave a 36\" aisle between rods.",
+  },
+  shelves: {
+    name: "Closet shelves",
+    text: "Click along a wall to start them and again to end them. 16\" suits towels and linens; select them after to make them 12\" for shoes or a pantry.",
+  },
+  tall: {
+    name: "Built-in cabinets",
+    text: "Full height, for a wardrobe or a wall of storage. Click along a wall to start a run and again to end it. Leave 36\" in front to open the doors.",
+  },
+};
 
 /**
  * The building tools, floating at the right edge. Picking Door or Window opens a panel beside
@@ -493,7 +518,7 @@ function CounterPanel() {
   const setFixturePreset = usePlanStore((s) => s.setFixturePreset);
 
   return (
-    <PanelShell title="Counter to draw" cycleKey="C">
+    <PanelShell title="Counters &amp; closets" cycleKey="C">
       <TypeGrid
         types={COUNTER_TYPES}
         value={preset.kind}
@@ -530,12 +555,10 @@ function CounterPanel() {
       ) : (
         <Note>
           <span className="font-semibold text-slate-700">
-            {preset.kind === "base" ? `Base cabinets, ${COUNTER_DEPTH_IN}" deep.` : `Upper cabinets, ${UPPER_DEPTH_IN}" deep.`}
+            {RUN_NOTES[preset.kind].name}, {DEFAULT_RUN_DEPTH_IN[preset.kind]}&quot; deep.
           </span>{" "}
-          {preset.kind === "base"
-            ? "Click along a wall to start a run and again to end it; it follows the walls round corners, so an L or a U is one run. Then set a sink, range and dishwasher into it with the Appliance tool (A)."
-            : "Click along a wall to start a run and again to end it."}
-          <span className="mt-1.5 block">Its ends catch on corners and on the edges of doors and windows.</span>
+          {RUN_NOTES[preset.kind].text}
+          <span className="mt-1.5 block">{preset.kind === "shelves" ? "Their" : "Its"} ends catch on corners and on the edges of doors and windows.</span>
         </Note>
       )}
     </PanelShell>
@@ -711,10 +734,20 @@ function LandscapePanel({ pick }: { pick: LandscapePick }) {
         </>
       ) : pick === "bed" ? (
         <>
+          <WidthLabel label="Edges" plain />
+          <div className="flex flex-wrap gap-1">
+            <Chip active={!outdoorPreset.bedCurved} onClick={() => setOutdoorPreset({ bedCurved: false })}>
+              Straight
+            </Chip>
+            <Chip active={outdoorPreset.bedCurved} onClick={() => setOutdoorPreset({ bedCurved: true })}>
+              Curved
+            </Chip>
+          </div>
           <MaterialChips kind="bed" />
           <Note>
             <span className="font-semibold text-slate-700">Planting bed.</span> Click each corner, then the first again (or press{" "}
             <Kbd>Enter</Kbd>) to finish.
+            {outdoorPreset.bedCurved && " The edge curves through each one, but stays straight along the house."}
           </Note>
         </>
       ) : (

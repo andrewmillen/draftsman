@@ -165,7 +165,7 @@ function onRay(origin: Point, through: Point, p: Point): Point {
  * The point on the wall from `start` to `end` square across from the anchor nearest `point`
  * (within `tolerance`), lying within the wall: where a wall meeting it would sit flush with a stair.
  */
-function slideToAnchor(point: Point, start: Point, end: Point, anchors: Point[] | undefined, tolerance: number): Point | null {
+export function slideToAnchor(point: Point, start: Point, end: Point, anchors: Point[] | undefined, tolerance: number): Point | null {
   if (!anchors?.length) return null;
   const len = distance(start, end);
   let best: { p: Point; d: number } | null = null;

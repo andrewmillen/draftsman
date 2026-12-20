@@ -2,9 +2,9 @@
 
 import { Circle, Group, Line, Shape } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
-import { BLUE_PENCIL, GRAPHITE, INK, PAPER, drawInkLine } from "@/lib/drafting";
-import type { Counter, CounterKind, Floor, Point } from "@/lib/types";
-import { counterEdge, counterFront, counterOutline, sharedEnds } from "@/lib/counters";
+import { BLUE_PENCIL, GRAPHITE, INK, PAPER, drawInkLine, seededRandom } from "@/lib/drafting";
+import type { Counter, Floor, Point } from "@/lib/types";
+import { counterEdge, counterFront, counterOutline, sharedEnds, standsOnFloor } from "@/lib/counters";
 import { PIXELS_PER_FOOT, worldToScreen } from "@/lib/units";
 
 type DrawOptions = {
@@ -39,21 +39,142 @@ function without(a: Point, b: Point, gaps: [Point, Point][]): [Point, Point][] {
   return out;
 }
 
+const IN = 1 / 12;
+/** A closet rod's shelf, over it: this deep. */
+const ROD_SHELF_FT = 16 * IN;
+/** Hangers are drawn about this far apart along a rod, and this wide. */
+const HANGER_SPACING_FT = 5 * IN;
+const HANGER_WIDTH_FT = 17 * IN;
+/** Full-height cabinets have doors about this wide; shelves, an upright at least this often. */
+const TALL_BAY_FT = 2;
+const SHELF_BAY_FT = 3;
+
+/** A straight stretch of a run: from `a` to `b` along its back, `n` out into the room. */
+type Leg = { a: Point; b: Point; len: number; u: Point; n: Point; insideStart: boolean; insideEnd: boolean };
+
+function legsOf(points: Point[]): Leg[] {
+  const legs = points.slice(0, -1).map((a, i) => {
+    const b = points[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const u = { x: (b.x - a.x) / len, y: (b.y - a.y) / len };
+    return { a, b, len, u, n: { x: -u.y, y: u.x }, insideStart: false, insideEnd: false };
+  });
+  // An inside corner: the next stretch heads off into the room.
+  for (let i = 1; i < legs.length; i++) {
+    const inside = legs[i].u.x * legs[i - 1].n.x + legs[i].u.y * legs[i - 1].n.y > 0.1;
+    legs[i - 1].insideEnd = inside;
+    legs[i].insideStart = inside;
+  }
+  return legs;
+}
+
 /**
- * A counter run in plan. Base cabinets: the countertop's front edge and ends in ink, filled with
- * paper so the floor's hatching stops at it (its back is the wall's face, already drawn). Upper
- * cabinets are overhead, above where a plan is cut, so they're dashed, like a door's header.
+ * A closet rod in plan: the rod down the middle of the clothes, hangers on it, and the edge of
+ * the shelf over it dashed, since that's above where the plan is cut.
+ */
+function drawRod(
+  ctx: CanvasRenderingContext2D,
+  c: Pick<Counter, "points" | "depth">,
+  { toScreen, pxPerFoot, color, seed }: DrawOptions,
+  width: number
+) {
+  const mid = c.depth / 2;
+  const line = counterFront(c.points, mid);
+  const stroke = color ?? GRAPHITE;
+  const rand = seededRandom(`${seed}-hangers`);
+  const hanger = Math.min(HANGER_WIDTH_FT, c.depth - 2 * IN) / 2;
+  legsOf(c.points).forEach((leg, i) => {
+    const at = (s: number, out: number) =>
+      toScreen({ x: leg.a.x + leg.u.x * s + leg.n.x * out, y: leg.a.y + leg.u.y * s + leg.n.y * out });
+    // Clothes stop short of an inside corner, where the two rods' would be in each other's way.
+    const from = leg.insideStart ? mid + hanger : 2.5 * IN;
+    const to = leg.len - (leg.insideEnd ? mid + hanger : 2.5 * IN);
+    const n = Math.floor((to - from) / HANGER_SPACING_FT);
+    ctx.save();
+    ctx.globalAlpha *= 0.75;
+    for (let k = 0; k <= n; k++) {
+      const s = from + (n > 0 ? ((to - from) * k) / n : 0) + (rand() - 0.5) * 1 * IN;
+      const lean = (rand() - 0.5) * 1 * IN;
+      if (to < from) break;
+      drawInkLine(ctx, at(s - lean, mid - hanger), at(s + lean, mid + hanger), { color: stroke, width: width * 0.6, seed: `${seed}-h${i}-${k}`, wobble: 0.2 });
+    }
+    ctx.restore();
+    drawInkLine(ctx, toScreen(line[i]), toScreen(line[i + 1]), { color: color ?? INK, width: width * 1.1, seed: `${seed}-rod${i}`, wobble: 0.2 });
+  });
+  const shelf = counterFront(c.points, Math.min(ROD_SHELF_FT, c.depth * 0.7)).map(toScreen);
+  const back = [toScreen(c.points[0]), toScreen(c.points[c.points.length - 1])];
+  dashed(ctx, [back[0], ...shelf, back[1]], stroke, width * 0.8, pxPerFoot);
+}
+
+/** A dashed line through these (screen) points, for what's overhead. */
+function dashed(ctx: CanvasRenderingContext2D, pts: Point[], color: string, width: number, pxPerFoot: number) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = "round";
+  ctx.setLineDash([Math.max(4, pxPerFoot * 0.25), Math.max(3, pxPerFoot * 0.15)]);
+  ctx.beginPath();
+  pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * What's inside the outline of shelves (an upright every few feet, and the shelves' front edge)
+ * or of full-height cabinets (a cross through each, as what's cut through full height gets).
+ */
+function drawBays(
+  ctx: CanvasRenderingContext2D,
+  c: Pick<Counter, "kind" | "points" | "depth">,
+  { toScreen, color, seed }: DrawOptions,
+  width: number
+) {
+  const stroke = { color: color ?? GRAPHITE, width: width * 0.7, wobble: 0.2 };
+  legsOf(c.points).forEach((leg, i) => {
+    const at = (s: number, out: number) =>
+      toScreen({ x: leg.a.x + leg.u.x * s + leg.n.x * out, y: leg.a.y + leg.u.y * s + leg.n.y * out });
+    const rule = (p: [number, number], q: [number, number], id: string) =>
+      drawInkLine(ctx, at(...p), at(...q), { ...stroke, seed: `${seed}-${id}${i}` });
+    // The corner itself goes with the stretch before it; the next starts past it.
+    const from = leg.insideStart ? c.depth : 0;
+    const to = leg.len;
+    if (to - from < 2 * IN) return;
+    const tall = c.kind === "tall";
+    const bays = Math.max(1, tall ? Math.round((to - from) / TALL_BAY_FT) : Math.ceil((to - from) / SHELF_BAY_FT - 1e-6));
+    const bay = (to - from) / bays;
+    for (let k = 0; k < bays; k++) {
+      const [s, t] = [from + bay * k, from + bay * (k + 1)];
+      if (k > 0 || leg.insideStart) rule([s, 0], [s, c.depth], `up${k}-`);
+      if (tall) {
+        rule([s, 0], [t, c.depth], `x${k}-`);
+        rule([t, 0], [s, c.depth], `y${k}-`);
+      }
+    }
+    if (!tall) rule([from, c.depth - 1.5 * IN], [leg.insideEnd ? to - c.depth : to, c.depth - 1.5 * IN], "lip");
+  });
+}
+
+/**
+ * A run in plan. Base cabinets: the countertop's front edge and ends in ink, filled with paper
+ * so the floor's hatching stops at it (its back is the wall's face, already drawn); a closet's
+ * shelves and full-height cabinets likewise, divided into bays. Upper cabinets are overhead,
+ * above where a plan is cut, so they're dashed, like a door's header.
  */
 export function drawCounter(
   ctx: CanvasRenderingContext2D,
   c: Pick<Counter, "kind" | "points" | "depth" | "angledCorner">,
-  { toScreen, pxPerFoot, color, seed, shared = [] }: DrawOptions
+  opts: DrawOptions
 ) {
+  const { toScreen, pxPerFoot, color, seed, shared = [] } = opts;
   if (c.points.length < 2) return;
   const back = c.points.map(toScreen);
   const frontWorld = counterEdge(c);
   const front = frontWorld.map(toScreen);
   const width = Math.max(0.9, Math.min(1.3, pxPerFoot * 0.05));
+  if (c.kind === "rod") {
+    drawRod(ctx, c, opts, width);
+    return;
+  }
   // The front edge, and an end at each end of the run (less what another run butts against).
   const ends = (a: Point, b: Point) => without(a, b, shared).map(([p, q]) => [toScreen(p), toScreen(q)] as [Point, Point]);
   const edges: [Point, Point][] = [
@@ -62,7 +183,7 @@ export function drawCounter(
     ...ends(frontWorld[frontWorld.length - 1], c.points[c.points.length - 1]),
   ];
 
-  if (c.kind === "base") {
+  if (standsOnFloor(c.kind)) {
     const outline = counterOutline(c).map(toScreen);
     ctx.save();
     ctx.fillStyle = PAPER;
@@ -71,34 +192,25 @@ export function drawCounter(
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+    if (c.kind !== "base") drawBays(ctx, c, opts, width);
     edges.forEach(([a, b], i) =>
       drawInkLine(ctx, a, b, { color: color ?? INK, width, seed: `${seed}-${i}`, wobble: 0.2, overshootStart: 2, overshootEnd: 2 })
     );
   } else {
-    ctx.save();
-    ctx.strokeStyle = color ?? GRAPHITE;
-    ctx.lineWidth = width * 0.8;
-    ctx.lineCap = "round";
-    ctx.setLineDash([Math.max(4, pxPerFoot * 0.25), Math.max(3, pxPerFoot * 0.15)]);
-    ctx.beginPath();
-    ctx.moveTo(back[0].x, back[0].y);
-    for (const p of front) ctx.lineTo(p.x, p.y);
-    ctx.lineTo(back[back.length - 1].x, back[back.length - 1].y);
-    ctx.stroke();
-    ctx.restore();
+    dashed(ctx, [back[0], ...front, back[back.length - 1]], color ?? GRAPHITE, width * 0.8, pxPerFoot);
   }
 }
 
-/** Every run of one kind on the floor, drawn: base runs go under fixtures, uppers over them. */
+/** The runs that stand on the floor (drawn under fixtures), or those overhead: uppers and closet rods (over them). */
 export function CounterDrawings({
   floor,
-  kind,
+  overhead = false,
   zoom,
   pan,
   selectedIds,
 }: {
   floor: Floor;
-  kind: CounterKind;
+  overhead?: boolean;
   zoom: number;
   pan: Point;
   selectedIds: Set<string>;
@@ -108,10 +220,10 @@ export function CounterDrawings({
       listening={false}
       sceneFunc={(context) => {
         const ctx = context._context;
-        const runs = floor.counters.filter((c) => c.kind === kind);
+        const runs = floor.counters.filter((c) => standsOnFloor(c.kind) !== overhead);
         for (const c of runs) {
           drawCounter(ctx, c, {
-            shared: kind === "base" ? sharedEnds(c, runs) : [],
+            shared: c.kind === "base" ? sharedEnds(c, runs.filter((r) => r.kind === "base")) : [],
             toScreen: (p) => worldToScreen(p, zoom, pan),
             pxPerFoot: PIXELS_PER_FOOT * zoom,
             color: selectedIds.has(c.id) ? BLUE_PENCIL : undefined,
@@ -123,7 +235,7 @@ export function CounterDrawings({
   );
 }
 
-/** What you click counters by (with Select): each run's outline. Uppers on top, where they overlap. */
+/** What you click counters by (with Select): each run's outline. What's overhead on top, where they overlap. */
 export default function CounterHits({
   floor,
   zoom,
@@ -135,7 +247,7 @@ export default function CounterHits({
   pan: Point;
   onSelect: (id: string) => void;
 }) {
-  const ordered = [...floor.counters].sort((a, b) => Number(a.kind === "upper") - Number(b.kind === "upper"));
+  const ordered = [...floor.counters].sort((a, b) => Number(!standsOnFloor(a.kind)) - Number(!standsOnFloor(b.kind)));
   const setCursor = (e: KonvaEventObject<MouseEvent>, cursor: string) => {
     const container = e.target.getStage()?.container();
     if (container) container.style.cursor = cursor;

@@ -1,4 +1,5 @@
 import { nanoid } from "nanoid";
+import { isClosetKind } from "./counters";
 import type { Counter, Fixture, Floor, Opening, Point, Room, Wall, WallNode } from "./types";
 import type { MultiSelection } from "./store";
 import { islandContents } from "./fixtures";
@@ -49,7 +50,7 @@ export function describeClip(clip: Clip): string {
     doors > 0 && plural(doors, "door"),
     windows > 0 && plural(windows, "window"),
     clip.fixtures.length > 0 && plural(clip.fixtures.length, "fixture"),
-    clip.counters.length > 0 && plural(clip.counters.length, "counter"),
+    clip.counters.length > 0 && plural(clip.counters.length, clip.counters.some((c) => isClosetKind(c.kind)) ? "built-in" : "counter"),
   ]
     .filter(Boolean)
     .join(" · ");

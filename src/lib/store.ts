@@ -57,7 +57,7 @@ import {
   type FixtureSize,
   type PlacingCategory,
 } from "./fixtures";
-import { cutRun } from "./counters";
+import { cutRun, isCabinet } from "./counters";
 
 export const DEFAULT_WALL_THICKNESS = 0.5; // feet (6")
 const DEFAULT_GRID_SIZE = 1 / 12; // feet (1"), matches the grid's inch subdivisions
@@ -352,7 +352,7 @@ export type PlanState = {
   setFixturePreset: (patch: { kind?: FixtureKind; size?: FixtureSize; rotation?: number }) => void;
   setWallPreset: (patch: { build?: WallBuild | "column"; thicknessIn?: number; column?: FixtureKind }) => void;
   setCounterPreset: (patch: Partial<CounterPreset>) => void;
-  setOutdoorPreset: (patch: { surface?: SurfaceKind; material?: [OutdoorKind, OutdoorMaterial]; pathWidthIn?: number }) => void;
+  setOutdoorPreset: (patch: { surface?: SurfaceKind; material?: [OutdoorKind, OutdoorMaterial]; pathWidthIn?: number; bedCurved?: boolean }) => void;
   toggleNorthArrow: () => void;
   toggleSun: () => void;
   setSite: (site: Site) => void;
@@ -407,7 +407,8 @@ export type OpeningPatch = Partial<Pick<Opening, "width" | "style" | "windowStyl
 
 export type FixturePatch = Partial<Omit<Fixture, "id">>;
 
-/** The Counter tool's types: runs of base or upper cabinets drawn along walls, or an island. */
+/** The Counter tool's types, in the order C steps through them: runs drawn along walls (a kitchen's, then a closet's), and an island. */
+export const COUNTER_ORDER: (CounterKind | "island")[] = ["base", "upper", "island", "rod", "shelves", "tall"];
 export type CounterPreset = { kind: CounterKind | "island" };
 const DEFAULT_COUNTER_PRESET: CounterPreset = { kind: "base" };
 
@@ -415,8 +416,10 @@ export type OutdoorPreset = {
   surface: SurfaceKind;
   materials: Partial<Record<OutdoorKind, OutdoorMaterial>>;
   pathWidthIn: number;
+  /** Whether the next planting bed is drawn with curved edges. */
+  bedCurved: boolean;
 };
-const DEFAULT_OUTDOOR_PRESET: OutdoorPreset = { surface: "patio", materials: {}, pathWidthIn: DEFAULT_PATH_WIDTH_IN };
+const DEFAULT_OUTDOOR_PRESET: OutdoorPreset = { surface: "patio", materials: {}, pathWidthIn: DEFAULT_PATH_WIDTH_IN, bedCurved: false };
 
 export type FixturePreset = {
   /** What each tool places next. */
@@ -1051,7 +1054,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         const footprint = fixtureCorners(fixture);
         let changed = false;
         const counters = floor.counters.flatMap((c) => {
-          const cut = c.kind === "base" ? cutRun(c, footprint) : null;
+          const cut = isCabinet(c.kind) ? cutRun(c, footprint) : null;
           if (!cut) return [c];
           changed = true;
           return cut.map((piece, i) => ({ ...piece, id: i === 0 ? c.id : nanoid() }));
@@ -1433,12 +1436,13 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         return { fixturePreset: next };
       }),
     setCounterPreset: (patch) => set((state) => ({ counterPreset: { ...state.counterPreset, ...patch } })),
-    setOutdoorPreset: ({ surface, material, pathWidthIn }) =>
+    setOutdoorPreset: ({ surface, material, pathWidthIn, bedCurved }) =>
       set((state) => {
         const next = { ...state.outdoorPreset, materials: { ...state.outdoorPreset.materials } };
         if (surface) next.surface = surface;
         if (material && OUTDOOR_KINDS[material[0]].materials.includes(material[1])) next.materials[material[0]] = material[1];
         if (pathWidthIn !== undefined) next.pathWidthIn = pathWidthIn;
+        if (bedCurved !== undefined) next.bedCurved = bedCurved;
         return { outdoorPreset: next };
       }),
     setWallPreset: ({ build, thicknessIn, column }) =>
@@ -1575,7 +1579,9 @@ export function restorePlan(persisted: unknown): PersistedPlan {
       fixtures: Array.isArray(f.fixtures) ? f.fixtures : [],
       counters: Array.isArray(f.counters) ? f.counters : [],
       outdoors: Array.isArray(f.outdoors)
-        ? f.outdoors.filter((o) => o && o.kind in OUTDOOR_KINDS && Array.isArray(o.points) && o.points.length >= (o.kind === "path" ? 2 : 3))
+        ? f.outdoors
+            .filter((o) => o && o.kind in OUTDOOR_KINDS && Array.isArray(o.points) && o.points.length >= (o.kind === "path" ? 2 : 3))
+            .map((o) => (o.curves && (!Array.isArray(o.curves) || o.curves.length !== o.points.length) ? { ...o, curves: undefined } : o))
         : [],
       notes: Array.isArray(f.notes)
         ? f.notes.filter(
@@ -1635,7 +1641,7 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     sizes: { ...DEFAULT_FIXTURE_SIZES, ...savedFixtures?.sizes },
   };
   const counterPreset: CounterPreset = {
-    kind: ["base", "upper", "island"].includes(saved.counterPreset?.kind as string) ? saved.counterPreset!.kind : "base",
+    kind: COUNTER_ORDER.includes(saved.counterPreset?.kind as CounterKind) ? saved.counterPreset!.kind : "base",
   };
   const savedWall = saved.wallPreset;
   const savedBuild = savedWall?.build && (LEGACY_BUILDS[savedWall.build] ?? savedWall.build);
@@ -1660,6 +1666,7 @@ export function restorePlan(persisted: unknown): PersistedPlan {
       )
     ),
     pathWidthIn: PATH_WIDTHS_IN.includes(savedOutdoor?.pathWidthIn as number) ? savedOutdoor!.pathWidthIn : DEFAULT_PATH_WIDTH_IN,
+    bedCurved: savedOutdoor?.bedCurved === true,
   };
   const ignoredIssues = Array.isArray(saved.ignoredIssues) ? saved.ignoredIssues.filter((x) => typeof x === "string") : [];
   const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);

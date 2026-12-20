@@ -6,7 +6,7 @@ import type { MultiSelection } from "@/lib/store";
 import { worldToScreen } from "@/lib/units";
 import { swingReach } from "@/lib/catalog";
 import { fixtureCorners } from "@/lib/fixtures";
-import { counterOutline } from "@/lib/counters";
+import { counterOutline, isClosetKind } from "@/lib/counters";
 import { CopyIcon, ScissorsIcon, TrashIcon } from "../ui/Icons";
 import { FLOATING_SURFACE, Tooltip } from "../ui/primitives";
 
@@ -99,7 +99,7 @@ export default function SelectionBar({
     doors > 0 && plural(doors, "door"),
     windows > 0 && plural(windows, "window"),
     fixtures.length > 0 && plural(fixtures.length, "fixture"),
-    counters.length > 0 && plural(counters.length, "counter"),
+    counters.length > 0 && plural(counters.length, counters.some((c) => isClosetKind(c.kind)) ? "built-in" : "counter"),
   ]
     .filter(Boolean)
     .join(" · ");

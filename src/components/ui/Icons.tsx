@@ -420,6 +420,13 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <path d="M16 9.5v2.6" {...thin} />
         </>
       )}
+      {kind === "pedestal-sink" && (
+        <>
+          <path d="M5.5 6.5h21v8.5c0 6.5-4.2 10.5-10.5 10.5S5.5 21.5 5.5 15Z" />
+          <ellipse cx="16" cy="16.8" rx="7.6" ry="5.6" {...thin} />
+          <path d="M16 8.5v4" {...thin} />
+        </>
+      )}
       {kind === "tub" && (
         <>
           <rect x="2" y="7.5" width="28" height="17" rx="1" />
@@ -774,14 +781,33 @@ export const CounterIcon = (p: IconProps) => (
   </Svg>
 );
 
-/** Each kind of counter run, from above: base cabinets solid, uppers dashed, an island on its own. */
+/** Each kind of run, from above: base cabinets solid, uppers dashed, an island on its own; then a closet's. */
 export function CounterKindIcon({ kind, size = 28, className }: { kind: string; size?: number; className?: string }) {
   const thin = { strokeWidth: 1.1 };
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden>
       {/* The walls they run along. */}
-      {kind !== "island" && <path d="M2 2.5h28M2.5 2v28" strokeWidth={2.6} opacity={0.35} />}
+      {(kind === "rod" || kind === "shelves" || kind === "tall") && <path d="M2 2.5h28" strokeWidth={2.6} opacity={0.35} />}
+      {(kind === "base" || kind === "upper") && <path d="M2 2.5h28M2.5 2v28" strokeWidth={2.6} opacity={0.35} />}
       {kind === "base" && <path d="M3.5 3.5h26v8.5H12v17.5H3.5Z" />}
+      {kind === "rod" && (
+        <>
+          <path d="M3.5 10.5h26" />
+          <path d="M8 5.5v10M12 6v10M16 5.5v10M20.5 5.2l-.8 10M25 5.5v10" {...thin} />
+        </>
+      )}
+      {kind === "shelves" && (
+        <>
+          <path d="M3.5 4.5h26v10h-26Z" />
+          <path d="M3.5 12.2h26M12 4.5v10M20.5 4.5v10" {...thin} />
+        </>
+      )}
+      {kind === "tall" && (
+        <>
+          <path d="M3.5 4.5h26v13h-26Z" />
+          <path d="M16.5 4.5v13M3.5 4.5l13 13M16.5 4.5l-13 13M16.5 4.5l13 13M29.5 4.5l-13 13" {...thin} />
+        </>
+      )}
       {kind === "upper" && <path d="M29.5 3.5v5.5H9v20.5H3.5" strokeDasharray="3 2.2" />}
       {kind === "island" && (
         <>

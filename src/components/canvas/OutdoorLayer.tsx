@@ -1,18 +1,22 @@
 "use client";
 
 import { useRef } from "react";
-import { Circle, Group, Line, Shape } from "react-konva";
+import { Circle, Group, Line, Rect, Shape } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
-import { BLUE_PENCIL, GRAPHITE, INK, LETTER_SPACING_EM, PAPER, drawInkLine, seededRandom } from "@/lib/drafting";
+import { BLUE_PENCIL, GRAPHITE, INK, LETTER_SPACING_EM, PAPER, drawInkCurve, drawInkLine, seededRandom } from "@/lib/drafting";
 import type { Floor, Outdoor, OutdoorKind, OutdoorMaterial, Point } from "@/lib/types";
 import {
   OUTDOOR_KINDS,
   PORCH_POST_FT,
+  curvesFor,
   drawOrder,
   isSurface,
   outdoorArea,
   outdoorMaterial,
+  outdoorOutline,
   outdoorPolygons,
+  outdoorSide,
+  pathLength,
   outdoorWidth,
   outdoors,
   porchPosts,
@@ -110,7 +114,7 @@ export function drawOutdoor(ctx: CanvasRenderingContext2D, floor: Floor, o: Outd
   ctx.restore();
   const pattern = PATTERN[material];
   if (pattern) {
-    if (isSurface(o.kind)) drawGroundPattern(ctx, o.points, pattern, zoom, pan);
+    if (isSurface(o.kind)) drawGroundPattern(ctx, outdoorOutline(o), pattern, zoom, pan);
     else
       for (const piece of pieces) {
         drawGroundPattern(ctx, piece, pattern, zoom, pan, Math.atan2(piece[1].y - piece[0].y, piece[1].x - piece[0].x));
@@ -118,7 +122,11 @@ export function drawOutdoor(ctx: CanvasRenderingContext2D, floor: Floor, o: Outd
   }
 
   if (isSurface(o.kind)) {
-    o.points.forEach((p, i) => edge(p, o.points[(i + 1) % o.points.length], `e${i}`));
+    o.points.forEach((p, i) => {
+      const side = outdoorSide(o, i);
+      if (side.length === 2) edge(p, side[1], `e${i}`);
+      else drawInkCurve(ctx, side.map(toScreen), { color: lineColor, width: lineWidth, seed: `${o.id}-e${i}` });
+    });
     // A porch's posts, holding up its roof.
     const posts = porchPosts(floor, o);
     if (posts.length > 0) {
@@ -280,6 +288,7 @@ export function OutdoorDraft({
   material,
   width,
   points,
+  curved = false,
   cursor,
   closes,
   zoom,
@@ -291,6 +300,8 @@ export function OutdoorDraft({
   material: OutdoorMaterial;
   width: number;
   points: Point[];
+  /** A bed with curved edges. */
+  curved?: boolean;
   cursor: Point | null;
   closes: boolean;
   zoom: number;
@@ -304,7 +315,7 @@ export function OutdoorDraft({
       sceneFunc={(context) => {
         const ctx = context._context;
         const toScreen = (p: Point) => worldToScreen(p, zoom, pan);
-        const shape: Outdoor = { id: "draft", kind, material, width, points: pts };
+        const shape: Outdoor = { id: "draft", kind, material, width, points: pts, ...(curved && { curves: curvesFor(floor, pts) }) };
         ctx.save();
         ctx.globalAlpha = 0.6;
         if (isSurface(kind) ? pts.length >= 3 : pts.length >= 2) drawOutdoor(ctx, floor, shape, { zoom, pan, font, color: BLUE_PENCIL });
@@ -373,13 +384,17 @@ export function OutdoorSides({ outdoor, zoom, pan, font }: { outdoor: Outdoor; z
         for (let i = 0; i < n; i++) {
           const a = pts[i];
           const b = pts[(i + 1) % pts.length];
-          const len = distance(a, b);
-          if (len < 0.5) continue;
-          const mid = toMid(a, b);
+          const across = distance(a, b);
+          if (across < 0.5) continue;
+          // Round a curve, its length is the edging it'd take.
+          const side = closed ? outdoorSide(outdoor, i) : [a, b];
+          const curve = side.length > 2;
+          const len = curve ? pathLength(side) : across;
+          const mid = curve ? side[Math.floor(side.length / 2)] : toMid(a, b);
           const out = closed ? (signed > 0 ? -1 : 1) : 1;
           const reach = (closed ? 0 : outdoorWidth(outdoor) / 2) * PIXELS_PER_FOOT * zoom + 12;
-          const nx = (-(b.y - a.y) / len) * out;
-          const ny = ((b.x - a.x) / len) * out;
+          const nx = (-(b.y - a.y) / across) * out;
+          const ny = ((b.x - a.x) / across) * out;
           const c = worldToScreen(mid, zoom, pan);
           ctx.fillText(formatFeetInches(len), c.x + nx * reach, c.y + ny * reach);
         }
@@ -474,7 +489,8 @@ export function OutdoorHits({
 
 /**
  * The selected one's corners (or a path's points), to drag; and a smaller knob on each side,
- * which pulls out a new corner there. Double-click a corner to take it out.
+ * which pulls out a new corner there. Double-click a corner to take it out. A bed's corners
+ * switch between square and curved with a click, and their knobs show which they are.
  */
 export function OutdoorHandles({
   outdoor,
@@ -483,6 +499,7 @@ export function OutdoorHandles({
   onStart,
   onDrag,
   onEnd,
+  onToggle,
   onRemove,
 }: {
   outdoor: Outdoor;
@@ -492,8 +509,11 @@ export function OutdoorHandles({
   onStart: (index: number, insert: boolean) => void;
   onDrag: (pointer: Point, free: boolean) => void;
   onEnd: () => void;
+  /** Clicked without dragging. */
+  onToggle?: (index: number) => void;
   onRemove: (index: number) => void;
 }) {
+  const bed = outdoor.kind === "bed";
   const pts = outdoor.points;
   const closed = isSurface(outdoor.kind);
   const min = closed ? 3 : 2;
@@ -505,15 +525,22 @@ export function OutdoorHandles({
     if (!container) return;
     onStart(index, insert);
     container.style.cursor = "grabbing";
+    const from = { x: e.evt.clientX, y: e.evt.clientY };
+    let dragging = insert;
     const move = (ev: MouseEvent) => {
+      // A hair's movement is still a click.
+      if (!dragging && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < 3) return;
+      dragging = true;
       const rect = container.getBoundingClientRect();
       onDrag({ x: ev.clientX - rect.left, y: ev.clientY - rect.top }, ev.metaKey || ev.ctrlKey);
     };
-    const up = () => {
+    const up = (ev: MouseEvent) => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       container.style.cursor = "";
       onEnd();
+      // (Not the second click of a double-click, which takes the corner out.)
+      if (!dragging && ev.detail < 2) onToggle?.(index);
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -528,7 +555,8 @@ export function OutdoorHandles({
         const a = pts[i];
         const b = pts[(i + 1) % pts.length];
         if (distance(a, b) * PIXELS_PER_FOOT * zoom < 28) return null;
-        const c = worldToScreen(toMid(a, b), zoom, pan);
+        const side = closed ? outdoorSide(outdoor, i) : [a, b];
+        const c = worldToScreen(side.length > 2 ? side[Math.floor(side.length / 2)] : toMid(a, b), zoom, pan);
         return (
           <Group key={`m${i}`}>
             <Circle x={c.x} y={c.y} radius={3.5} fill={PAPER} stroke={BLUE_PENCIL} strokeWidth={1.1} opacity={0.8} listening={false} />
@@ -549,7 +577,11 @@ export function OutdoorHandles({
         const c = worldToScreen(p, zoom, pan);
         return (
           <Group key={`v${i}`}>
-            <Circle x={c.x} y={c.y} radius={5.5} fill={PAPER} stroke={BLUE_PENCIL} strokeWidth={1.5} listening={false} />
+            {bed && !outdoor.curves?.[i] ? (
+              <Rect x={c.x - 4.75} y={c.y - 4.75} width={9.5} height={9.5} fill={PAPER} stroke={BLUE_PENCIL} strokeWidth={1.5} listening={false} />
+            ) : (
+              <Circle x={c.x} y={c.y} radius={5.5} fill={PAPER} stroke={BLUE_PENCIL} strokeWidth={1.5} listening={false} />
+            )}
             <Circle
               x={c.x}
               y={c.y}

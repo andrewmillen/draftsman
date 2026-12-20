@@ -1,4 +1,4 @@
-import type { Counter, Floor, Point, Room } from "./types";
+import type { Counter, CounterKind, Floor, Point, Room } from "./types";
 import { roomAt } from "./rooms";
 import { wallShift } from "./wallAxis";
 import { isRoomLine, wallBuild } from "./wallTypes";
@@ -10,6 +10,21 @@ import { isRoomLine, wallBuild } from "./wallTypes";
  */
 
 const EPS = 1e-9;
+
+/** What a closet's fitted with, as against a kitchen's cabinets. */
+export function isClosetKind(kind: CounterKind): boolean {
+  return kind === "rod" || kind === "shelves" || kind === "tall";
+}
+
+/** Whether it takes up floor: not upper cabinets or a closet rod, which have floor under them. */
+export function standsOnFloor(kind: CounterKind): boolean {
+  return kind !== "upper" && kind !== "rod";
+}
+
+/** Floor cabinets, which are cut to make room for a fridge dropped on them. */
+export function isCabinet(kind: CounterKind): boolean {
+  return kind === "base" || kind === "tall";
+}
 
 function sub(a: Point, b: Point): Point {
   return { x: a.x - b.x, y: a.y - b.y };
@@ -308,6 +323,18 @@ const CABINET_DEPTH_IN = 24;
 /** Depths a base run comes in: standard, then deeper for seating on the far side, to a bar's. */
 export const BASE_DEPTHS_IN = [25, 30, 36, 42, 48];
 export const UPPER_DEPTHS_IN = [12, 15, 24];
+
+/** The depths each kind of run is offered in (inches); the first is what one's drawn at, but for a built-in's. */
+export const RUN_DEPTHS_IN: Record<CounterKind, number[]> = {
+  base: BASE_DEPTHS_IN,
+  upper: UPPER_DEPTHS_IN,
+  rod: [24, 28],
+  shelves: [12, 16, 20, 24],
+  tall: [12, 18, 24],
+};
+
+/** How deep a run is drawn to start with (inches): clothes on hangers need 24", linens 16". */
+export const DEFAULT_RUN_DEPTH_IN: Record<CounterKind, number> = { base: 25, upper: 12, rod: 24, shelves: 16, tall: 24 };
 
 /** One of a run's angled corners: where its front is cut across, and which way that cut faces. */
 export type AngledCorner = { index: number; a: Point; b: Point; mid: Point; facing: Point };

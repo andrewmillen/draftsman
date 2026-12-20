@@ -111,14 +111,92 @@ export function pathPieces(points: Point[], width: number): Point[][] {
   return pts.slice(1).map((_, i) => [side(i, 1), side(i + 1, 1), side(i + 1, -1), side(i, -1)]);
 }
 
+/** Whether any of its corners is rounded off into a curve. */
+export function isCurved(o: Pick<Outdoor, "curves">): boolean {
+  return !!o.curves?.some(Boolean);
+}
+
+/** How far a curve's handles reach along a side: what makes a square with every corner curved a circle. */
+const CURVE_REACH = 0.39;
+
+/**
+ * Side `i` of an outline, from its corner to the next, as a line of points. Between two square
+ * corners it's straight. At a curved corner the edge runs smoothly through, turning evenly from
+ * the side before to the side after; at a square one it just ends.
+ */
+export function outdoorSide(o: Pick<Outdoor, "points" | "curves">, i: number): Point[] {
+  const pts = o.points;
+  const n = pts.length;
+  const j = (i + 1) % n;
+  const [a, b] = [pts[i], pts[j]];
+  const [curvedA, curvedB] = [!!o.curves?.[i], !!o.curves?.[j]];
+  const len = distance(a, b);
+  if (n < 3 || len < 1e-6 || (!curvedA && !curvedB)) return [a, b];
+  // Which way the edge runs through a curved corner: midway between its two sides' directions.
+  const through = (k: number): Point => {
+    const prev = pts[(k + n - 1) % n];
+    const next = pts[(k + 1) % n];
+    const [l1, l2] = [distance(prev, pts[k]) || 1, distance(pts[k], next) || 1];
+    const d1 = { x: (pts[k].x - prev.x) / l1, y: (pts[k].y - prev.y) / l1 };
+    const sum = { x: d1.x + (next.x - pts[k].x) / l2, y: d1.y + (next.y - pts[k].y) / l2 };
+    const l = Math.hypot(sum.x, sum.y);
+    // Doubling straight back: across the spike, rather than no way at all.
+    return l < 1e-6 ? { x: -d1.y, y: d1.x } : { x: sum.x / l, y: sum.y / l };
+  };
+  const reach = len * CURVE_REACH;
+  const ta = curvedA ? through(i) : null;
+  const tb = curvedB ? through(j) : null;
+  let c1 = ta && { x: a.x + ta.x * reach, y: a.y + ta.y * reach };
+  let c2 = tb && { x: b.x - tb.x * reach, y: b.y - tb.y * reach };
+  // Out of a square corner, it heads straight for the curve at the other end.
+  c1 ??= { x: a.x + (c2!.x - a.x) * 0.5, y: a.y + (c2!.y - a.y) * 0.5 };
+  c2 ??= { x: b.x + (c1.x - b.x) * 0.5, y: b.y + (c1.y - b.y) * 0.5 };
+  const steps = Math.max(8, Math.min(32, Math.ceil(len * 3)));
+  return Array.from({ length: steps + 1 }, (_, k) => {
+    if (k === 0) return a;
+    if (k === steps) return b;
+    const t = k / steps;
+    const [w0, w1, w2, w3] = [(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t * t, t ** 3];
+    return {
+      x: w0 * a.x + w1 * c1.x + w2 * c2.x + w3 * b.x,
+      y: w0 * a.y + w1 * c1.y + w2 * c2.y + w3 * b.y,
+    };
+  });
+}
+
+/** A surface's outline as it's built, its curves followed. */
+export function outdoorOutline(o: Pick<Outdoor, "points" | "curves">): Point[] {
+  if (!isCurved(o)) return o.points;
+  return o.points.flatMap((_, i) => outdoorSide(o, i).slice(0, -1));
+}
+
+/** Whether a point is against a wall of the house. */
+function againstWall(faces: [Point, Point][], p: Point): boolean {
+  return faces.some(([a, b]) => distance(p, nearestOnSegment(p, a, b)) < 0.1);
+}
+
+/** Whether a corner is against a wall of the house. */
+export function onWallFace(floor: Floor, p: Point): boolean {
+  return againstWall(wallFaces(floor), p);
+}
+
+/**
+ * Which corners to curve when a bed's edges are: all those clear of the house. The ones against
+ * its walls stay square, so the side along a wall stays straight.
+ */
+export function curvesFor(floor: Floor, points: Point[]): boolean[] {
+  const faces = wallFaces(floor);
+  return points.map((p) => !againstWall(faces, p));
+}
+
 /** The ground it covers: its outline, or for a path, its slabs. */
 export function outdoorPolygons(o: Outdoor): Point[][] {
-  if (isSurface(o.kind)) return o.points.length >= 3 ? [o.points] : [];
+  if (isSurface(o.kind)) return o.points.length >= 3 ? [outdoorOutline(o)] : [];
   return pathPieces(o.points, outdoorWidth(o));
 }
 
 export function outdoorArea(o: Outdoor): number {
-  if (isSurface(o.kind)) return polygonArea(o.points);
+  if (isSurface(o.kind)) return polygonArea(outdoorOutline(o));
   return pathLength(o.points) * outdoorWidth(o);
 }
 
@@ -343,6 +421,13 @@ function nearestAxis(p: Point, candidates: Point[], axis: "x" | "y", tol: number
     }
   }
   return best;
+}
+
+/** An outline with a corner that's on top of the one before it dropped, along with whether it was curved. */
+export function mergeCorners(points: Point[], curves?: boolean[]): { points: Point[]; curves?: boolean[] } {
+  const n = points.length;
+  const keep = points.map((p, i) => distance(p, points[(i + n - 1) % n]) > 1e-3);
+  return { points: points.filter((_, i) => keep[i]), ...(curves && { curves: curves.filter((_, i) => keep[i]) }) };
 }
 
 /** Drops repeated points (a double-click lands twice) and, for an outline, a last point back on the first. */
