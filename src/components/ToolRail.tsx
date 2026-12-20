@@ -2,7 +2,7 @@
 
 import { useActiveFloor, usePlanStore } from "@/lib/store";
 import type { Tool } from "@/lib/types";
-import { EraserIcon, LockIcon, MultiSelectIcon, SelectIcon, SketchIcon, TextIcon, TrashIcon } from "./ui/Icons";
+import { EraserIcon, EyeIcon, EyeOffIcon, LockIcon, MultiSelectIcon, SelectIcon, SketchIcon, TextIcon, TrashIcon } from "./ui/Icons";
 import { NOTE_SIZE_ORDER, NOTE_SIZES } from "@/lib/notes";
 import { FLOATING_SURFACE, Tooltip } from "./ui/primitives";
 
@@ -84,7 +84,6 @@ export default function ToolRail() {
   const tool = usePlanStore((s) => s.tool);
   const setTool = usePlanStore((s) => s.setTool);
   const wallsLocked = usePlanStore((s) => s.layers.walls.locked);
-  const sketchLocked = usePlanStore((s) => s.layers.sketch.locked);
   const textLocked = usePlanStore((s) => s.layers.text.locked || !s.layers.text.visible);
   const noteSelected = usePlanStore((s) => s.selectedNoteId !== null);
 
@@ -105,8 +104,7 @@ export default function ToolRail() {
         <RailButton
           tool={SKETCH_TOOL}
           active={tool === "sketch"}
-          locked={sketchLocked}
-          lockedNote="the sketch is locked"
+          locked={false}
           tooltipSide="right"
           onClick={() => setTool("sketch")}
         />
@@ -119,18 +117,20 @@ export default function ToolRail() {
           onClick={() => setTool("text")}
         />
       </nav>
-      {tool === "sketch" && !sketchLocked && <SketchPanel />}
+      {tool === "sketch" && <SketchPanel />}
       {tool === "text" && !textLocked && !noteSelected && <TextPanel />}
     </div>
   );
 }
 
-/** The pencil's options: draw or rub out, the sketch on its own, and starting over. */
+/** The pencil's options: draw or rub out, how the sketch shows against the plan (or not at all), and starting over. */
 function SketchPanel() {
   const mode = usePlanStore((s) => s.sketchMode);
   const setMode = usePlanStore((s) => s.setSketchMode);
   const view = usePlanStore((s) => s.sketchView);
   const setView = usePlanStore((s) => s.setSketchView);
+  const visible = usePlanStore((s) => s.layers.sketch.visible);
+  const setLayer = usePlanStore((s) => s.setLayer);
   const clearSketch = usePlanStore((s) => s.clearSketch);
   const floor = useActiveFloor();
   const lines = (floor.sketch?.length ?? 0) + (floor.notes?.filter((n) => n.sketch).length ?? 0);
@@ -209,16 +209,28 @@ function SketchPanel() {
             it, or drag it to move it.
           </>
         )}
-        <span className="mt-1.5 block">Each floor has its own, under the plan. Hide it under View → Layers.</span>
+        <span className="mt-1.5 block">Each floor has its own, under the plan.</span>
       </p>
-      <button
-        onClick={clearSketch}
-        disabled={lines === 0}
-        className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-xl text-[12px] font-semibold text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
-      >
-        <TrashIcon size={15} />
-        Clear this floor&apos;s sketch
-      </button>
+      <div className="mt-2 flex gap-1">
+        <button
+          onClick={() => setLayer("sketch", { visible: !visible })}
+          aria-pressed={visible}
+          title={visible ? "Hide the sketch" : "Show the sketch"}
+          className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl text-[12px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200"
+        >
+          {visible ? <EyeIcon size={16} /> : <EyeOffIcon size={16} />}
+          {visible ? "Hide sketch" : "Show sketch"}
+        </button>
+        <button
+          onClick={clearSketch}
+          disabled={lines === 0}
+          title="Clear this floor's sketch"
+          className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl text-[12px] font-semibold text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:text-slate-300 disabled:hover:bg-transparent"
+        >
+          <TrashIcon size={15} />
+          Clear
+        </button>
+      </div>
     </section>
   );
 }

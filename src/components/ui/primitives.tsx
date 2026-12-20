@@ -1,5 +1,7 @@
 "use client";
 
+import { EyeIcon, EyeOffIcon } from "./Icons";
+
 /**
  * Shared interface pieces: floating surfaces, tooltips, pill chips and icon buttons. Everything
  * that floats over the drawing uses the same white card, rounded corners and soft shadow.
@@ -135,39 +137,38 @@ export function Row({ label, children }: { label: string; children: React.ReactN
   );
 }
 
-/** An on/off switch row, for menus. */
-export function SwitchRow({
+/** A menu row for something on the drawing, shown or hidden: press anywhere on it to flip the eye. */
+export function EyeRow({
   icon,
   label,
   description,
-  checked,
-  onChange,
+  title,
+  visible,
+  onToggle,
 }: {
   icon: React.ReactNode;
   label: string;
   description?: string;
-  checked: boolean;
-  onChange: () => void;
+  title?: string;
+  visible: boolean;
+  onToggle: () => void;
 }) {
   return (
     <button
       role="switch"
-      aria-checked={checked}
-      onClick={onChange}
-      className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200"
+      aria-checked={visible}
+      onClick={onToggle}
+      title={title ?? (visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`)}
+      className={`flex min-h-[34px] w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 ${
+        visible ? "text-slate-700" : "text-slate-400"
+      }`}
     >
-      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600">{icon}</span>
+      <span className="shrink-0">{icon}</span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium text-slate-800">{label}</span>
-        {description && <span className="block text-[11px] leading-snug text-slate-500">{description}</span>}
+        <span className="block text-[13.5px] font-medium leading-5">{label}</span>
+        {description && <span className="block text-[11.5px] leading-snug text-slate-500">{description}</span>}
       </span>
-      <span
-        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${checked ? "bg-brand-500" : "bg-slate-200"}`}
-      >
-        <span
-          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${checked ? "translate-x-[18px]" : "translate-x-0.5"}`}
-        />
-      </span>
+      <span className="shrink-0">{visible ? <EyeIcon size={17} /> : <EyeOffIcon size={17} />}</span>
     </button>
   );
 }

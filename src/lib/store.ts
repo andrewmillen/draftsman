@@ -1604,6 +1604,8 @@ export function restorePlan(persisted: unknown): PersistedPlan {
     if (!saved.layers?.cars) layers.cars = legacyLayers.entourage;
     delete legacyLayers.entourage;
   }
+  // The sketch can't be locked any more: only its own tool changes it.
+  layers.sketch = { ...layers.sketch, locked: false };
   if (!saved.layers && legacy.showDimensions === false) layers.dimensions = { visible: false, locked: false };
   const openingPresets = {
     door: { ...DEFAULT_PRESETS.door, ...saved.openingPresets?.door },

@@ -6,7 +6,10 @@ export type LayerId = "walls" | "fixtures" | "furniture" | "cars" | "outdoors" |
 
 export type LayerState = { visible: boolean; locked: boolean };
 
-export const LAYERS: { id: LayerId; label: string; canHide: boolean }[] = [
+/** The layers the View menu lists. The sketch's controls are in its own tool's panel instead. */
+export type ListedLayerId = Exclude<LayerId, "sketch">;
+
+export const LAYERS: { id: ListedLayerId; label: string; canHide: boolean }[] = [
   {
     id: "walls",
     label: "Walls & openings",
@@ -50,11 +53,6 @@ export const LAYERS: { id: LayerId; label: string; canHide: boolean }[] = [
   {
     id: "text",
     label: "Text",
-    canHide: true,
-  },
-  {
-    id: "sketch",
-    label: "Sketch",
     canHide: true,
   },
 ];

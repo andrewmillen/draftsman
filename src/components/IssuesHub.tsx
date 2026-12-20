@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePlanStore } from "@/lib/store";
 import type { Issue } from "@/lib/checks";
 import { applyFix, showIssue, useIssueStore, useOpenIssues } from "@/lib/issues";
-import { POPOVER_SURFACE, SwitchRow } from "./ui/primitives";
+import { EyeRow, POPOVER_SURFACE } from "./ui/primitives";
 import { RevisionCloudIcon } from "./ui/Icons";
 
 const LIST_WIDTH = 380;
@@ -143,12 +143,13 @@ function IssueList({
       </div>
 
       <div className="mt-1 border-t border-slate-100 pt-1">
-        <SwitchRow
+        <EyeRow
           icon={<RevisionCloudIcon size={18} />}
           label="Mark them on the drawing"
           description="Clouds around what won't work. With this list open, around everything."
-          checked={showMarkers}
-          onChange={toggleMarkers}
+          title={showMarkers ? "Hide the marks" : "Show the marks"}
+          visible={showMarkers}
+          onToggle={toggleMarkers}
         />
       </div>
     </div>

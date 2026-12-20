@@ -1024,14 +1024,6 @@ export const EraserIcon = (p: IconProps) => (
   </Svg>
 );
 
-/** A sheet on its own, the rest put away: the sketch shown alone. */
-export const IsolateIcon = (p: IconProps) => (
-  <Svg {...p}>
-    <rect x="4.5" y="4.5" width="15" height="15" rx="2" strokeDasharray="2.2 2.6" />
-    <path d="M8 15c1.2-2.3 2.4-3.3 3.7-2.9 1.3.4 2.3-.3 4.3-3.1" />
-  </Svg>
-);
-
 /** The Text tool: a lettered A over a baseline. */
 export const TextIcon = (p: IconProps) => (
   <Svg {...p}>

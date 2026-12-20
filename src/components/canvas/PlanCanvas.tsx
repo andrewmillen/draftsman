@@ -1387,7 +1387,7 @@ export default function PlanCanvas() {
     setErasing(null);
     setEraserAt(null);
   }
-  const sketching = tool === "sketch" && !layers.sketch.locked && !spaceHeld;
+  const sketching = tool === "sketch" && !spaceHeld;
 
   // Notes: the one being typed (new, with no id yet, or an existing one), the one being dragged,
   // and, with the sketch's Text, a note grabbed (moved if dragged, opened if just clicked) or a
@@ -2327,6 +2327,11 @@ export default function PlanCanvas() {
     // The sketch pencil draws wherever it goes down (drag the background with Space, or scroll, to pan).
     if (sketching && e.evt.button === 0) {
       mouseDownRef.current = null;
+      // Hidden, it comes back first; a pencil goes on to draw, but nothing unseen gets rubbed out or moved.
+      if (!layers.sketch.visible) {
+        usePlanStore.getState().setLayer("sketch", { visible: true });
+        if (sketchMode !== "pencil") return;
+      }
       const at = screenToWorld(pointer, zoom, pan);
       if (sketchMode === "eraser") {
         const note = noteAt(activeFloor, at, font, true, pxToFeet(ERASER_PX));
@@ -2919,8 +2924,8 @@ export default function PlanCanvas() {
   const sketchHint =
     tool !== "sketch"
       ? null
-      : layers.sketch.locked
-        ? "The sketch is locked · Unlock it under View → Layers to draw"
+      : !layers.sketch.visible
+        ? "The sketch is hidden · Draw to bring it back"
         : noteEdit
           ? "Enter to finish · ⇧Enter for a new line"
           : sketchMode === "eraser"
