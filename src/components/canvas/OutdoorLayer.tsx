@@ -28,6 +28,7 @@ const PATTERN: Record<OutdoorMaterial, GroundPattern | null> = {
   gravel: "gravel",
   boards: "deck",
   stones: null,
+  mulch: "mulch",
 };
 /** Control joints are cut across a concrete walk this far apart. */
 const WALK_JOINT_FT = 4;
@@ -137,7 +138,8 @@ export function drawOutdoor(ctx: CanvasRenderingContext2D, floor: Floor, o: Outd
       }
       ctx.restore();
     }
-    if (opts.label) letterSurface(ctx, o, { toScreen, px, font, color: color ?? GRAPHITE });
+    // A bed isn't lettered: it's plain to see, and its plants stand over the middle of it.
+    if (opts.label && o.kind !== "bed") letterSurface(ctx, o, { toScreen, px, font, color: color ?? GRAPHITE });
   } else {
     // A path: its two sides, squared off at its ends.
     pieces.forEach((piece, i) => {

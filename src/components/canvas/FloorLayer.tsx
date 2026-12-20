@@ -321,7 +321,7 @@ export default function FloorLayer({ floor, zoom, pan }: { floor: Floor; zoom: n
 }
 
 /** Outdoors: what a patio, deck, porch or path is laid with. */
-export type GroundPattern = "deck" | "pavers" | "concrete" | "gravel";
+export type GroundPattern = "deck" | "pavers" | "concrete" | "gravel" | "mulch";
 
 const DECK_BOARD = 0.5; // a 5½" board and its gap
 const PAVER = { along: 1.5, across: 1 }; // 12" × 18" pavers in running bond
@@ -372,6 +372,27 @@ function drawGravel(f: Frame) {
       } else {
         ctx.rect(x, y, dot, dot);
       }
+    }
+  }
+}
+
+/** Mulch: bark chips, little strokes lying every which way, sparser than gravel. */
+function drawMulch(f: Frame) {
+  const { ctx, bounds, scale } = f;
+  const base = 4 / 12;
+  const cell = base * 2 ** Math.max(0, Math.ceil(Math.log2(7 / (base * scale))));
+  const chip = Math.min(cell * 0.45, 3.5 / scale);
+  for (let i = Math.floor(bounds.u0 / cell); i * cell <= bounds.u1; i++) {
+    for (let j = Math.floor(bounds.v0 / cell); j * cell <= bounds.v1; j++) {
+      if (hash(i, j, 31) < 0.3) continue;
+      const x = (i + hash(i, j, 32)) * cell;
+      const y = (j + hash(i, j, 33)) * cell;
+      const a = hash(i, j, 34) * Math.PI;
+      const len = chip * (0.6 + hash(i, j, 35) * 0.8);
+      const dx = (Math.cos(a) * len) / 2;
+      const dy = (Math.sin(a) * len) / 2;
+      ctx.moveTo(x - dx, y - dy);
+      ctx.lineTo(x + dx, y + dy);
     }
   }
 }
@@ -442,6 +463,12 @@ export function drawGroundPattern(
       ctx.globalAlpha *= 0.9;
       drawGravel(frame);
       ctx.fill();
+      break;
+    case "mulch":
+      ctx.lineCap = "round";
+      ctx.lineWidth = (LINE_PX * 1.1) / scale;
+      drawMulch(frame);
+      ctx.stroke();
       break;
   }
   ctx.restore();

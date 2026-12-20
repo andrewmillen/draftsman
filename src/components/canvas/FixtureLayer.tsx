@@ -665,6 +665,12 @@ export function drawFixture(
       letter("REF", 0, 0);
       break;
     }
+    case "ev-charger": {
+      // A box on the wall, lettered as it's marked on an electrical plan.
+      box(-W, -D, W, D, "ev");
+      letter("EV", 0, 0);
+      break;
+    }
     case "island": {
       box(-W, -D, W, D, "i");
       // The cabinets under the top's overhang, dashed.

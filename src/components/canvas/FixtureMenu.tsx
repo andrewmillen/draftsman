@@ -219,7 +219,7 @@ export default function FixtureMenu({
         ))}
       </Row>
 
-      {(fixtureLayer(fixture.kind) === "furniture" || (fixtureLayer(fixture.kind) === "entourage" && !isPlant(fixture.kind))) && (
+      {(fixtureLayer(fixture.kind) === "furniture" || fixture.kind === "car") && (
         <div className="mb-1 flex items-center gap-2">
           <span className="w-11 shrink-0 text-[11px] font-medium text-slate-400">Angle</span>
           <AngleSlider
@@ -239,7 +239,7 @@ export default function FixtureMenu({
         </div>
       )}
 
-      {fixtureLayer(fixture.kind) !== "furniture" && fixtureLayer(fixture.kind) !== "entourage" && (
+      {fixtureLayer(fixture.kind) !== "furniture" && fixture.kind !== "car" && !isPlant(fixture.kind) && (
         <Row label="Angle">
           <AngleField key={fixture.rotation} degrees={fixture.rotation} onChange={onAngle} />
         </Row>

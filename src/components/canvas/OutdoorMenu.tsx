@@ -8,6 +8,7 @@ import {
   OUTDOOR_MATERIALS,
   PATH_WIDTHS_IN,
   SURFACE_KINDS,
+  isPatioKind,
   isSurface,
   outdoorArea,
   outdoorExtent,
@@ -93,7 +94,7 @@ export default function OutdoorMenu({
         </IconButton>
       </div>
 
-      {surface && (
+      {isPatioKind(outdoor.kind) && (
         <Row label="Type">
           {SURFACE_KINDS.map((k) => (
             <Chip key={k} active={outdoor.kind === k} onClick={() => onKind(k)} title={OUTDOOR_KINDS[k].description}>

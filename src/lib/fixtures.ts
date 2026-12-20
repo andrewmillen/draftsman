@@ -27,24 +27,35 @@ export type FixtureSize = { widthIn: number; depthIn: number };
 
 /**
  * Which set one belongs to, and so which tool places it: Bath (B), Appliances (A), Fireplaces
- * (E), Furniture (F), Stairs (T) or Entourage (L). Islands are casework, placed with the Counter tool
- * (C); columns are structure, placed with the Wall tool (W).
- *
- * Entourage is what an architect draws into a plan for scale and life, that doesn't come with the
- * house: trees, shrubs, cars.
+ * (E), Furniture (F), Stairs (T), Landscape (L) or Garage (G). Islands are casework, placed with
+ * the Counter tool (C); columns are structure, placed with the Wall tool (W).
  */
-export type FixtureCategory = "bath" | "appliance" | "fireplace" | "casework" | "furniture" | "structure" | "stair" | "entourage";
+export type FixtureCategory =
+  | "bath"
+  | "appliance"
+  | "fireplace"
+  | "casework"
+  | "furniture"
+  | "structure"
+  | "stair"
+  | "landscape"
+  | "garage";
 /** The categories with a tool of their own, each remembering what it places next. */
-export type PlacingCategory = "bath" | "appliance" | "fireplace" | "furniture" | "stair" | "entourage";
-export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "fireplace", "furniture", "stair", "entourage"];
+export type PlacingCategory = "bath" | "appliance" | "fireplace" | "furniture" | "stair" | "landscape" | "garage";
+export const PLACING_CATEGORIES: PlacingCategory[] = ["bath", "appliance", "fireplace", "furniture", "stair", "landscape", "garage"];
+
+/** The layers fixtures are drawn on. */
+export type FixtureLayerId = "fixtures" | "furniture" | "walls" | "cars" | "outdoors";
 
 /**
- * Which layer a kind is drawn on: furniture and entourage have their own, to hide for a clean
- * plan; columns and stairs go with the walls, as part of the building.
+ * Which layer a kind is drawn on: furniture and cars have their own, to hide for a clean plan;
+ * columns and stairs go with the walls, as part of the building; trees and shrubs with the rest
+ * outside. A car charger is wired in, so it's a fixture.
  */
-export function fixtureLayer(kind: FixtureKind): "fixtures" | "furniture" | "walls" | "entourage" {
+export function fixtureLayer(kind: FixtureKind): FixtureLayerId {
+  if (kind === "car") return "cars";
   const category = fixtureType(kind).category;
-  if (category === "entourage") return "entourage";
+  if (category === "landscape") return "outdoors";
   return category === "furniture" ? "furniture" : category === "structure" || category === "stair" ? "walls" : "fixtures";
 }
 
@@ -408,7 +419,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
   {
     id: "tree",
     label: "Tree",
-    category: "entourage",
+    category: "landscape",
     description: "A tree, drawn as its canopy from above with the trunk at its middle. Its size is the spread of its branches when grown. Keep big trees 10' or more from the house.",
     sizes: [10, 15, 20, 30].map((ft) => ({ widthIn: ft * 12, depthIn: ft * 12 })),
     sizeNames: { 120: "10'", 180: "15'", 240: "20'", 360: "30'" },
@@ -417,7 +428,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
   {
     id: "shrub",
     label: "Shrub",
-    category: "entourage",
+    category: "landscape",
     description: "A shrub or bush, as wide as it grows. A row of them makes a hedge.",
     sizes: [2, 3, 4, 6].map((ft) => ({ widthIn: ft * 12, depthIn: ft * 12 })),
     sizeNames: { 24: "2'", 36: "3'", 48: "4'", 72: "6'" },
@@ -426,7 +437,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
   {
     id: "car",
     label: "Car",
-    category: "entourage",
+    category: "garage",
     description:
       "A car, to check a garage or a driveway fits it. Its width takes in the mirrors. Leave about 3' beside it to open the doors and get out, and room to walk round the front.",
     // Wide as the body and both mirrors, long as bumper to bumper.
@@ -436,6 +447,14 @@ export const FIXTURE_TYPES: FixtureType[] = [
     ],
     sizeNames: { [CAR_SEDAN_WIDTH_IN]: "Mid-size sedan", 92: "Full-size SUV" },
     freeStanding: true,
+  },
+  {
+    id: "ev-charger",
+    label: "EV charger",
+    category: "garage",
+    description:
+      "A Level 2 charger on the wall, on its own 240V circuit. Put it near where the car's charging port will be: its cable reaches about 18'.",
+    sizes: [{ widthIn: 14, depthIn: 6 }],
   },
   {
     id: "fireplace",
@@ -606,6 +625,7 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   "desk-l": { widthIn: 60, depthIn: 60 },
   bookshelf: { widthIn: 36, depthIn: 12 },
   car: { widthIn: CAR_SEDAN_WIDTH_IN, depthIn: 192 },
+  "ev-charger": { widthIn: 14, depthIn: 6 },
   tree: { widthIn: 180, depthIn: 180 },
   shrub: { widthIn: 36, depthIn: 36 },
   post: { widthIn: 5.5, depthIn: 5.5 },
@@ -625,7 +645,8 @@ export const DEFAULT_PLACING_KINDS: Record<PlacingCategory, FixtureKind> = {
   fireplace: "fireplace",
   furniture: "bed",
   stair: "stair",
-  entourage: "tree",
+  landscape: "tree",
+  garage: "car",
 };
 
 export function fixtureType(kind: FixtureKind): FixtureType {

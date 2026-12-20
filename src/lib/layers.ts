@@ -2,7 +2,7 @@
  * The drawing is built up in layers, like sheets of tracing paper: each can be hidden, or
  * locked so it can't be changed by accident while you work on another.
  */
-export type LayerId = "walls" | "fixtures" | "furniture" | "entourage" | "outdoors" | "floors" | "rooms" | "dimensions" | "text" | "sketch";
+export type LayerId = "walls" | "fixtures" | "furniture" | "cars" | "outdoors" | "floors" | "rooms" | "dimensions" | "text" | "sketch";
 
 export type LayerState = { visible: boolean; locked: boolean };
 
@@ -23,8 +23,8 @@ export const LAYERS: { id: LayerId; label: string; canHide: boolean }[] = [
     canHide: true,
   },
   {
-    id: "entourage",
-    label: "Entourage",
+    id: "cars",
+    label: "Cars",
     canHide: true,
   },
   {
@@ -63,7 +63,7 @@ export const DEFAULT_LAYERS: Record<LayerId, LayerState> = {
   walls: { visible: true, locked: false },
   fixtures: { visible: true, locked: false },
   furniture: { visible: true, locked: false },
-  entourage: { visible: true, locked: false },
+  cars: { visible: true, locked: false },
   outdoors: { visible: true, locked: false },
   floors: { visible: true, locked: false },
   rooms: { visible: true, locked: false },

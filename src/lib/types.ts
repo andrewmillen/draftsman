@@ -137,6 +137,7 @@ export type FixtureKind =
   | "desk-l"
   | "bookshelf"
   | "car"
+  | "ev-charger"
   | "tree"
   | "shrub"
   | "post"
@@ -211,7 +212,7 @@ export type Floor = {
   openings: Opening[];
   fixtures: Fixture[];
   counters: Counter[];
-  /** Patios, decks, porches and paths, outside. (Trees and shrubs are fixtures.) */
+  /** Patios, decks, porches, paths and planting beds, outside. (Trees and shrubs are fixtures.) */
   outdoors?: Outdoor[];
   /** A rough sketch in red pencil, to plan the floor over: just lines, nothing built. */
   sketch?: SketchStroke[];
@@ -231,15 +232,18 @@ export type Note = { id: string; at: Point; text: string; size: NoteSize; sketch
 /** One pencil stroke of a floor's sketch: the points it passes through, in feet. */
 export type SketchStroke = { id: string; points: Point[] };
 
-/** What's built outside: a patio, deck or porch (an outline) or a path (a line, with a width). */
-export type OutdoorKind = "patio" | "deck" | "porch" | "path";
-/** What it's paved, decked or laid with. */
-export type OutdoorMaterial = "concrete" | "pavers" | "gravel" | "boards" | "stones";
+/**
+ * What's laid out outside: a patio, deck, porch or planting bed (an outline) or a path (a line,
+ * with a width).
+ */
+export type OutdoorKind = "patio" | "deck" | "porch" | "bed" | "path";
+/** What it's paved, decked or laid with (a bed: what's spread between the plants). */
+export type OutdoorMaterial = "concrete" | "pavers" | "gravel" | "boards" | "stones" | "mulch";
 
 export type Outdoor = {
   id: string;
   kind: OutdoorKind;
-  /** A patio, deck or porch: its outline's corners, in order. A path: the points along its middle. */
+  /** A patio, deck, porch or bed: its outline's corners, in order. A path: the points along its middle. */
   points: Point[];
   material?: OutdoorMaterial;
   /** A path's width (feet). */
@@ -260,7 +264,9 @@ export type Tool =
   | "furniture"
   | "stair"
   | "patio"
-  | "entourage"
+  | "landscape"
   | "path"
+  | "bed"
+  | "garage"
   | "sketch"
   | "text";

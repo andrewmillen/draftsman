@@ -562,6 +562,15 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <path d="M8.5 11.5 6.5 12.5v1.5l2-.5M23.5 11.5l2 1v1.5l-2-.5" {...thin} />
         </>
       )}
+      {kind === "ev-charger" && (
+        <>
+          <path d="M2 4.5h28" strokeWidth={2.6} opacity={0.35} />
+          <rect x="9.5" y="6" width="13" height="8" rx="1.5" />
+          <path d="M16.8 7.4 14.4 10.4h3.2l-2.4 3" {...thin} />
+          <path d="M22.5 11c3.5 0 5 2.5 5 5.5 0 4-3 6-6.5 6s-5.5 1.5-5.5 4 2 3.5 4.5 3.5" {...thin} />
+          <rect x="18" y="26.5" width="4" height="4" rx="1" {...thin} />
+        </>
+      )}
       {kind === "desk" && (
         <>
           <rect x="3.5" y="4.5" width="25" height="12" rx="1" />
@@ -935,6 +944,23 @@ export const LandscapeIcon = (p: IconProps) => (
   </Svg>
 );
 
+/** A garage's front, its overhead door shut: the Garage tool. */
+export const GarageIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3 10.5 12 4l9 6.5V20H3Z" />
+    <path d="M6.5 20v-7.5h11V20" />
+    <path d="M6.5 15h11M6.5 17.5h11" strokeWidth={1.1} />
+  </Svg>
+);
+
+/** A car from above: the Cars layer. */
+export const CarIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M8.5 21.5h7a2.5 2.5 0 0 0 2.5-2.5V7c0-2.6-2-4.5-6-4.5S6 4.4 6 7v12a2.5 2.5 0 0 0 2.5 2.5Z" />
+    <path d="M8 8.5h8l-1.3 3.2v5.3l1 2.2H8.3l1-2.2v-5.3Z" strokeWidth={1.1} />
+  </Svg>
+);
+
 /** Each patio, deck, porch or path, from above, for picking one. */
 export function OutdoorKindIcon({ kind, size = 28, className }: { kind: string; size?: number; className?: string }) {
   const thin = { strokeWidth: 1.1 };
@@ -960,6 +986,14 @@ export function OutdoorKindIcon({ kind, size = 28, className }: { kind: string; 
           <rect x="4.2" y="17.8" width="2.8" height="2.8" fill="currentColor" stroke="none" />
           <rect x="25" y="17.8" width="2.8" height="2.8" fill="currentColor" stroke="none" />
           <path d="M1.5 4.5v19h29v-19" {...thin} strokeDasharray="2.4 1.8" />
+        </>
+      )}
+      {kind === "bed" && (
+        <>
+          <path d="M4 5.5h24v9c0 7-6 12.5-13 12.5H4Z" />
+          <path d={scallopPath(11, 12.5, 4, 7)} {...thin} />
+          <path d={scallopPath(19.5, 15, 3.2, 6)} {...thin} />
+          <path d="M8 21.5l1.4-.6M13 23l1.2.5M19.5 21.5l.9-1M6.5 17l1-.8M24.5 9l.8.9M15.5 8l1.3-.2" {...thin} opacity={0.6} />
         </>
       )}
       {kind === "path" && (

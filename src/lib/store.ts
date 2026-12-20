@@ -40,7 +40,7 @@ import {
 import { LEGACY_BUILDS, WALL_BUILDS, WALL_BUILD_ORDER, WALL_TYPES, classifyWalls, wallBuild } from "./wallTypes";
 import { reseatOnMovedWalls } from "./reseat";
 import { copyItems, pasteItems, pasteOffset, type Clip } from "./clipboard";
-import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN } from "./catalog";
+import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN, GARAGE_DOOR_WIDTHS_IN } from "./catalog";
 import { outwardSide } from "./openingPlacement";
 import { guessSite, readSite, today, type Site } from "./sun";
 import {
@@ -132,6 +132,9 @@ export type PlanState = {
   sunStudy: { day: number; minutes: number };
   /** Whether the sun study is showing. Not saved: a plan opens as a plain drawing. */
   sunOn: boolean;
+  /** What the Garage and Landscape tools were last on, to come back to. Not saved. */
+  lastGarage: GaragePick;
+  lastLandscape: LandscapePick;
   /** Plan issues the user has said are fine as they are (see checks.ts), by issue id. */
   ignoredIssues: string[];
   /** Whether problems are marked on the drawing with revision clouds. */
@@ -337,6 +340,10 @@ export type PlanState = {
   toggleFloorBelow: () => void;
   setLayer: (id: LayerId, patch: Partial<LayerState>) => void;
   setDoorPreset: (patch: Partial<OpeningPresets["door"]>) => void;
+  /** Puts the Garage tool on a garage door, a car or an EV charger. */
+  pickGarage: (pick: GaragePick) => void;
+  /** Puts the Landscape tool on a tree, a shrub, a planting bed or a path. */
+  pickLandscape: (pick: LandscapePick) => void;
   setWindowPreset: (patch: Partial<OpeningPresets["window"]>) => void;
   /**
    * Sets what the next fixture is: `kind` becomes what its tool places next, and `size` is
@@ -482,7 +489,13 @@ export function presetWallThicknessIn(preset: WallPreset, build: WallBuild): num
 
 /** The tool that places a category of fixture, and the other way round. */
 export function toolCategory(tool: Tool): PlacingCategory | null {
-  return tool === "bath" || tool === "appliance" || tool === "fireplace" || tool === "furniture" || tool === "stair" || tool === "entourage"
+  return tool === "bath" ||
+    tool === "appliance" ||
+    tool === "fireplace" ||
+    tool === "furniture" ||
+    tool === "stair" ||
+    tool === "landscape" ||
+    tool === "garage"
     ? tool
     : null;
 }
@@ -502,9 +515,50 @@ export function placingFixtureKind(
 }
 
 export type OpeningPresets = {
-  door: { style: DoorStyle; widthIn: number };
+  /**
+   * The door tool's next door. A garage door is placed with it too, picked from the Garage tool:
+   * then `house` keeps the house door it was on, to go back to, and `garageWidthIn` the garage
+   * door's last width.
+   */
+  door: { style: DoorStyle; widthIn: number; house?: { style: DoorStyle; widthIn: number }; garageWidthIn?: number };
   window: { style: WindowStyle; widthIn: number };
 };
+
+/** What the Garage tool puts in, in the order Z steps through them. */
+export type GaragePick = "door" | "car" | "ev-charger";
+export const GARAGE_ORDER: GaragePick[] = ["door", "car", "ev-charger"];
+/** What the Landscape tool puts in, in the order L steps through them. */
+export type LandscapePick = "tree" | "shrub" | "bed" | "path";
+export const LANDSCAPE_ORDER: LandscapePick[] = ["tree", "shrub", "bed", "path"];
+
+/** The door preset for a garage door, keeping the house door it was on to go back to. */
+function garageDoorPreset(door: OpeningPresets["door"]): OpeningPresets["door"] {
+  const widthIn = GARAGE_DOOR_WIDTHS_IN.includes(door.garageWidthIn ?? 0) ? door.garageWidthIn! : GARAGE_DOOR_WIDTHS_IN[1];
+  return { ...door, style: "garage", widthIn, garageWidthIn: widthIn, house: { style: door.style, widthIn: door.widthIn } };
+}
+
+/** Back from a garage door to the house door the Door tool was on. */
+function houseDoorPreset(door: OpeningPresets["door"]): OpeningPresets["door"] {
+  const house = door.house && door.house.style !== "garage" ? door.house : DEFAULT_PRESETS.door;
+  return { ...door, style: house.style, widthIn: house.widthIn };
+}
+
+/** Whether the tool is placing a garage door (the Door tool, set by the Garage tool). */
+export function placingGarageDoor(state: { tool: Tool; openingPresets: OpeningPresets }): boolean {
+  return state.tool === "door" && state.openingPresets.door.style === "garage";
+}
+
+/** What the Garage tool is on: a garage door, or the kind it places. */
+export function garagePickNow(state: { tool: Tool; openingPresets: OpeningPresets; fixturePreset: FixturePreset }): GaragePick | null {
+  if (placingGarageDoor(state)) return "door";
+  return state.tool === "garage" ? (state.fixturePreset.kinds.garage as GaragePick) : null;
+}
+
+/** What the Landscape tool is on: a tree or shrub, a bed or a path. */
+export function landscapePickNow(state: { tool: Tool; fixturePreset: FixturePreset }): LandscapePick | null {
+  if (state.tool === "bed" || state.tool === "path") return state.tool;
+  return state.tool === "landscape" ? (state.fixturePreset.kinds.landscape as LandscapePick) : null;
+}
 const DEFAULT_PRESETS: OpeningPresets = {
   door: { style: "single", widthIn: DEFAULT_DOOR_WIDTH_IN },
   window: { style: "double-hung", widthIn: DEFAULT_WINDOW_WIDTH_IN },
@@ -616,6 +670,8 @@ const planStore: StateCreator<PlanState> = (set, get) => {
     gridSize: DEFAULT_GRID_SIZE,
     fitPending: false,
     sunOn: false,
+    lastGarage: "door",
+    lastLandscape: "tree",
     sketchMode: "pencil",
     noteSize: "medium",
     sketchView: "plan",
@@ -1280,9 +1336,24 @@ const planStore: StateCreator<PlanState> = (set, get) => {
       return !!clip && pasteHere(clip);
     },
 
-    setTool: (tool) =>
-      set((state) => ({
+    setTool: (picked) =>
+      set((state) => {
+        let tool = picked;
+        let openingPresets = state.openingPresets;
+        const door = openingPresets.door;
+        // The Garage tool comes back to what it was last on: a garage door is the Door tool's.
+        if (tool === "garage" && state.lastGarage === "door") {
+          tool = "door";
+          if (door.style !== "garage") openingPresets = { ...openingPresets, door: garageDoorPreset(door) };
+        } else if (tool === "door" && door.style === "garage" && picked === "door") {
+          // The Door tool, from a garage door: back to the house door it was on.
+          openingPresets = { ...openingPresets, door: houseDoorPreset(door) };
+        }
+        // Likewise the Landscape tool, to a bed or a path.
+        if (tool === "landscape" && (state.lastLandscape === "bed" || state.lastLandscape === "path")) tool = state.lastLandscape;
+        return {
         tool,
+        openingPresets,
         ...NO_SELECTION,
         // The plan comes back for any other tool, since it's what they work on: seen through, over
         // the sketch, so it can still be traced.
@@ -1291,6 +1362,35 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         ...(tool === "sketch" && !state.layers.sketch.visible
           ? { layers: { ...state.layers, sketch: { ...state.layers.sketch, visible: true } } }
           : {}),
+        };
+      }),
+    pickGarage: (pick) =>
+      set((state) => {
+        const door = state.openingPresets.door;
+        if (pick === "door")
+          return {
+            tool: "door",
+            lastGarage: pick,
+            openingPresets: { ...state.openingPresets, door: door.style === "garage" ? door : garageDoorPreset(door) },
+            ...NO_SELECTION,
+          };
+        return {
+          tool: "garage",
+          lastGarage: pick,
+          // Off a garage door, the Door tool goes back to the house door it was on.
+          openingPresets: door.style === "garage" ? { ...state.openingPresets, door: houseDoorPreset(door) } : state.openingPresets,
+          fixturePreset: { ...state.fixturePreset, kinds: { ...state.fixturePreset.kinds, garage: pick } },
+          ...NO_SELECTION,
+        };
+      }),
+    pickLandscape: (pick) =>
+      set((state) => ({
+        tool: pick === "bed" || pick === "path" ? pick : "landscape",
+        lastLandscape: pick,
+        ...(pick === "tree" || pick === "shrub"
+          ? { fixturePreset: { ...state.fixturePreset, kinds: { ...state.fixturePreset.kinds, landscape: pick } } }
+          : {}),
+        ...NO_SELECTION,
       })),
     toggleGrid: () => set((state) => ({ showGrid: !state.showGrid })),
     toggleFloorBelow: () => set((state) => ({ showFloorBelow: !state.showFloorBelow })),
@@ -1302,7 +1402,7 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         // Likewise a fixture, when fixtures are locked or hidden.
         if (id === "fixtures" && (layers.fixtures.locked || !layers.fixtures.visible)) return { layers, selectedFixtureId: null, selectedCounterId: null };
         if (id === "furniture" && (layers.furniture.locked || !layers.furniture.visible)) return { layers, selectedFixtureId: null };
-        if (id === "entourage" && (layers.entourage.locked || !layers.entourage.visible)) return { layers, selectedFixtureId: null };
+        if (id === "cars" && (layers.cars.locked || !layers.cars.visible)) return { layers, selectedFixtureId: null };
         if (id === "outdoors" && (layers.outdoors.locked || !layers.outdoors.visible))
           return { layers, selectedFixtureId: null, selectedOutdoorId: null };
         // And a room being named, when room labels are hidden or locked.
@@ -1313,9 +1413,12 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         return { layers };
       }),
     setDoorPreset: (patch) =>
-      set((state) => ({
-        openingPresets: { ...state.openingPresets, door: { ...state.openingPresets.door, ...patch } },
-      })),
+      set((state) => {
+        const door = { ...state.openingPresets.door, ...patch };
+        // A garage door's width is kept apart from the house doors'.
+        if (door.style === "garage") door.garageWidthIn = door.widthIn;
+        return { openingPresets: { ...state.openingPresets, door } };
+      }),
     setWindowPreset: (patch) =>
       set((state) => ({
         openingPresets: { ...state.openingPresets, window: { ...state.openingPresets.window, ...patch } },
@@ -1495,6 +1598,12 @@ export function restorePlan(persisted: unknown): PersistedPlan {
   // Layers added since the plan was saved start out shown; the old dimensions switch carries over.
   const legacy = saved as { showDimensions?: boolean };
   const layers = { ...DEFAULT_LAYERS, ...(saved.layers ?? {}) };
+  // The Entourage layer (trees, shrubs and cars) became Cars: trees and shrubs went back outdoors.
+  const legacyLayers = layers as Record<string, LayerState>;
+  if (legacyLayers.entourage) {
+    if (!saved.layers?.cars) layers.cars = legacyLayers.entourage;
+    delete legacyLayers.entourage;
+  }
   if (!saved.layers && legacy.showDimensions === false) layers.dimensions = { visible: false, locked: false };
   const openingPresets = {
     door: { ...DEFAULT_PRESETS.door, ...saved.openingPresets?.door },
@@ -1503,8 +1612,10 @@ export function restorePlan(persisted: unknown): PersistedPlan {
   const savedFixtures = saved.fixturePreset;
   // Each tool's next kind, if it's one of that tool's (older plans saved a single kind).
   const savedKinds = { ...savedFixtures?.kinds } as Partial<Record<PlacingCategory, FixtureKind>>;
-  // The Entourage tool was the Landscape tool.
-  savedKinds.entourage ??= (savedFixtures?.kinds as Partial<Record<string, FixtureKind>> | undefined)?.landscape;
+  // For a while trees, shrubs and cars were all placed with an Entourage tool.
+  const entourage = (savedFixtures?.kinds as Partial<Record<string, FixtureKind>> | undefined)?.entourage;
+  if (entourage === "car") savedKinds.garage ??= entourage;
+  else if (entourage) savedKinds.landscape ??= entourage;
   const legacyKind = (savedFixtures as { kind?: FixtureKind } | undefined)?.kind;
   if (legacyKind && FIXTURE_KINDS.includes(legacyKind)) {
     const c = fixtureType(legacyKind).category;

@@ -37,7 +37,7 @@ export function RailButton({
       <button
         onClick={onClick}
         aria-pressed={active}
-        className={`relative flex w-[60px] flex-col items-center gap-1 rounded-xl py-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 ${
+        className={`relative flex w-[60px] flex-col items-center gap-1 rounded-xl py-1.5 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 ${
           active ? "bg-brand-50 text-brand-600" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
         }`}
       >
@@ -71,7 +71,7 @@ const SKETCH_TOOL: RailTool = {
 const TEXT_TOOL: RailTool = {
   id: "text",
   label: "Text",
-  shortcut: "G",
+  shortcut: "Z",
   tip: "Letter a note anywhere on the plan",
   Icon: TextIcon,
 };

@@ -36,8 +36,13 @@ import { boxFrom, combine, itemAt, itemsInBox } from "@/lib/selection";
 import { describeClip } from "@/lib/clipboard";
 import {
   EMPTY_SELECTION,
+  GARAGE_ORDER,
+  LANDSCAPE_ORDER,
   WALL_PRESET_ORDER,
+  garagePickNow,
+  landscapePickNow,
   placingFixtureKind,
+  placingGarageDoor,
   presetFixtureSize,
   presetWallThicknessIn,
   toolCategory,
@@ -90,6 +95,7 @@ import {
   OUTDOOR_KINDS,
   SURFACE_KINDS,
   cleanPoints,
+  isPatioKind,
   isSurface,
   outdoorMaterial,
   outdoorPolygons,
@@ -126,6 +132,7 @@ import {
   outsideChimney,
   stepSizeChoice,
   fixtureLayer,
+  type FixtureLayerId,
   isPlant,
   fixturePoint,
   fixtureType,
@@ -192,8 +199,19 @@ function rectCorners({ start, end }: { start: Point; end: Point }): Point[] {
 }
 
 /** The key that places (and steps through) a fixture's kind: B, A, F; an island's is C. */
-const CATEGORY_KEY = { bath: "B", appliance: "A", fireplace: "E", furniture: "F", casework: "C", structure: "W", stair: "T", entourage: "L" } as const;
-const KEY_TOOLS = { b: "bath", a: "appliance", e: "fireplace", f: "furniture", t: "stair", l: "entourage" } as const;
+const CATEGORY_KEY = {
+  bath: "B",
+  appliance: "A",
+  fireplace: "E",
+  furniture: "F",
+  casework: "C",
+  structure: "W",
+  stair: "T",
+  landscape: "L",
+  // G steps what the Garage tool puts in, not a car or charger that's selected.
+  garage: null,
+} as const;
+const KEY_TOOLS = { b: "bath", a: "appliance", e: "fireplace", f: "furniture", t: "stair", l: "landscape" } as const;
 
 const COUNTER_KIND_ORDER = ["base", "upper", "island"] as const;
 /** How deep each kind of run is, in feet. */
@@ -293,7 +311,8 @@ function contextualHint({
     case "appliance":
     case "fireplace":
     case "furniture":
-    case "entourage":
+    case "landscape":
+    case "garage":
       if (selectedFixture)
         return `${selectedFixture.key ? `${selectedFixture.key} for the next type, ` : ""}Tab for the next size · R turns it, ⇧R by 15° · Arrow keys nudge · Click elsewhere to add another`;
       return `Click to add a ${placingFixture} · ${
@@ -323,6 +342,7 @@ function contextualHint({
       return hasWalls ? `Click a wall to add a ${placing} · Snaps to center and even spacing, ⌘ for free` : "Draw some walls first (W)";
     case "patio":
     case "path":
+    case "bed":
     case "sketch":
     case "text":
       return "";
@@ -473,50 +493,37 @@ export default function PlanCanvas() {
   const fixturesEditable = layers.fixtures.visible && !layers.fixtures.locked;
   const furnitureEditable = layers.furniture.visible && !layers.furniture.locked;
   const outdoorsEditable = layers.outdoors.visible && !layers.outdoors.locked;
-  const entourageEditable = layers.entourage.visible && !layers.entourage.locked;
-  /** Whether a fixture of this kind can be picked and moved (its layer is shown and unlocked). */
-  const canEditKind = (kind: FixtureKind) => {
-    const layer = fixtureLayer(kind);
-    return layer === "furniture"
+  const carsEditable = layers.cars.visible && !layers.cars.locked;
+  const layerEditable = (layer: FixtureLayerId) =>
+    layer === "furniture"
       ? furnitureEditable
       : layer === "walls"
         ? canEditWalls
-        : layer === "entourage"
-          ? entourageEditable
-          : fixturesEditable;
-  };
-  // The tool's own layer: furniture for Furniture; fixtures for Bath, Appliances and Counters.
+        : layer === "cars"
+          ? carsEditable
+          : layer === "outdoors"
+            ? outdoorsEditable
+            : fixturesEditable;
+  /** Whether a fixture of this kind can be picked and moved (its layer is shown and unlocked). */
+  const canEditKind = (kind: FixtureKind) => layerEditable(fixtureLayer(kind));
   const placingCategory = toolCategory(tool);
+  const placingKindNow = placingCategory ? fixturePreset.kinds[placingCategory] : null;
   // The Wall tool set to columns places them like fixtures.
   const columnMode = tool === "wall" && wallPreset.build === "column";
-  const toolLayer =
-    tool === "patio" || tool === "path"
+  // The tool's own layer: what it places goes on (furniture for Furniture, cars for a car...).
+  const toolLayer: FixtureLayerId | null =
+    tool === "patio" || tool === "path" || tool === "bed"
       ? "outdoors"
-      : placingCategory === "entourage"
-        ? "entourage"
-      : placingCategory === "furniture"
-        ? "furniture"
-        : placingCategory === "stair"
-          ? "walls"
-          : placingCategory || tool === "counter"
-            ? "fixtures"
-            : null;
-  const toolEditable =
-    toolLayer === "furniture"
-      ? furnitureEditable
-      : toolLayer === "fixtures"
-        ? fixturesEditable
-        : toolLayer === "walls"
-          ? canEditWalls
-          : toolLayer === "outdoors"
-            ? outdoorsEditable
-            : toolLayer === "entourage"
-              ? entourageEditable
-              : true;
-  // The Patio tool, and Landscape set to paths, draw an outline or a line, a click at a time.
-  const outdoorKindNow: OutdoorKind | null = tool === "patio" ? outdoorPreset.surface : tool === "path" ? "path" : null;
+      : placingKindNow
+        ? fixtureLayer(placingKindNow)
+        : tool === "counter"
+          ? "fixtures"
+          : null;
+  const toolEditable = toolLayer ? layerEditable(toolLayer) : true;
+  // The Patio tool, and Landscape set to beds or paths, draw an outline or a line, a click at a time.
+  const outdoorKindNow: OutdoorKind | null =
+    tool === "patio" ? outdoorPreset.surface : tool === "path" ? "path" : tool === "bed" ? "bed" : null;
   // Placing a sink, range or dishwasher: an island takes one, rather than catching the click.
-  const placingKindNow = placingCategory ? fixturePreset.kinds[placingCategory] : null;
   const intoIslands = placingKindNow !== null && !!fixtureType(placingKindNow).inCounter;
 
   const font = useHandFont();
@@ -1486,7 +1493,7 @@ export default function PlanCanvas() {
     const state = usePlanStore.getState();
     const n = SURFACE_KINDS.length;
     const selected = selectedOutdoorNow();
-    if (selected && isSurface(selected.kind)) {
+    if (selected && isPatioKind(selected.kind)) {
       setSurfaceKind(selected, SURFACE_KINDS[(SURFACE_KINDS.indexOf(selected.kind) + step + n) % n]);
       return true;
     }
@@ -1745,7 +1752,7 @@ export default function PlanCanvas() {
     cycleRef.current = cycleOpeningType;
     widthCycleRef.current = cycleOpeningWidth;
     noteActionsRef.current = {
-      // Tab (or G again): the selected note's size, else what the Text tool letters next.
+      // Tab (or Z again): the selected note's size, else what the Text tool letters next.
       size: (step) => {
         const state = usePlanStore.getState();
         const note = activeFloor.notes?.find((n) => n.id === state.selectedNoteId);
@@ -1814,8 +1821,9 @@ export default function PlanCanvas() {
       c: "counter",
       t: "stair",
       p: "patio",
-      l: "entourage",
-      g: "text",
+      l: "landscape",
+      g: "garage",
+      z: "text",
     };
 
     function onKeyDown(e: KeyboardEvent) {
@@ -2019,15 +2027,16 @@ export default function PlanCanvas() {
           const current = usePlanStore.getState().tool;
           // D/S again while placing cycles the type; with a door (D) or window (S) selected, it
           // restyles that one instead of switching tools. (Esc first to switch.)
+          // (D on a garage door being placed goes back to the house's doors.)
           if (
             (shortcutTool === "door" || shortcutTool === "window") &&
-            (current === shortcutTool || selectedOpeningKind() === shortcutTool)
+            ((current === shortcutTool && !placingGarageDoor(usePlanStore.getState())) || selectedOpeningKind() === shortcutTool)
           ) {
             if (!e.repeat) cycleRef.current(shortcutTool, step);
             return;
           }
           // B, A or F again, or with one of its kind selected, steps through that set's types.
-          // G again steps the lettering size (of the selected note, if there is one).
+          // Z again steps the lettering size (of the selected note, if there is one).
           if (shortcutTool === "text" && (current === "text" || usePlanStore.getState().selectedNoteId)) {
             if (!e.repeat) noteActionsRef.current.size(step);
             return;
@@ -2035,13 +2044,27 @@ export default function PlanCanvas() {
           // P again steps what the Patio tool draws; with a patio selected, it changes that one.
           if (shortcutTool === "patio") {
             const o = selectedOutdoorNow();
-            if (current === "patio" || (o && isSurface(o.kind))) {
+            if (current === "patio" || (o && isPatioKind(o.kind))) {
               if (!e.repeat) fixtureActionsRef.current.surface(step);
               return;
             }
           }
           const category = KEY_TOOLS[key as keyof typeof KEY_TOOLS];
           const picked = selectedFixtureNow();
+          // G again steps the Garage tool: garage door, car, EV charger. L again steps Landscape:
+          // tree, shrub, bed, path (with a tree or shrub selected, it switches that one).
+          const planNow = usePlanStore.getState();
+          const garagePick = shortcutTool === "garage" ? garagePickNow(planNow) : null;
+          const landscapePick = shortcutTool === "landscape" && !(picked && isPlant(picked.kind)) ? landscapePickNow(planNow) : null;
+          if (garagePick || landscapePick) {
+            if (!e.repeat) {
+              if (garagePick) planNow.pickGarage(GARAGE_ORDER[(GARAGE_ORDER.indexOf(garagePick) + step + GARAGE_ORDER.length) % GARAGE_ORDER.length]);
+              else if (landscapePick)
+                planNow.pickLandscape(LANDSCAPE_ORDER[(LANDSCAPE_ORDER.indexOf(landscapePick) + step + LANDSCAPE_ORDER.length) % LANDSCAPE_ORDER.length]);
+              if (lastPointerRef.current) setPlacementPointer({ pointer: lastPointerRef.current, free: false });
+            }
+            return;
+          }
           if (category && (current === category || (picked && fixtureType(picked.kind).category === category))) {
             if (!e.repeat) fixtureActionsRef.current.cycle(category, step);
             return;
@@ -2849,19 +2872,27 @@ export default function PlanCanvas() {
     }
     if (tool === "path") {
       if (outdoorDraft) return "Click at the next bend · Click the last point again (or press Enter) to finish · ⌫ takes one back, Esc to stop";
-      if (selectedOutdoor) return "Drag a point to reshape it · Click elsewhere to start another path";
-      return `Click to start a ${formatFeetInches(outdoorPreset.pathWidthIn / 12)} path, along its middle`;
+      if (selectedOutdoor) return "Drag a point to reshape it · Click elsewhere to start another path · L for a tree";
+      return `Click to start a ${formatFeetInches(outdoorPreset.pathWidthIn / 12)} path, along its middle · L for a tree`;
     }
-    if (tool === "entourage" && !selectedFixture && isPlant(fixturePreset.kinds.entourage)) {
-      const kind = fixturePreset.kinds.entourage;
+    if (tool === "bed") {
+      if (outdoorDraft)
+        return outdoorDraft.length >= 3
+          ? "Click the next corner · Click the first corner (or press Enter) to finish · ⌫ takes back a corner, Esc to stop"
+          : "Click the next corner · ⌫ takes back a corner, Esc to stop";
+      if (selectedOutdoor) return "Drag a corner to reshape it · Click elsewhere to draw another · L for a path";
+      return "Click the bed's first corner · Catches on the house's walls and corners, ⌘ for free · L for a path";
+    }
+    if (tool === "landscape" && !selectedFixture) {
+      const kind = fixturePreset.kinds.landscape;
       return `Click to add a ${fixtureSizeLabel(kind, presetFixtureSize(fixturePreset, kind))} ${fixtureType(kind).label.toLowerCase()} · Tab for the next size · L for the next type`;
     }
     if (tool === "select" && selectedOutdoor)
-      return `${isSurface(selectedOutdoor.kind) ? "P for the next type · " : ""}Drag to move it, a corner to reshape it · Double-click a corner to take it out · X removes`;
+      return `${isPatioKind(selectedOutdoor.kind) ? "P for the next type · " : ""}Drag to move it, a corner to reshape it · Double-click a corner to take it out · X removes`;
     return null;
   })();
   const outdoorMenuTarget = (() => {
-    if (!selectedOutdoor || outdoorGesture || outdoorDraft || !(tool === "select" || tool === "patio" || tool === "path")) return null;
+    if (!selectedOutdoor || outdoorGesture || outdoorDraft || !(tool === "select" || tool === "patio" || tool === "path" || tool === "bed")) return null;
     const pts = outdoorPolygons(selectedOutdoor)
       .flat()
       .map((p) => worldToScreen(p, zoom, pan));
@@ -2942,9 +2973,11 @@ export default function PlanCanvas() {
         ? null
         : toolLayer === "furniture"
           ? "Furniture"
-          : toolLayer === "entourage"
-            ? "Entourage"
-            : "Fixtures",
+          : toolLayer === "cars"
+            ? "Cars"
+            : toolLayer === "outdoors"
+              ? "Outdoors"
+              : "Fixtures",
     selectedFixture: selectedFixture
       ? {
           name: fixtureNoun(selectedFixture),
@@ -3281,18 +3314,18 @@ export default function PlanCanvas() {
               <>
             {sunOn && <SunShadow floor={activeFloor} zoom={zoom} pan={pan} />}
             {showFloorBelow && floorBelow && <WallLayer floor={floorBelow} zoom={zoom} pan={pan} ghost />}
-            {/* Outside, at grade: paths, patios, decks and porches, then trees and shrubs. */}
+            {/* Outside, at grade: beds, paths, patios, decks and porches, then trees and shrubs. */}
             {layers.outdoors.visible && (
-              <OutdoorDrawings floor={activeFloor} zoom={zoom} pan={pan} font={font} selectedId={selectedOutdoorId} />
-            )}
-            {layers.entourage.visible && (
-              <FixtureDrawings
-                floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => isPlant(f.kind)) }}
-                zoom={zoom}
-                pan={pan}
-                font={font}
-                selectedIds={fixtureIds}
-              />
+              <>
+                <OutdoorDrawings floor={activeFloor} zoom={zoom} pan={pan} font={font} selectedId={selectedOutdoorId} />
+                <FixtureDrawings
+                  floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => isPlant(f.kind)) }}
+                  zoom={zoom}
+                  pan={pan}
+                  font={font}
+                  selectedIds={fixtureIds}
+                />
+              </>
             )}
             {layers.floors.visible && <FloorLayer floor={activeFloor} zoom={zoom} pan={pan} />}
               </>
@@ -3348,10 +3381,10 @@ export default function PlanCanvas() {
                 selectedIds={fixtureIds}
               />
             )}
-            {/* Entourage that stands on a floor (a car in the garage), with the furniture. */}
-            {layers.entourage.visible && (
+            {/* Cars, in the garage or on the drive, with the furniture. */}
+            {layers.cars.visible && (
               <FixtureDrawings
-                floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => fixtureLayer(f.kind) === "entourage" && !isPlant(f.kind)) }}
+                floor={{ ...activeFloor, fixtures: activeFloor.fixtures.filter((f) => fixtureLayer(f.kind) === "cars") }}
                 zoom={zoom}
                 pan={pan}
                 font={font}

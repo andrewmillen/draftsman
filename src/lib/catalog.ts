@@ -52,7 +52,10 @@ function nextOf<T extends string>(list: { id: T }[], current: T | undefined, ste
   const i = Math.max(0, list.findIndex((s) => s.id === current));
   return list[(i + step + list.length) % list.length].id;
 }
-export const nextDoorStyle = (style: DoorStyle | undefined, step: 1 | -1 = 1) => nextOf(DOOR_STYLES, style ?? "single", step);
+/** The house's doors: all but the garage door, which the Garage tool places. */
+export const HOUSE_DOOR_STYLES = DOOR_STYLES.filter((s) => s.id !== "garage");
+export const nextDoorStyle = (style: DoorStyle | undefined, step: 1 | -1 = 1) =>
+  nextOf(style === "garage" ? DOOR_STYLES : HOUSE_DOOR_STYLES, style ?? "single", step);
 export const nextWindowStyle = (style: WindowStyle | undefined, step: 1 | -1 = 1) =>
   nextOf(WINDOW_STYLES, style ?? "double-hung", step);
 

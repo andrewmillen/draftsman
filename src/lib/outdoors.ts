@@ -3,8 +3,8 @@ import { distance, pointInPolygon, polygonArea } from "./geometry";
 import { computeWallOutlines } from "./wallOutlines";
 import { isRoomLine } from "./wallTypes";
 
-/** The kinds with an outline (drawn with the Patio tool), as against a path (Landscape). */
-export type SurfaceKind = Exclude<OutdoorKind, "path">;
+/** What the Patio tool draws: outlines built on. (A bed's outline is drawn with Landscape.) */
+export type SurfaceKind = "patio" | "deck" | "porch";
 export const SURFACE_KINDS: SurfaceKind[] = ["patio", "deck", "porch"];
 
 export const OUTDOOR_KINDS: Record<
@@ -26,6 +26,11 @@ export const OUTDOOR_KINDS: Record<
     description: "A covered porch: its floor, with a post at each corner that stands clear of the house to hold up the roof.",
     materials: ["boards", "concrete"],
   },
+  bed: {
+    label: "Planting bed",
+    description: "A bed for planting, mulched or graveled between the plants. Put shrubs and trees in it.",
+    materials: ["mulch", "gravel"],
+  },
   path: {
     label: "Path",
     description: "A path or walk, drawn along its middle: concrete, pavers, gravel or stepping stones.",
@@ -39,6 +44,7 @@ export const OUTDOOR_MATERIALS: Record<OutdoorMaterial, { label: string }> = {
   gravel: { label: "Gravel" },
   boards: { label: "Boards" },
   stones: { label: "Stepping stones" },
+  mulch: { label: "Mulch" },
 };
 
 /** Path widths on offer (inches): a garden path, a walk, a front walk two can use side by side. */
@@ -47,8 +53,14 @@ export const DEFAULT_PATH_WIDTH_IN = 36;
 /** A porch post's size (a 6×6). */
 export const PORCH_POST_FT = 5.5 / 12;
 
-export function isSurface(kind: OutdoorKind): kind is SurfaceKind {
+/** Whether it's an outline (a patio, deck, porch or bed), as against a path drawn along its middle. */
+export function isSurface(kind: OutdoorKind): boolean {
   return kind !== "path";
+}
+
+/** A patio, deck or porch: what the Patio tool draws, and its key steps through. */
+export function isPatioKind(kind: OutdoorKind): kind is SurfaceKind {
+  return (SURFACE_KINDS as OutdoorKind[]).includes(kind);
 }
 
 export function outdoorMaterial(o: Pick<Outdoor, "kind" | "material">): OutdoorMaterial {
@@ -128,9 +140,16 @@ export function outdoorAt(floor: Floor, p: Point): Outdoor | null {
   return null;
 }
 
-/** Paths first, then patios, decks and porches over them (a path runs up to a patio's edge). */
+/**
+ * Beds first, then paths over them (a path can run through a bed), then patios, decks and
+ * porches (a path runs up to a patio's edge).
+ */
 export function drawOrder(list: Outdoor[]): Outdoor[] {
-  return [...list.filter((o) => !isSurface(o.kind)), ...list.filter((o) => isSurface(o.kind))];
+  return [
+    ...list.filter((o) => o.kind === "bed"),
+    ...list.filter((o) => o.kind === "path"),
+    ...list.filter((o) => isPatioKind(o.kind)),
+  ];
 }
 
 /** The faces of the floor's walls (not room lines), as segments. */
