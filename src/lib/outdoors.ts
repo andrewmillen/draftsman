@@ -13,17 +13,17 @@ export const OUTDOOR_KINDS: Record<
 > = {
   patio: {
     label: "Patio",
-    description: "Paving on the ground: concrete, pavers or gravel. Lay it against the house or out in the yard.",
+    description: "Lay it against the house or out in the yard.",
     materials: ["pavers", "concrete", "gravel"],
   },
   deck: {
     label: "Deck",
-    description: "A deck of boards, open to the sky. The boards run along its longest side.",
+    description: "The boards run along its longest side.",
     materials: ["boards"],
   },
   porch: {
     label: "Porch",
-    description: "A covered porch: its floor, with a post at each corner that stands clear of the house to hold up the roof.",
+    description: "Adds a post at each corner that stands clear of the house, to hold up the roof.",
     materials: ["boards", "concrete"],
   },
   bed: {

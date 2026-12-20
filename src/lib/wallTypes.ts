@@ -36,7 +36,7 @@ export const WALL_BUILDS: Record<
   concrete: {
     label: "Concrete",
     name: "Concrete wall",
-    description: "Poured concrete: foundation, basement and retaining walls. 8\" is usual for a basement; go thicker where it holds back more earth.",
+    description: "For foundation, basement and retaining walls. 8\" is usual for a basement; go thicker where it holds back more earth.",
     thicknessesIn: [6, 8, 10, 12],
     defaultIn: 8,
   },
@@ -44,7 +44,7 @@ export const WALL_BUILDS: Record<
     label: "Brick",
     name: "Brick wall",
     description:
-      "Solid brick, drawn hatched as brick is in section. One wythe (a single brick's width) is 4\", two are 8\", three 12\"; an old solid-brick house is usually 8\" or more. Concrete block comes in the same sizes.",
+      "One wythe (a single brick's width) is 4\", two are 8\", three 12\"; an old solid-brick house is usually 8\" or more. Concrete block comes in the same sizes.",
     thicknessesIn: [4, 8, 12],
     defaultIn: 8,
   },
@@ -52,21 +52,21 @@ export const WALL_BUILDS: Record<
     label: "Stone",
     name: "Stone wall",
     description:
-      "Rubble stone laid in mortar, drawn as its stones. Thick, because it holds itself up: 16\" to 24\" in an old cottage, 12\" for a garden or veneer wall.",
+      "16\" to 24\" is usual in an old cottage, 12\" for a garden or veneer wall.",
     thicknessesIn: [12, 16, 18, 24],
     defaultIn: 18,
   },
   half: {
     label: "Half wall",
     name: "Half wall",
-    description: "A pony wall, about 42\" high: at a stair, or between a kitchen and the room beside it. It stops below where a plan is cut, so it's drawn light and open.",
+    description: "A pony wall, about 42\" high: at a stair, or between a kitchen and the room beside it.",
     thicknessesIn: [4.5],
     defaultIn: 4.5,
   },
   fence: {
     label: "Fence",
     name: "Fence",
-    description: "Boards on 4x4 posts, round a yard or a patio. Drawn as a line with its posts; it never makes a room.",
+    description: "Goes round a yard or a patio. It never makes a room.",
     thicknessesIn: [4],
     defaultIn: 4,
   },
@@ -74,7 +74,7 @@ export const WALL_BUILDS: Record<
     label: "Room line",
     name: "Room line",
     description:
-      "No wall at all: it splits an open space into rooms, like a kitchen, dining room and living room that run together. Drawn dashed; you walk straight across it.",
+      "Splits an open space into rooms, like a kitchen, dining room and living room that run together.",
     thicknessesIn: [0],
     defaultIn: 0,
   },

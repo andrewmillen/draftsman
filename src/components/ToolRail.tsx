@@ -209,7 +209,7 @@ function SketchPanel() {
             it, or drag it to move it.
           </>
         )}
-        <span className="mt-1.5 block">Each floor has its own, under the plan.</span>
+        <span className="mt-1.5 block">Each floor has its own.</span>
       </p>
       <div className="mt-2 flex gap-1">
         <button

@@ -145,14 +145,14 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "vanity",
     category: "bath",
     label: "Vanity",
-    description: `A cabinet with a sink, 21" deep. From ${DOUBLE_VANITY_IN}" wide it's a double, with a sink for two.`,
+    description: `From ${DOUBLE_VANITY_IN}" wide it's a double, with two sinks.`,
     sizes: [24, 30, 36, 48, 60, 72].map((widthIn) => ({ widthIn, depthIn: 21 })),
   },
   {
     id: "tub",
     category: "bath",
     label: "Tub",
-    description: "A built-in tub, walled in on three sides, with its drain at one end. Add a shower head and it's a tub-shower: it's drawn the same.",
+    description: "Walled in on three sides. Use it for a tub-shower too.",
     sizes: [
       { widthIn: 60, depthIn: 30 },
       { widthIn: 60, depthIn: 32 },
@@ -165,7 +165,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     category: "bath",
     label: "Freestanding",
     name: "Freestanding tub",
-    description: `A tub that stands on its own, finished all round, so it's set ${FREESTANDING_GAP_IN}" off the walls (to fit its filler and to clean behind) or out in the room. Its drain is in the middle.`,
+    description: `Set it ${FREESTANDING_GAP_IN}" off the walls (to fit its filler and to clean behind) or out in the room.`,
     sizes: [
       { widthIn: 59, depthIn: 28 },
       { widthIn: 59, depthIn: 30 },
@@ -178,7 +178,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "shower",
     category: "bath",
     label: "Shower",
-    description: 'A stall with a glass door or curtain on its open side. 30" square is the legal minimum; 36" is comfortable.',
+    description: '30" square is the legal minimum; 36" is comfortable.',
     sizes: [
       { widthIn: 32, depthIn: 32 },
       { widthIn: 36, depthIn: 36 },
@@ -201,7 +201,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Sink",
     name: "Farmhouse sink",
     description:
-      "A deep single bowl of fireclay with its front showing (a Belfast or apron-front sink), standing a little proud of the cabinets. The cottage kitchen's sink: set it under a window.",
+      "Also called a Belfast or apron-front sink. It stands a little proud of the cabinets. Set it under a window.",
     sizes: [30, 33, 36].map((widthIn) => ({ widthIn, depthIn: COUNTER_DEPTH_IN })),
     sizeNames: { 30: 'Farmhouse 30"', 33: 'Farmhouse 33"', 36: 'Farmhouse 36"' },
     inCounter: true,
@@ -211,7 +211,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "range",
     label: "Range",
     category: "appliance",
-    description: "A cooktop over an oven, standing in the counter run. Leave counter either side of it to set pots down: 12\" on one side and 15\" on the other is the rule of thumb.",
+    description: "Leave counter either side of it to set pots down: 12\" on one side and 15\" on the other is the rule of thumb.",
     sizes: [30, 36].map((widthIn) => ({ widthIn, depthIn: 26 })),
     inCounter: true,
   },
@@ -221,7 +221,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     name: "Range cooker",
     category: "appliance",
     description:
-      "A heavy cast-iron cooker that stays warm all day (AGA-style): two hotplates under insulated lids on top, ovens below, and a rail across the front for tea towels. It wants a chimney or flue behind it, often set in an old fireplace or a recess in the wall.",
+      "A cast-iron cooker that stays warm all day (AGA-style). It wants a chimney or flue behind it, often set in an old fireplace or a recess in the wall.",
     sizes: [
       { widthIn: 39, depthIn: 27 },
       { widthIn: 59, depthIn: 27 },
@@ -242,7 +242,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "dishwasher",
     label: "Dishwasher",
     category: "appliance",
-    description: "Under the counter, so it's drawn dashed. Keep it within 36\" of the sink, so dishes go straight from one to the other.",
+    description: "Keep it within 36\" of the sink, so dishes go straight from one to the other.",
     sizes: [18, 24].map((widthIn) => ({ widthIn, depthIn: 24 })),
     inCounter: true,
   },
@@ -252,7 +252,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     name: "Under-counter fridge",
     category: "appliance",
     description:
-      "A mini fridge for drinks or wine, under the counter like a dishwasher, so it's drawn dashed. 15\" fits a gap, 24\" a full cabinet's width. Handy at a bar or the end of an island, out of the cook's way.",
+      "15\" fits a gap, 24\" a full cabinet's width. Handy at a bar or the end of an island, out of the cook's way.",
     sizes: [15, 18, 24].map((widthIn) => ({ widthIn, depthIn: 24 })),
     inCounter: true,
   },
@@ -260,7 +260,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "washer",
     label: "Washer",
     category: "appliance",
-    description: "A clothes washer. 27\" wide is standard, 24\" compact. Put it beside the dryer, with 36\" clear in front to load it.",
+    description: "27\" wide is standard, 24\" compact. Put it beside the dryer, with 36\" clear in front to load it.",
     sizes: [
       { widthIn: 24, depthIn: 25 },
       { widthIn: 27, depthIn: 30 },
@@ -270,7 +270,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "dryer",
     label: "Dryer",
     category: "appliance",
-    description: "A clothes dryer, beside the washer. It needs an outside wall nearby for its vent (or a 240V outlet if it's a heat-pump dryer).",
+    description: "Put it beside the washer. It needs an outside wall nearby for its vent (or a 240V outlet if it's a heat-pump dryer).",
     sizes: [
       { widthIn: 24, depthIn: 25 },
       { widthIn: 27, depthIn: 30 },
@@ -281,7 +281,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Island",
     name: "Kitchen island",
     category: "casework",
-    description: "Base cabinets with a countertop, out in the room. Leave a 42\" aisle around it (48\" if two people cook) so doors and drawers can open with someone behind them.",
+    description: "Leave a 42\" aisle around it (48\" if two people cook) so doors and drawers can open with someone behind them.",
     sizes: [
       { widthIn: 48, depthIn: 24 },
       { widthIn: 72, depthIn: 36 },
@@ -340,7 +340,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "armchair",
     label: "Armchair",
     category: "furniture",
-    description: "An easy chair. Set a pair across from a sofa, or angle one into a corner.",
+    description: "Set a pair across from a sofa, or angle one into a corner.",
     sizes: [
       { widthIn: 30, depthIn: 32 },
       { widthIn: 36, depthIn: 36 },
@@ -365,7 +365,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     name: "Round dining table",
     category: "furniture",
     description:
-      "A round dining or breakfast table with its chairs: friendly for conversation, and with no corners it fits a small room or a bay. Leave 36\" from its edge to a wall so chairs can pull out.",
+      "With no corners, it fits a small room or a bay. Leave 36\" from its edge to a wall so chairs can pull out.",
     sizes: [{ widthIn: 42, depthIn: 42 }],
     sizeNames: { 42: "Round 4" },
     freeStanding: true,
@@ -376,7 +376,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Dining",
     name: "Dining table",
     category: "furniture",
-    description: "With its chairs. Leave 36\" from the table's edge to a wall so chairs can pull out, 44\" if people walk behind them.",
+    description: "Leave 36\" from the table's edge to a wall so chairs can pull out, 44\" if people walk behind them.",
     sizes: [
       { widthIn: 42, depthIn: 42 },
       { widthIn: 72, depthIn: 40 },
@@ -400,7 +400,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "L desk",
     name: "L-shaped desk",
     category: "furniture",
-    description: "A desk with a return: its long leg on the wall, the return down one side. Put in a corner, the return goes along the other wall; flip it to have the return on the other side. Leave 36\" behind the chair.",
+    description: "Leave 36\" behind the chair.",
     sizes: [
       { widthIn: 60, depthIn: 60 },
       { widthIn: 72, depthIn: 60 },
@@ -413,14 +413,14 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "bookshelf",
     label: "Bookshelf",
     category: "furniture",
-    description: "A bookcase against a wall, 12\" deep. Two or three side by side make a library wall.",
+    description: "Two or three side by side make a library wall.",
     sizes: [24, 36, 48].map((widthIn) => ({ widthIn, depthIn: 12 })),
   },
   {
     id: "tree",
     label: "Tree",
     category: "landscape",
-    description: "A tree, drawn as its canopy from above with the trunk at its middle. Its size is the spread of its branches when grown. Keep big trees 10' or more from the house.",
+    description: "Size controls the spread of branches when the tree is mature. Keep big trees 10' or more from the house.",
     sizes: [10, 15, 20, 30].map((ft) => ({ widthIn: ft * 12, depthIn: ft * 12 })),
     sizeNames: { 120: "10'", 180: "15'", 240: "20'", 360: "30'" },
     freeStanding: true,
@@ -429,7 +429,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "shrub",
     label: "Shrub",
     category: "landscape",
-    description: "A shrub or bush, as wide as it grows. A row of them makes a hedge.",
+    description: "Size controls how wide it grows. A row of them makes a hedge.",
     sizes: [2, 3, 4, 6].map((ft) => ({ widthIn: ft * 12, depthIn: ft * 12 })),
     sizeNames: { 24: "2'", 36: "3'", 48: "4'", 72: "6'" },
     freeStanding: true,
@@ -439,7 +439,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Car",
     category: "garage",
     description:
-      "A car, to check a garage or a driveway fits it. Its width takes in the mirrors. Leave about 3' beside it to open the doors and get out, and room to walk round the front.",
+      "Its width takes in the mirrors. Leave about 3' beside it to open the doors and get out, and room to walk round the front.",
     // Wide as the body and both mirrors, long as bumper to bumper.
     sizes: [
       { widthIn: CAR_SEDAN_WIDTH_IN, depthIn: 192 },
@@ -453,7 +453,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "EV charger",
     category: "garage",
     description:
-      "A Level 2 charger on the wall, on its own 240V circuit. Put it near where the car's charging port will be: its cable reaches about 18'.",
+      "Needs its own 240V circuit. Put it near where the car's charging port will be: its cable reaches about 18'.",
     sizes: [{ widthIn: 14, depthIn: 6 }],
   },
   {
@@ -461,7 +461,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Masonry",
     name: "Masonry fireplace",
     category: "fireplace",
-    description: `Brick or stone, its chimney up the wall behind it (on an outside wall, standing outside it). Code wants a hearth of brick or stone ${HEARTH_FRONT_IN}" out in front and ${HEARTH_SIDE_IN}" past each side of the opening: keep furniture and rugs off it.`,
+    description: `On an outside wall, its chimney stands outside. Code wants a hearth of brick or stone ${HEARTH_FRONT_IN}" out in front and ${HEARTH_SIDE_IN}" past each side of the opening: keep furniture and rugs off it.`,
     // A 36", 42" or 48" opening in its surround of masonry.
     sizes: [
       { widthIn: 60, depthIn: 24 },
@@ -475,7 +475,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Corner",
     name: "Corner fireplace",
     category: "fireplace",
-    description: `A masonry fireplace built across a corner, facing the room on the diagonal: it warms two seating areas and takes no wall. It runs the same distance down each wall, and wants the same hearth, ${HEARTH_FRONT_IN}" out in front of the opening.`,
+    description: `Faces the room on the diagonal, so it warms two seating areas and takes no wall. Code wants a hearth ${HEARTH_FRONT_IN}" out in front of the opening.`,
     // A 30", 36" or 42" opening across the corner; the size is how far it runs down each wall.
     sizes: [48, 54, 60].map((leg) => ({ widthIn: leg, depthIn: leg })),
     sizeNames: { 48: '30" opening', 54: '36" opening', 60: '42" opening' },
@@ -487,7 +487,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     name: "Inglenook fireplace",
     category: "fireplace",
     description:
-      "A big open fireplace you can step into: a wide recess in the chimney's masonry with a seat built in each side of the fire, under a great oak beam. The old heart of an English cottage. In a stone wall it's set back into the wall's depth.",
+      "A fireplace you can step into, with a seat built in each side of the fire. In a stone wall it's set back into the wall's depth.",
     sizes: [84, 96, 120].map((widthIn) => ({ widthIn, depthIn: INGLENOOK_DEPTH_IN })),
     sizeNames: { 84: "7' wide", 96: "8' wide", 120: "10' wide" },
   },
@@ -495,7 +495,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     id: "wood-stove",
     label: "Wood stove",
     category: "fireplace",
-    description: `A cast-iron stove on a hearth pad, its flue rising from the back (a Franklin stove is the old open-fronted kind). It stands ${STOVE_WALL_GAP_IN}" off the wall, as most need (check the stove's label), and the pad runs ${STOVE_PAD_FRONT_IN}" out in front.`,
+    description: `It stands ${STOVE_WALL_GAP_IN}" off the wall, as most need (check the stove's label), and its hearth pad runs ${STOVE_PAD_FRONT_IN}" out in front.`,
     sizes: [
       { widthIn: 20, depthIn: 24 },
       { widthIn: 24, depthIn: 28 },
@@ -509,7 +509,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Gas",
     name: "Gas fireplace",
     category: "fireplace",
-    description: "A sealed firebox behind glass, vented straight out through the wall, so no chimney: built into the wall or a framed surround. The long, low ones are linear fireplaces.",
+    description: "Vents straight out through the wall, so it needs no chimney. The long, low ones are linear fireplaces.",
     sizes: [36, 48, 60, 72].map((w) => ({ widthIn: w, depthIn: 20 })),
   },
   {
@@ -517,7 +517,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Wood",
     name: "Wood post",
     category: "structure",
-    description: "A timber post, drawn with a cross as wood is in section. 6x6 holds up a beam or a porch roof; 4x4 a deck or a pergola.",
+    description: "6x6 holds up a beam or a porch roof; 4x4 a deck or a pergola.",
     sizes: [3.5, 5.5, 7.5].map((s) => ({ widthIn: s, depthIn: s })),
     sizeNames: { 3.5: "4x4", 5.5: "6x6", 7.5: "8x8" },
   },
@@ -526,7 +526,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Steel",
     name: "Steel column",
     category: "structure",
-    description: "A round steel column (a lally column) under a beam: the usual post in a basement. Solid black, as steel is in section.",
+    description: "Goes under a beam: the usual post in a basement.",
     sizes: [3.5, 4, 5].map((s) => ({ widthIn: s, depthIn: s })),
     sizeNames: { 3.5: '3 1/2"', 4: '4"', 5: '5"' },
   },
@@ -535,7 +535,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Concrete",
     name: "Concrete column",
     category: "structure",
-    description: "A square poured concrete column or pier, stippled as concrete is in section.",
+    description: "",
     sizes: [12, 16, 24].map((s) => ({ widthIn: s, depthIn: s })),
     sizeNames: { 12: '12"', 16: '16"', 24: '24"' },
   },
@@ -544,7 +544,7 @@ export const FIXTURE_TYPES: FixtureType[] = [
     label: "Round",
     name: "Round column",
     category: "structure",
-    description: "A round concrete column, poured in a cardboard tube: under a deck, or standing free in a room.",
+    description: "Goes under a deck, or stands free in a room.",
     sizes: [10, 12, 16].map((s) => ({ widthIn: s, depthIn: s })),
     sizeNames: { 10: '10"', 12: '12"', 16: '16"' },
   },

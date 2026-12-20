@@ -66,24 +66,24 @@ import { RailButton, type RailTool } from "./ToolRail";
 
 /** The building itself: walls and what's set into them. */
 const SHELL_TOOLS: RailTool[] = [
-  { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls, room lines, fences and columns · press W again for the next type, ⇧W to go back", Icon: WallIcon },
-  { id: "door", label: "Door", shortcut: "D", tip: "Add doors · press D again for the next type, ⇧D to go back", Icon: DoorIcon },
-  { id: "window", label: "Window", shortcut: "S", tip: "Add windows · press S again for the next type, ⇧S to go back", Icon: WindowIcon },
-  { id: "stair", label: "Stair", shortcut: "T", tip: "Add stairs up to the floor above · press T again for the next type, ⇧T to go back", Icon: StairIcon },
+  { id: "wall", label: "Wall", shortcut: "W", tip: "Draw walls, room lines, fences and columns", Icon: WallIcon },
+  { id: "door", label: "Door", shortcut: "D", tip: "Add doors", Icon: DoorIcon },
+  { id: "window", label: "Window", shortcut: "S", tip: "Add windows", Icon: WindowIcon },
+  { id: "stair", label: "Stair", shortcut: "T", tip: "Add stairs up to the floor above", Icon: StairIcon },
 ];
 /** What goes in it. */
 const FITTING_TOOLS: RailTool[] = [
-  { id: "bath", label: "Bath", shortcut: "B", tip: "Add toilets, vanities, tubs and showers · press B again for the next type, ⇧B to go back", Icon: FixtureIcon },
-  { id: "counter", label: "Counter", shortcut: "C", tip: "Draw counters and cabinets along walls, or add an island · press C again for the next type, ⇧C to go back", Icon: CounterIcon },
-  { id: "appliance", label: "Appliance", shortcut: "A", tip: "Add the sink, range, fridge, dishwasher, bar fridge, washer and dryer · press A again for the next type, ⇧A to go back", Icon: ApplianceIcon },
-  { id: "fireplace", label: "Fireplace", shortcut: "E", tip: "Add a fireplace or wood stove, with its hearth · press E again for the next type, ⇧E to go back", Icon: FireplaceIcon },
-  { id: "furniture", label: "Furniture", shortcut: "F", tip: "Add beds, sofas, tables and chairs · press F again for the next type, ⇧F to go back", Icon: FurnitureIcon },
+  { id: "bath", label: "Bath", shortcut: "B", tip: "Add toilets, vanities, tubs and showers", Icon: FixtureIcon },
+  { id: "counter", label: "Counter", shortcut: "C", tip: "Draw counters and cabinets along walls, or add an island", Icon: CounterIcon },
+  { id: "appliance", label: "Appliance", shortcut: "A", tip: "Add the sink, range, fridge, dishwasher, bar fridge, washer and dryer", Icon: ApplianceIcon },
+  { id: "fireplace", label: "Fireplace", shortcut: "E", tip: "Add a fireplace or wood stove, with its hearth", Icon: FireplaceIcon },
+  { id: "furniture", label: "Furniture", shortcut: "F", tip: "Add beds, sofas, tables and chairs", Icon: FurnitureIcon },
 ];
 /** The garage, and outside the house. */
 const EXTERIOR_TOOLS: RailTool[] = [
-  { id: "garage", label: "Garage", shortcut: "G", tip: "Add garage doors, cars and an EV charger · press G again for the next type, ⇧G to go back", Icon: GarageIcon },
-  { id: "patio", label: "Patio", shortcut: "P", tip: "Draw patios, decks and porches · press P again for the next type, ⇧P to go back", Icon: PatioIcon },
-  { id: "landscape", label: "Landscape", shortcut: "L", tip: "Add trees and shrubs, or draw planting beds and paths · press L again for the next type, ⇧L to go back", Icon: LandscapeIcon },
+  { id: "garage", label: "Garage", shortcut: "G", tip: "Add garage doors, cars and an EV charger", Icon: GarageIcon },
+  { id: "patio", label: "Patio", shortcut: "P", tip: "Draw patios, decks and porches", Icon: PatioIcon },
+  { id: "landscape", label: "Landscape", shortcut: "L", tip: "Add trees and shrubs, or draw planting beds and paths", Icon: LandscapeIcon },
 ];
 
 /** Each placing tool's panel: its title and the key that steps through it. */
@@ -372,8 +372,7 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
         {type.description}
         {stair && (
           <span className="mt-1.5 block">
-            It climbs {RISERS} risers to the floor above (8&apos; ceilings), and shows there as the way down. Here it&apos;s
-            drawn to the break line, where the plan is cut, and dashed beyond.
+            It climbs {RISERS} risers to the floor above (8&apos; ceilings), and shows there as the way down.
           </span>
         )}
         <span className="mt-1.5 block">
@@ -390,9 +389,9 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
               : type.corner
                 ? "It fits into the nearest corner of the wall you click by."
                 : type.lLegIn
-                  ? "Its back finds the nearest wall; in a corner, its return goes along the other wall. Flip it for the return on the other side."
+                  ? "Its back finds the nearest wall; in a corner, its return (the short leg) goes along the other wall. Flip it for the return on the other side."
                 : type.wallGapIn
-                  ? `It stands ${type.wallGapIn}" off the nearest wall.`
+                  ? "It finds the nearest wall."
                   : sharesChimney(kind)
                     ? "Its back finds the nearest wall, and it lines up with a fireplace on the other side to share a chimney."
                     : "Its back finds the nearest wall."}{" "}
@@ -535,7 +534,7 @@ function CounterPanel() {
           </span>{" "}
           {preset.kind === "base"
             ? "Click along a wall to start a run and again to end it; it follows the walls round corners, so an L or a U is one run. Then set a sink, range and dishwasher into it with the Appliance tool (A)."
-            : "Hung on the wall above the counter. They're above where a plan is cut, so they're drawn dashed."}
+            : "Click along a wall to start a run and again to end it."}
           <span className="mt-1.5 block">Its ends catch on corners and on the edges of doors and windows.</span>
         </Note>
       )}

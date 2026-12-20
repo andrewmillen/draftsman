@@ -9,29 +9,29 @@ import type { DoorStyle, Opening, WindowStyle } from "./types";
  */
 
 export const DOOR_STYLES: { id: DoorStyle; label: string; description: string }[] = [
-  { id: "single", label: "Single", description: "One hinged leaf. The everyday interior door." },
-  { id: "double", label: "Double", description: "Two leaves meeting in the middle, for wide openings and closets." },
+  { id: "single", label: "Single", description: "The everyday interior door." },
+  { id: "double", label: "Double", description: "For wide openings and closets." },
   { id: "french", label: "French", description: "A glazed pair, usually opening onto a patio or between living spaces." },
   {
     id: "slider",
     label: "Sliding",
     description:
-      "A sliding glass patio door: two glass panels in a frame, one sliding past the other. Lets in light like a window and takes no swing space. 5' and 6' are the usual sizes; 8' for a wide opening.",
+      "Lets in light like a window and takes no swing space. 5' and 6' are the usual sizes; 8' for a wide opening.",
   },
   { id: "pocket", label: "Pocket", description: "Slides into the wall. Saves swing space in tight rooms, but needs clear wall beside it." },
   {
     id: "bifold",
     label: "Bifold",
     description:
-      "Panels hinged to each other that fold back against the jamb: the usual closet door. It folds out about half as far as a hinged door. From 4' wide it's a pair, folding to each side.",
+      "The usual closet door. It folds out about half as far as a hinged door. From 4' wide it's a pair, folding to each side.",
   },
   {
     id: "garage",
     label: "Garage",
     description:
-      "An overhead sectional door: panels that roll up on tracks to lie under the ceiling. 9' wide for one car, 16' for two, 24' for three, all 7' tall (8' fits a van or a lifted truck). The open door is dashed overhead, with the opener's rail running back from it.",
+      "9' wide for one car, 16' for two, 24' for three, all 7' tall (8' fits a van or a lifted truck).",
   },
-  { id: "opening", label: "Opening", description: "No door: a cased opening or archway, to join rooms while keeping them distinct." },
+  { id: "opening", label: "Opening", description: "Joins rooms while keeping them distinct." },
 ];
 
 export const WINDOW_STYLES: { id: WindowStyle; label: string; description: string }[] = [
@@ -39,7 +39,7 @@ export const WINDOW_STYLES: { id: WindowStyle; label: string; description: strin
   { id: "sliding", label: "Sliding", description: "Sashes slide sideways past each other. Simple and affordable, and suits wide, low openings." },
   { id: "casement", label: "Casement", description: "Hinged at the side and cranked outward, like a small door. Opens fully and seals tight, so it makes a good egress window." },
   { id: "fixed", label: "Fixed", description: "Doesn't open: a picture window. The most glass and view for the money, but no fresh air." },
-  { id: "bay", label: "Bay", description: "Three windows angled out from the wall, widening the room inside and adding a bench or sill seat." },
+  { id: "bay", label: "Bay", description: "Widens the room inside and adds a bench or sill seat." },
 ];
 
 export function windowStyleLabel(style: WindowStyle | undefined): string {

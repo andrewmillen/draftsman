@@ -345,7 +345,9 @@ export default function FixtureMenu({
 
       <IssueNotes issues={issues} />
 
-      <p className="mt-2.5 border-t border-slate-100 pt-2.5 text-[11px] leading-snug text-slate-500">{type.description}</p>
+      {type.description && (
+        <p className="mt-2.5 border-t border-slate-100 pt-2.5 text-[11px] leading-snug text-slate-500">{type.description}</p>
+      )}
     </div>
   );
 }
