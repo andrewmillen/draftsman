@@ -1,15 +1,20 @@
 import type { Fixture, FixtureKind, Floor, Point, Wall } from "./types";
-import { wallPolygon } from "./geometry";
+import { convexOverlap, wallPolygon } from "./geometry";
 import { roomAt } from "./rooms";
 import { angledCorners, counterPieces, isCabinet, standsOnFloor } from "./counters";
 import { wallEnds } from "./wallAxis";
 import {
   LANDING_FT as STAIR_LANDING_FT,
+  SPIRAL_DIAMETERS_IN,
   STAIR_WIDTHS_IN,
   isStair,
   reverseStair,
+  spanAs,
   stairPlan,
+  defaultRisers,
+  stairRisers,
   stairSizeIn,
+  stairSpanIn,
   stairTurn,
   stairWidth,
   turnsCorner,
@@ -595,6 +600,15 @@ export const FIXTURE_TYPES: FixtureType[] = [
     sizes: STAIR_WIDTHS_IN.map((w) => stairSizeIn("stair-winder", w)),
     landingCorner: true,
   },
+  {
+    id: "stair-spiral",
+    label: "Spiral",
+    name: "Spiral stair",
+    category: "stair",
+    description:
+      "Steps wound round a pole: the smallest footprint of all, but hard to carry furniture up. Code wants 26\" clear from the pole to the rail, which takes a 5' circle, and allows steps up to 9½\" high, so it needs fewer of them.",
+    sizes: SPIRAL_DIAMETERS_IN.map((d) => stairSizeIn("stair-spiral", d)),
+  },
 ];
 
 /**
@@ -650,6 +664,7 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   "stair-l": stairSizeIn("stair-l", STAIR_WIDTHS_IN[0]),
   "stair-u": stairSizeIn("stair-u", STAIR_WIDTHS_IN[0]),
   "stair-winder": stairSizeIn("stair-winder", STAIR_WIDTHS_IN[0]),
+  "stair-spiral": stairSizeIn("stair-spiral", SPIRAL_DIAMETERS_IN[0]),
 };
 
 /** What each placing tool starts on. */
@@ -710,8 +725,8 @@ export function nextFixtureKind(kind: FixtureKind, step: 1 | -1 = 1): FixtureKin
  */
 export function fixtureSizeLabel(kind: FixtureKind, size: FixtureSize): string {
   if (kind === "toilet") return size.depthIn <= 28 ? "Round" : "Elongated";
-  // A stair is known by how wide it is, whatever box that makes.
-  if (isStair(kind)) return formatStairWidth(stairWidthIn(kind, size));
+  // A stair is known by how wide it is, whatever box that makes; a spiral, by how far across.
+  if (isStair(kind)) return formatStairWidth(stairSpanIn({ kind, width: size.widthIn / 12, depth: size.depthIn / 12 }));
   const named = fixtureType(kind).sizeNames?.[size.widthIn];
   if (named) return named;
   if (kind === "sofa") return `${size.widthIn / 12}'`;
@@ -720,25 +735,21 @@ export function fixtureSizeLabel(kind: FixtureKind, size: FixtureSize): string {
   return `${size.widthIn}×${size.depthIn}`;
 }
 
-/** How wide a stair of this size is, in inches. */
-export function stairWidthIn(kind: StairKind, size: FixtureSize): number {
-  return Math.round(stairWidth({ kind, width: size.widthIn / 12, depth: size.depthIn / 12 }) * 12);
-}
-
 function formatStairWidth(inches: number): string {
   return inches % 12 === 0 ? `${inches / 12}'` : `${Math.floor(inches / 12)}'-${inches % 12}"`;
 }
 
 /**
  * The size to give a fixture changed to another kind: a stair keeps its width from one kind of
- * stair to the next; anything else takes `fallback` (the size last used for that kind).
+ * stair to the next (as its steps are given it); anything else takes `fallback` (the size last
+ * used for that kind).
  */
-export function sizeAs(from: Pick<Fixture, "kind" | "width" | "depth">, kind: FixtureKind, fallback: FixtureSize): FixtureSize {
-  if (isStair(from.kind) && isStair(kind)) {
-    // An L becoming a winder (or back) keeps where it turns, as near as it can.
-    const upper = turnsCorner(from.kind) && turnsCorner(kind) ? stairTurn(from).upper : undefined;
-    return stairSizeIn(kind, Math.round(stairWidth(from) * 12), upper);
-  }
+export function sizeAs(
+  from: Pick<Fixture, "kind" | "width" | "depth"> & Partial<Pick<Fixture, "well" | "risers">>,
+  kind: FixtureKind,
+  fallback: FixtureSize
+): FixtureSize {
+  if (isStair(from.kind) && isStair(kind)) return stairSizeIn(kind, spanAs(from, kind));
   return fallback;
 }
 
@@ -904,6 +915,26 @@ export function stairOnPlan(f: Fixture): {
 }
 
 /**
+ * Which sides a stair's bottom steps flare out to (left of its foot, then right, unmirrored):
+ * those with no wall in the way; if `flare`, as if it had them.
+ */
+export function stairFlareSides(floor: Floor, f: Fixture, flare = f.flare): [boolean, boolean] {
+  if (!flare || !isStair(f.kind) || f.kind === "stair-spiral") return [false, false];
+  const flip = f.mirrored ? -1 : 1;
+  const walls = floor.walls.flatMap((w) => {
+    if (isRoomLine(w)) return [];
+    const [a, b] = wallEnds(floor, w);
+    return a && b ? [wallPolygon(a, b, w.thickness)] : [];
+  });
+  const open = (i: number) => {
+    const { fills } = stairPlan({ ...f, flare }, [i === 0, i === 1]).flares;
+    const shapes = fills.map((poly) => poly.map(([u, v]) => fixturePoint(f, u * flip, v)));
+    return shapes.length > 0 && !shapes.some((s) => walls.some((w) => convexOverlap(s, w)));
+  };
+  return [open(0), open(1)];
+}
+
+/**
  * A stair climbed the other way, on the same footprint. An L turns a quarter turn to do it, so
  * its box's width and depth trade places: what was its second flight is now its first.
  */
@@ -921,13 +952,19 @@ export function reverseStairFixture(
 }
 
 /**
- * An L or a winder turning after a different tread: `upper` treads after the turn. The legs of
- * its box change length; the corner the landing sits in stays put (it's usually tucked into the
- * corner of two walls), and so does how wide the stair is.
+ * A stair given more or fewer steps, or (an L or a winder) turning after a different tread:
+ * `upper` treads after the turn. Its box changes; its back corner stays put (an L's landing is
+ * usually tucked into the corner of two walls, a straight stair's foot is where you come to it),
+ * and so does how wide the stair is.
  */
-export function stairTurnPatch(f: Fixture, upper: number): Pick<Fixture, "width" | "depth" | "center"> {
+export function stairPatch(
+  f: Fixture,
+  change: { upper?: number; risers?: number }
+): Pick<Fixture, "width" | "depth" | "center" | "risers"> {
   const kind = f.kind as StairKind;
-  const size = stairSizeIn(kind, Math.round(stairWidth(f) * 12), upper);
+  const risers = stairRisers({ kind, risers: change.risers ?? f.risers });
+  const upper = turnsCorner(kind) ? (change.upper ?? stairTurn(f).upper) : undefined;
+  const size = stairSizeIn(kind, stairSpanIn(f), { upper, wellIn: Math.round((f.well ?? 0) * 12), risers });
   const [width, depth] = [size.widthIn / 12, size.depthIn / 12];
   const { across, facing } = fixtureAxes(f.rotation);
   const flip = f.mirrored ? -1 : 1;
@@ -937,6 +974,7 @@ export function stairTurnPatch(f: Fixture, upper: number): Pick<Fixture, "width"
     width,
     depth,
     center: { x: f.center.x + across.x * du + facing.x * dv, y: f.center.y + across.y * du + facing.y * dv },
+    risers: risers === defaultRisers(kind) ? undefined : risers,
   };
 }
 

@@ -153,7 +153,8 @@ export type FixtureKind =
   | "stair"
   | "stair-l"
   | "stair-u"
-  | "stair-winder";
+  | "stair-winder"
+  | "stair-spiral";
 
 /**
  * A fixture set on the floor: a rectangle of `width` by `depth` (feet) around `center`, turned by
@@ -180,6 +181,12 @@ export type Fixture = {
   chimney?: "inside" | "outside";
   /** A U stair: the open well between its two flights (feet), its box that much wider. None when unset. */
   well?: number;
+  /** A stair: the steps (risers) it climbs to the floor above. Unset, enough for 8' ceilings. */
+  risers?: number;
+  /** A stair: which sides of it, as you go up, have a railing. None when unset. */
+  rails?: "left" | "right" | "both";
+  /** A stair: its bottom step flares out past its sides, round-ended. */
+  flare?: boolean;
 };
 
 /**

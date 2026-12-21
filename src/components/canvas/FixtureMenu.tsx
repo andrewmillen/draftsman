@@ -16,7 +16,7 @@ import {
   type FixtureSize,
   type FlipAxis,
 } from "@/lib/fixtures";
-import { STAIR_WELLS_IN, isStair, stairTurn, stairWidth, turnsCorner } from "@/lib/stairs";
+import { STAIR_WELLS_IN, isStair, riserLimits, stairCeilingFt, stairRisers, stairSpanIn, stairTurn, turnsCorner } from "@/lib/stairs";
 import { formatFeetInches } from "@/lib/units";
 import type { Issue } from "@/lib/checks";
 import IssueNotes from "../IssueNotes";
@@ -45,6 +45,10 @@ export default function FixtureMenu({
   onFlip,
   onReverse,
   onTurn,
+  onSteps,
+  onRails,
+  flareRoom,
+  onFlare,
   floorAbove,
   floorBelow,
   onMoveFloor,
@@ -75,6 +79,14 @@ export default function FixtureMenu({
   onReverse: () => void;
   /** An L or a winder: turn after a different tread, `upper` treads after the turn. */
   onTurn: (upper: number) => void;
+  /** A stair: climb to the floor above in this many steps (risers). */
+  onSteps: (risers: number) => void;
+  /** A stair: railings down these sides, as you go up (null for none). */
+  onRails: (rails: Fixture["rails"] | null) => void;
+  /** A stair: whether walls leave room either side for its bottom steps to flare. */
+  flareRoom: boolean;
+  /** A stair: flare its bottom step, or not. */
+  onFlare: (flare: boolean) => void;
   /** A stair: the name of the floor it climbs to, or null if there's none above yet. */
   floorAbove: string | null;
   /** The name of the floor below this one, or null if this is the lowest. */
@@ -100,7 +112,7 @@ export default function FixtureMenu({
   // A stair's size chips are its widths: one matches however its box is split round the turn.
   const sizeActive = (s: FixtureSize) =>
     stair
-      ? Math.abs(stairWidth({ kind: fixture.kind, width: s.widthIn / 12, depth: s.depthIn / 12 }) - stairWidth(fixture)) < 1 / 48
+      ? stairSpanIn({ kind: fixture.kind, width: s.widthIn / 12, depth: s.depthIn / 12 }) === stairSpanIn(fixture)
       : s.widthIn === size.widthIn && s.depthIn === size.depthIn;
   // Swap for another of the same sort: a toilet for a tub, not for a fridge.
   const siblings = kindsIn(type.category);
@@ -173,6 +185,11 @@ export default function FixtureMenu({
     setPinned({ left, top, key: shapeKey });
     onTurn(upper);
   };
+  const steps = stair ? { risers: stairRisers(fixture), ...riserLimits(fixture.kind) } : null;
+  const stepTo = (risers: number) => {
+    setPinned({ left, top, key: shapeKey });
+    onSteps(risers);
+  };
 
   return (
     <div
@@ -206,7 +223,7 @@ export default function FixtureMenu({
         </Row>
       )}
 
-      <Row label={stair ? "Width" : "Size"}>
+      <Row label={stair && fixture.kind !== "stair-spiral" ? "Width" : "Size"}>
         {sizeChoices(fixture.kind).map(({ kind: k, size: s }) => (
           <Chip
             key={`${k}-${s.widthIn}x${s.depthIn}`}
@@ -310,6 +327,56 @@ export default function FixtureMenu({
               {w === 0 ? "None" : `${w}"`}
             </Chip>
           ))}
+        </Row>
+      )}
+
+      {steps && (
+        <Row label="Steps">
+          <Chip disabled={steps.risers <= steps.min} onClick={() => stepTo(steps.risers - 1)} title="One step fewer, each a little taller">
+            −
+          </Chip>
+          <span
+            className="px-1 pt-1 text-[12px] text-slate-600"
+            title="Steps up to the floor above, and the tallest ceilings they climb past with no step over code height"
+          >
+            {steps.risers}, for {stairCeilingFt(fixture)}&apos; ceilings
+          </span>
+          <Chip disabled={steps.risers >= steps.max} onClick={() => stepTo(steps.risers + 1)} title="One step more, each a little lower">
+            +
+          </Chip>
+        </Row>
+      )}
+
+      {stair && fixture.kind !== "stair-spiral" && (
+        <Row label="Railing">
+          {(
+            [
+              [null, "None", "No railings drawn"],
+              ["left", "Left", "Down its left side, as you go up"],
+              ["right", "Right", "Down its right side, as you go up"],
+              ["both", "Both", "Down both sides"],
+            ] as const
+          ).map(([rails, label, title]) => (
+            <Chip key={label} active={(fixture.rails ?? null) === rails} onClick={() => onRails(rails)} title={title}>
+              {label}
+            </Chip>
+          ))}
+        </Row>
+      )}
+
+      {stair && fixture.kind !== "stair-spiral" && (
+        <Row label="Foot">
+          <Chip active={!fixture.flare} onClick={() => onFlare(false)} title="The bottom step as wide as the rest">
+            Plain
+          </Chip>
+          <Chip
+            active={!!fixture.flare}
+            disabled={!flareRoom}
+            onClick={() => onFlare(true)}
+            title={flareRoom ? "The bottom step rounds out past the side, wherever there's no wall" : "Walls either side leave no room to flare"}
+          >
+            Flared
+          </Chip>
         </Row>
       )}
 

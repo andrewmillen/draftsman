@@ -1,7 +1,7 @@
 import { GRAPHITE, INK, LETTER_SPACING_EM, PAPER, drawInkLine } from "@/lib/drafting";
 import type { Fixture, Point } from "@/lib/types";
 import { fixturePoint } from "@/lib/fixtures";
-import { stairPlan, type Local } from "@/lib/stairs";
+import { offsetPath, stairPlan, type Local } from "@/lib/stairs";
 
 /**
  * Which floor a stair is seen from. On the floor it climbs from ("up"), it's drawn to the break
@@ -31,6 +31,8 @@ type Options = {
    * high end of a flight there's floor, and whatever's on it (a closet, a desk) shows.
    */
   part?: "all" | "body" | "label" | "cut" | "overhead";
+  /** Which sides its flared bottom steps run out to (see stairFlareSides): none, unless said. */
+  flare?: [boolean, boolean];
 };
 
 /** The stretch of a segment (as fractions along it) inside a convex polygon, edges included. */
@@ -60,6 +62,24 @@ function insideConvex(a: Local, b: Local, poly: Local[]): [number, number] | nul
 
 const lerp = (a: Local, b: Local, t: number): Local => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
+/** A segment less any stretches of `gaps` that lie along it. */
+function openUp(a: Local, b: Local, gaps: [Local, Local][]): [Local, Local][] {
+  const len2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2;
+  if (len2 < 1e-12) return [];
+  const t = (p: Local) => ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / len2;
+  const off = (p: Local) => Math.abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / Math.sqrt(len2);
+  let pieces: [number, number][] = [[0, 1]];
+  for (const [g0, g1] of gaps) {
+    if (off(g0) > 1e-6 || off(g1) > 1e-6) continue;
+    const [lo, hi] = [Math.min(t(g0), t(g1)), Math.max(t(g0), t(g1))];
+    pieces = pieces.flatMap(([s, e]) => [
+      ...(lo > s ? [[s, Math.min(e, lo)] as [number, number]] : []),
+      ...(hi < e ? [[Math.max(s, hi), e] as [number, number]] : []),
+    ]).filter(([s, e]) => e - s > 1e-6);
+  }
+  return pieces.map(([s, e]) => [lerp(a, b, s), lerp(a, b, e)]);
+}
+
 /**
  * A stair's plan symbol: its treads ruled across between its strings, an arrow up the walk line
  * from the foot, and UP or DN lettered at the arrow's tail.
@@ -67,9 +87,10 @@ const lerp = (a: Local, b: Local, t: number): Local => [a[0] + (b[0] - a[0]) * t
 export function drawStair(
   ctx: CanvasRenderingContext2D,
   f: Fixture,
-  { toScreen, pxPerFoot, color, font, view, under = [], part = "all" }: Options
+  { toScreen, pxPerFoot, color, font, view, under = [], part = "all", flare }: Options
 ) {
-  const plan = stairPlan(f);
+  // Looking down from above, its bottom steps are out of sight, down on the floor below.
+  const plan = stairPlan(f, view === "up" ? flare : undefined);
   const flip = f.mirrored ? -1 : 1;
   const at = ([u, v]: Local) => toScreen(fixturePoint(f, u * flip, v));
   const ink = color ?? INK;
@@ -130,9 +151,16 @@ export function drawStair(
   // opening in this floor); from below, only up to the cut: past it, the floor runs on under the
   // flight overhead.
   if (cut) fill(view === "down" ? plan.outline : plan.below);
+  // Flared bottom steps: on the floor, under the cut, so in ink.
+  if (cut) {
+    plan.flares.fills.forEach(fill);
+    plan.flares.lines.forEach((line, i) => {
+      for (let k = 0; k < line.length - 1; k++) solid(line[k], line[k + 1], heavy, `f${i}-${k}`);
+    });
+  }
 
   const strings: [Local, Local][] = [
-    ...plan.outline.map((p, i) => [p, plan.outline[(i + 1) % plan.outline.length]] as [Local, Local]),
+    ...plan.outline.flatMap((p, i) => openUp(p, plan.outline[(i + 1) % plan.outline.length], plan.flares.open)),
     ...plan.dividers,
   ];
   const rule = (a: Local, b: Local, width: number, seed: string) => {
@@ -149,7 +177,25 @@ export function drawStair(
   };
   plan.risers.forEach(([a, b], i) => rule(a, b, fine, `r${i}`));
   strings.forEach(([a, b], i) => rule(a, b, heavy, `s${i}`));
+  // A railing: a narrow double line inside the side of the flight.
+  plan.rails.forEach((rail, i) =>
+    [-0.06, 0.06].forEach((d, j) => {
+      const line = offsetPath(rail, d);
+      for (let k = 0; k < line.length - 1; k++) rule(line[k], line[k + 1], fine * 0.8, `g${i}-${j}-${k}`);
+    })
+  );
   if (!cut) return;
+
+  // A spiral's pole runs up through the cut, so it's cut too: solid.
+  if (plan.pole) {
+    const c = at([0, 0]);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, Math.max(1.5, plan.pole * pxPerFoot), 0, Math.PI * 2);
+    ctx.fillStyle = ink;
+    ctx.fill();
+    ctx.restore();
+  }
 
   if (view === "up") {
     // The break line: a slant across the flight with a kink in it, run a little past each string.
@@ -165,14 +211,23 @@ export function drawStair(
   }
 
   // The arrow: from the foot to the break line going up, from the head all the way down.
-  const path = view === "up" ? [plan.walk[0], plan.cut] : [...plan.walk].reverse();
-  const last = path[path.length - 1];
-  const prev = path[path.length - 2];
+  const path = view === "up" ? plan.upPath : [...plan.walk].reverse();
+  // Stopped a little short of the break line (or the last riser), so its head reads clear of it:
+  // taken back along the path (a spiral's walk line is an arc, in short steps).
+  const line = [...path];
+  let short = 0.3;
+  while (line.length > 2) {
+    const [p, q] = [line[line.length - 2], line[line.length - 1]];
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (len > short) break;
+    short -= len;
+    line.pop();
+  }
+  const [prev, last] = [line[line.length - 2], line[line.length - 1]];
   const run = Math.hypot(last[0] - prev[0], last[1] - prev[1]) || 1;
   const dir: Local = [(last[0] - prev[0]) / run, (last[1] - prev[1]) / run];
-  // Stopped a little short of the break line (or the last riser), so its head reads clear of it.
-  const tip: Local = [last[0] - dir[0] * 0.3, last[1] - dir[1] * 0.3];
-  const line = [...path.slice(0, -1), tip];
+  const tip: Local = [last[0] - dir[0] * Math.min(short, run * 0.9), last[1] - dir[1] * Math.min(short, run * 0.9)];
+  line[line.length - 1] = tip;
   for (let i = 0; i < line.length - 1; i++) solid(line[i], line[i + 1], fine, `a${i}`, light);
   const barb = Math.max(0.22, Math.min(0.34, 7 / pxPerFoot));
   for (const side of [1, -1]) {

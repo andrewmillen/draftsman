@@ -36,7 +36,7 @@ import {
   sharesChimney,
   type PlacingCategory,
 } from "@/lib/fixtures";
-import { RISERS, isStair } from "@/lib/stairs";
+import { defaultRisers, isStair } from "@/lib/stairs";
 import { OUTDOOR_KINDS, OUTDOOR_MATERIALS, PATH_WIDTHS_IN, SURFACE_KINDS, outdoorMaterial } from "@/lib/outdoors";
 import { WALL_PRESET_ORDER, presetFixtureSize, presetWallThicknessIn } from "@/lib/store";
 import { DEFAULT_RUN_DEPTH_IN } from "@/lib/counters";
@@ -370,12 +370,12 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
       <TypeGrid
         types={kindsIn(category)}
         value={familyOf(kind)}
-        columns={stair ? 4 : 3}
+        columns={3}
         onPick={(kind) => setFixturePreset({ kind })}
         icon={(kind) => <FixtureKindIcon kind={kind} size={30} />}
       />
 
-      <WidthLabel label={stair ? "Width" : "Size"} />
+      <WidthLabel label={stair && kind !== "stair-spiral" ? "Width" : "Size"} />
       <div className="flex flex-wrap gap-1">
         {sizeChoices(kind).map(({ kind: k, size: s }) => (
           <Chip
@@ -397,7 +397,8 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
         {type.description}
         {stair && (
           <span className="mt-1.5 block">
-            It climbs {RISERS} risers to the floor above (8&apos; ceilings), and shows there as the way down.
+            It climbs {defaultRisers(kind)} steps to the floor above, enough for 8&apos; ceilings, and shows there as the way down.
+            Select it after to change its steps{kind === "stair-spiral" ? "" : ", add a railing or flare its bottom step"}.
           </span>
         )}
         <span className="mt-1.5 block">
@@ -406,6 +407,8 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
               ? "Its side finds the nearest wall."
               : kind === "stair-u"
                 ? "Its landing backs onto the nearest wall."
+                : kind === "stair-spiral"
+                  ? "It backs onto the nearest wall, and you step on from the front, on the left."
                 : "It backs onto the nearest wall, and its landing goes into a corner it's put beside."
             : type.inCounter
             ? "It sets into a counter, its back on the wall."

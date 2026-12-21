@@ -681,6 +681,13 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           {kind === "stair-l" ? <path d="M13 4v9H4" {...thin} /> : <path d="M13 4v9H4M13 13 4 7.8M13 13 7.8 4" {...thin} />}
         </>
       )}
+      {kind === "stair-spiral" && (
+        <>
+          <circle cx="16" cy="16" r="12.5" />
+          <circle cx="16" cy="16" r="1.6" fill="currentColor" />
+          <path d="M3.5 16h11M16 3.5v11M17.6 16h10.9M7.2 7.2l7.6 7.6M24.8 7.2l-7.6 7.6M7.2 24.8l7.6-7.6" {...thin} />
+        </>
+      )}
       {kind === "stair-u" && (
         <>
           <rect x="5" y="3" width="22" height="26" rx="0.5" />

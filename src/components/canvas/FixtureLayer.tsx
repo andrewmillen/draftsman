@@ -42,6 +42,7 @@ import {
   sinkCount,
   type SharedChimney,
   type OutsideChimney,
+  stairFlareSides,
 } from "@/lib/fixtures";
 import { isStair, stairPlan } from "@/lib/stairs";
 import { drawStair, type StairView } from "./stairDrawing";
@@ -93,6 +94,7 @@ export function FixtureDrawings({
             outside: part === "hearth" ? null : outsideChimney(floor, fixture, chimneys?.has(fixture.id)),
             stone: part === "hearth" ? null : stoneBehind(floor, fixture),
             under: isStair(fixture.kind) ? arriving : undefined,
+            flare: isStair(fixture.kind) ? stairFlareSides(floor, fixture) : undefined,
           });
         }
       }}
@@ -370,6 +372,8 @@ type DrawOptions = {
   /** A stair: which floor it's seen from (the one it climbs from, unless said), and the outlines of stairs coming up under it. */
   view?: StairView;
   under?: Point[][];
+  /** A stair: which sides its bottom steps flare out to. */
+  flare?: [boolean, boolean];
 };
 
 /**
@@ -388,10 +392,11 @@ type DrawPart = "all" | "hearth" | "body" | "overhead";
 export function drawFixture(
   ctx: CanvasRenderingContext2D,
   f: Fixture,
-  { toScreen, pxPerFoot, color, font, part = "all", chimney, outside, stone, view = "up", under }: DrawOptions
+  { toScreen, pxPerFoot, color, font, part = "all", chimney, outside, stone, view = "up", under, flare }: DrawOptions
 ) {
   if (isStair(f.kind)) {
-    if (part !== "hearth") drawStair(ctx, f, { toScreen, pxPerFoot, color, font, view, under, part: part === "overhead" ? "overhead" : part === "body" ? "cut" : "all" });
+    if (part !== "hearth")
+      drawStair(ctx, f, { toScreen, pxPerFoot, color, font, view, under, flare, part: part === "overhead" ? "overhead" : part === "body" ? "cut" : "all" });
     return;
   }
   if (part === "overhead") return;

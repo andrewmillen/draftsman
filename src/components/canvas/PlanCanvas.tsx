@@ -130,7 +130,8 @@ import {
   placeFixture,
   reshapeFixture,
   reverseStairFixture,
-  stairTurnPatch,
+  stairPatch,
+  stairFlareSides,
   sharesChimney,
   sizeAs,
   rotateDegrees,
@@ -151,7 +152,7 @@ import {
 } from "@/lib/fixtures";
 import { useHandFont } from "./useHandFont";
 import { wallEnds } from "@/lib/wallAxis";
-import { stairSizeIn, stairTurn, stairWidth, turnsCorner } from "@/lib/stairs";
+import { defaultRisers, risersAs, stairSizeIn, stairSpanIn, stairTurn, turnsCorner } from "@/lib/stairs";
 import { BLUE_PENCIL, BLUE_PENCIL_FILL, INK, LETTER_SPACING_EM, PAPER, POCHE, RED_PENCIL, drawInkLine, fillPolygon } from "@/lib/drafting";
 
 const PAN_DRAG_THRESHOLD_PX = 4;
@@ -749,8 +750,8 @@ export default function PlanCanvas() {
   const flushOutlines = useMemo(
     () =>
       [
-        ...activeFloor.fixtures.filter((f) => isStair(f.kind) || FLUSH_KINDS.has(f.kind)),
-        ...(floorBelow?.fixtures ?? []).filter((f) => isStair(f.kind)),
+        ...activeFloor.fixtures.filter((f) => (isStair(f.kind) && f.kind !== "stair-spiral") || FLUSH_KINDS.has(f.kind)),
+        ...(floorBelow?.fixtures ?? []).filter((f) => isStair(f.kind) && f.kind !== "stair-spiral"),
       ].map(fixtureOutline),
     [activeFloor.fixtures, floorBelow]
   );
@@ -1022,19 +1023,23 @@ export default function PlanCanvas() {
 
   /** Makes a placed fixture another kind or size, keeping its back where it is. */
   function reshapeOne(f: Fixture, kind: FixtureKind, size: FixtureSize, well = kind === "stair-u" ? f.well : undefined) {
-    // An L or a winder given a new width keeps where it turns.
-    if (turnsCorner(f.kind) && turnsCorner(kind)) {
-      const widthIn = Math.round(stairWidth({ kind, width: size.widthIn / 12, depth: size.depthIn / 12 }) * 12);
-      size = stairSizeIn(kind, widthIn, stairTurn(f).upper);
-    }
-    // A U keeps the well between its flights (sizes come without one), and only a U has one.
-    if (kind === "stair-u") {
-      const widthIn = Math.round(stairWidth({ kind, width: size.widthIn / 12, depth: size.depthIn / 12 }) * 12);
-      size = stairSizeIn(kind, widthIn, undefined, Math.round((well ?? 0) * 12));
+    // A stair keeps its steps (as many as climb as high, made a spiral or back), an L or a winder
+    // where it turns, and a U the well between its flights (sizes come without one; only a U
+    // has one). `size` is one for its width with the usual steps.
+    let risers: number | undefined;
+    if (isStair(kind)) {
+      risers = isStair(f.kind) ? risersAs(f, kind) : defaultRisers(kind);
+      size = stairSizeIn(kind, stairSpanIn({ kind, width: size.widthIn / 12, depth: size.depthIn / 12 }), {
+        upper: turnsCorner(f.kind) && turnsCorner(kind) ? stairTurn(f).upper : undefined,
+        wellIn: kind === "stair-u" ? Math.round((well ?? 0) * 12) : 0,
+        risers,
+      });
+      if (risers === defaultRisers(kind)) risers = undefined;
     }
     updateFixture(f.id, {
       ...reshapeFixture(activeFloor, f, { kind, width: size.widthIn / 12, depth: size.depthIn / 12 }, snapTolerance),
       well: kind === "stair-u" && well ? well : undefined,
+      risers,
     });
   }
 
@@ -3239,14 +3244,17 @@ export default function PlanCanvas() {
             reshapeFixtureAndPreset(fixtureMenuTarget.fixture, kind, sizeAs(fixtureMenuTarget.fixture, kind, fixturePreset.sizes[kind]))
           }
           onReverse={() => updateFixture(fixtureMenuTarget.fixture.id, reverseStairFixture(fixtureMenuTarget.fixture))}
-          onTurn={(upper) => updateFixture(fixtureMenuTarget.fixture.id, stairTurnPatch(fixtureMenuTarget.fixture, upper))}
+          onTurn={(upper) => updateFixture(fixtureMenuTarget.fixture.id, stairPatch(fixtureMenuTarget.fixture, { upper }))}
+          onSteps={(risers) => updateFixture(fixtureMenuTarget.fixture.id, stairPatch(fixtureMenuTarget.fixture, { risers }))}
+          onRails={(rails) => updateFixture(fixtureMenuTarget.fixture.id, { rails: rails ?? undefined })}
+          flareRoom={stairFlareSides(activeFloor, fixtureMenuTarget.fixture, true).some(Boolean)}
+          onFlare={(flare) => updateFixture(fixtureMenuTarget.fixture.id, { flare: flare || undefined })}
           floorAbove={floorAboveName}
           floorBelow={floorBelow?.name ?? null}
           onMoveFloor={(direction) => usePlanStore.getState().moveFixtureToFloor(fixtureMenuTarget.fixture.id, direction)}
           onWell={(wellIn) => {
             const f = fixtureMenuTarget.fixture;
-            const widthIn = Math.round(stairWidth(f) * 12);
-            reshapeOne(f, f.kind, stairSizeIn("stair-u", widthIn), wellIn / 12);
+            reshapeOne(f, f.kind, stairSizeIn("stair-u", stairSpanIn(f)), wellIn / 12);
           }}
           chimney={
             isMasonryFire(fixtureMenuTarget.fixture.kind) &&

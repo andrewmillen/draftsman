@@ -285,6 +285,25 @@ export function lineIntersection(a1: Point, a2: Point, b1: Point, b2: Point): Po
 }
 
 /** Even-odd point-in-polygon test. */
+/**
+ * Whether two convex polygons overlap (separating axis test). Only touching, along an edge or
+ * at a corner, isn't overlapping.
+ */
+export function convexOverlap(a: Point[], b: Point[]): boolean {
+  for (const poly of [a, b]) {
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i];
+      const q = poly[(i + 1) % poly.length];
+      const axis = { x: -(q.y - p.y), y: q.x - p.x };
+      const proj = (pts: Point[]) => pts.map((pt) => pt.x * axis.x + pt.y * axis.y);
+      const pa = proj(a);
+      const pb = proj(b);
+      if (Math.max(...pa) <= Math.min(...pb) + 1e-6 || Math.max(...pb) <= Math.min(...pa) + 1e-6) return false;
+    }
+  }
+  return true;
+}
+
 export function pointInPolygon(point: Point, polygon: Point[]): boolean {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {

@@ -1,6 +1,6 @@
 import type { Counter, Fixture, Floor, Opening, Point, Room, Wall } from "./types";
 import type { FixturePatch, OpeningPatch } from "./store";
-import { distance, wallPolygon } from "./geometry";
+import { distance, wallPolygon, convexOverlap } from "./geometry";
 import { doorWidthOptions, isPair, swings, windowWidthOptions } from "./catalog";
 import { bayMiter } from "./bay";
 import { clearSpan } from "./openingSnap";
@@ -114,22 +114,6 @@ function openingGeo(floor: Floor, opening: Opening): OpeningGeo | null {
     gapStart: at(opening.offset - opening.width / 2),
     gapEnd: at(opening.offset + opening.width / 2),
   };
-}
-
-/** Whether two convex polygons overlap (separating axis test). */
-function convexOverlap(a: Point[], b: Point[]): boolean {
-  for (const poly of [a, b]) {
-    for (let i = 0; i < poly.length; i++) {
-      const p = poly[i];
-      const q = poly[(i + 1) % poly.length];
-      const axis = { x: -(q.y - p.y), y: q.x - p.x };
-      const proj = (pts: Point[]) => pts.map((pt) => pt.x * axis.x + pt.y * axis.y);
-      const pa = proj(a);
-      const pb = proj(b);
-      if (Math.max(...pa) <= Math.min(...pb) + EPS || Math.max(...pb) <= Math.min(...pa) + EPS) return false;
-    }
-  }
-  return true;
 }
 
 /**
