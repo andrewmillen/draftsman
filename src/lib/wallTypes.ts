@@ -18,6 +18,28 @@ export const WALL_TYPES: Record<WallType, { label: string; thickness: number; bu
   },
 };
 
+/** What a wall or interior wall can be built of. */
+export type WallMaterial = "framed" | "concrete" | "brick" | "stone";
+export const WALL_MATERIALS: WallMaterial[] = ["framed", "concrete", "brick", "stone"];
+
+/**
+ * What the Wall tool draws, and what a selected wall can be switched to. A wall is exterior or
+ * interior as the rooms around it have it; an interior wall stays interior wherever it is, so
+ * rooms can be laid out before the outside of the house is drawn.
+ */
+export type WallKind = "wall" | "interior" | "half" | "line" | "fence";
+export const WALL_KINDS: WallKind[] = ["wall", "interior", "half", "line", "fence"];
+export const WALL_KIND_NAMES: Record<WallKind, string> = {
+  wall: "Wall",
+  interior: "Interior wall",
+  half: "Half wall",
+  line: "Room line",
+  fence: "Fence",
+};
+
+/** An outside wall is never thinner than this (inches): no single wythe of brick, no 2x4 framing. */
+export const MIN_EXTERIOR_IN = 6;
+
 /**
  * What a wall can be built of. Framed walls are exterior or interior (worked out from the rooms
  * around them) and that sets their thickness; the others come in their own thicknesses.
@@ -29,8 +51,8 @@ export const WALL_BUILDS: Record<
   framed: {
     label: "Framed",
     name: "Wall",
-    description: 'Wood studs and drywall: 2x6 outside (6 1/2"), 2x4 inside (4 1/2"), worked out from the rooms around it.',
-    thicknessesIn: [6.5, 4.5],
+    description: 'Wood studs and drywall: 2x6 (6 1/2") outside; 2x4 (4 1/2") inside, or 2x6 where it carries plumbing.',
+    thicknessesIn: [4.5, 6.5],
     defaultIn: 6.5,
   },
   concrete: {
@@ -80,14 +102,47 @@ export const WALL_BUILDS: Record<
   },
 };
 
-export const WALL_BUILD_ORDER: WallBuild[] = ["framed", "concrete", "brick", "stone", "half", "line", "fence"];
-
 /** Builds renamed since plans were saved with them: masonry is brick now. */
 export const LEGACY_BUILDS: Record<string, WallBuild> = { masonry: "brick" };
 
 /** A room line: bounds rooms, but nothing's built there, so it has no faces, doors or windows. */
 export function isRoomLine(wall: Pick<Wall, "build">): boolean {
   return wall.build === "line";
+}
+
+/** Whether a wall is a wall, an interior wall, a half wall, a room line or a fence. */
+export function wallKind(wall: Pick<Wall, "build" | "type" | "typeLocked">): WallKind {
+  const build = wallBuild(wall);
+  if (build === "half" || build === "line" || build === "fence") return build;
+  return wall.typeLocked && wall.type === "interior" ? "interior" : "wall";
+}
+
+/** What a wall or interior wall is built of (framed, for the rest). */
+export function wallMaterial(wall: Pick<Wall, "build">): WallMaterial {
+  const build = wallBuild(wall);
+  return (WALL_MATERIALS as string[]).includes(build) ? (build as WallMaterial) : "framed";
+}
+
+/** The thicknesses (inches) a build comes in, outside or in: outside walls are 6" at least. */
+export function thicknessOptionsIn(build: WallBuild, type: WallType): number[] {
+  if (build === "framed") return type === "exterior" ? [6.5] : [4.5, 6.5];
+  const all = WALL_BUILDS[build].thicknessesIn;
+  if (type === "interior" || !(WALL_MATERIALS as string[]).includes(build)) return all;
+  return all.filter((t) => t >= MIN_EXTERIOR_IN);
+}
+
+/** A build's usual thickness (inches), outside or in. */
+export function defaultThicknessIn(build: WallBuild, type: WallType): number {
+  if (build === "framed") return WALL_TYPES[type].thickness * 12;
+  const options = thicknessOptionsIn(build, type);
+  const usual = WALL_BUILDS[build].defaultIn;
+  return options.includes(usual) ? usual : (options.find((t) => t >= usual) ?? options[options.length - 1]);
+}
+
+/** A thickness in words: "2x4" for framing, else inches. */
+export function thicknessName(build: WallBuild, inches: number): string {
+  if (build === "framed") return inches < 5 ? "2x4" : "2x6";
+  return `${Math.round(inches * 2) / 2}"`;
 }
 
 /** What a wall is built of. */
@@ -98,22 +153,30 @@ export function wallBuild(wall: Pick<Wall, "build">): WallBuild {
 }
 
 /**
- * The thickness a wall should have: a framed wall's from its type; any other's as it is, if
- * that's one its build comes in, else its build's usual one.
+ * The thickness a wall should have as `type`, having been `was` (undefined for a new wall). An
+ * automatic framed wall is 2x6 outside and 2x4 in, switching as it turns; otherwise it keeps its
+ * thickness if that's one its build comes in as `type`, else takes the next one up (an outside
+ * wall made thicker, not thinner).
  */
-export function wallThickness(wall: Pick<Wall, "build" | "thickness">, type: WallType): number {
+export function wallThickness(
+  wall: Pick<Wall, "build" | "thickness" | "type" | "typeLocked">,
+  type: WallType,
+  was?: WallType
+): number {
   const build = wallBuild(wall);
-  if (build === "framed") return WALL_TYPES[type].thickness;
-  const options = WALL_BUILDS[build].thicknessesIn;
-  return options.some((t) => Math.abs(t / 12 - wall.thickness) < 1e-6) ? wall.thickness : WALL_BUILDS[build].defaultIn / 12;
+  if (build === "framed" && wallKind(wall) === "wall" && was !== type) return WALL_TYPES[type].thickness;
+  const options = thicknessOptionsIn(build, type).map((t) => t / 12);
+  if (options.some((t) => Math.abs(t - wall.thickness) < 1e-6)) return wall.thickness;
+  return options.find((t) => t > wall.thickness) ?? options[options.length - 1];
 }
 
-/** A wall's type and build in a few words: "Exterior 2x6", "Concrete 8\"". */
+/** A wall's type and build in a few words: "Exterior 2x6", "Interior brick 4\"". */
 export function wallLabel(wall: Pick<Wall, "build" | "thickness" | "type">): string {
   const build = wallBuild(wall);
-  if (build === "framed") return wall.type === "interior" ? "Interior 2x4" : "Exterior 2x6";
   if (build === "half" || build === "fence" || build === "line") return WALL_BUILDS[build].name;
-  return `${WALL_BUILDS[build].label} ${Math.round(wall.thickness * 12 * 2) / 2}"`;
+  const where = wall.type === "interior" ? "Interior" : "Exterior";
+  const size = thicknessName(build, wall.thickness * 12);
+  return build === "framed" ? `${where} ${size}` : `${where} ${WALL_BUILDS[build].label.toLowerCase()} ${size}`;
 }
 
 /** How far past a wall's face to look for a room on each side. */
@@ -136,22 +199,50 @@ export function classifyWall(wall: Wall, floor: Floor, roomPolygons: Point[][]):
   return inside(1) && inside(-1) ? "interior" : "exterior";
 }
 
-/** Sets every wall's type and thickness from its surroundings, except walls typed by hand. */
+/** Sets every wall's type and thickness from its surroundings, except interior walls, which stay interior. */
 export function classifyWalls(floor: Floor): Floor {
   const roomPolygons = floor.rooms.map((r) => r.nodeIds.map((id) => floor.nodes[id]?.point).filter(Boolean) as Point[]);
   let changed = false;
   const walls = floor.walls.map((wall) => {
-    if (wall.typeLocked && wall.type) {
-      const thickness = wallThickness(wall, wall.type);
-      if (wall.thickness === thickness) return wall;
-      changed = true;
-      return { ...wall, thickness };
-    }
-    const type = classifyWall(wall, floor, roomPolygons);
-    const thickness = wallThickness(wall, type);
+    const type = wallKind(wall) === "interior" ? "interior" : classifyWall(wall, floor, roomPolygons);
+    const thickness = wallThickness(wall, type, wall.type);
     if (wall.type === type && wall.thickness === thickness) return wall;
     changed = true;
     return { ...wall, type, thickness };
   });
   return changed ? { ...floor, walls } : floor;
+}
+
+/** A change to walls from a menu or a shortcut: to another kind, material or thickness (inches). */
+export type WallPick = { kind?: WallKind; material?: WallMaterial; thicknessIn?: number };
+
+/**
+ * A wall as picked. A new material comes at its usual thickness unless one's given; framing
+ * switched between wall and interior wall goes to that one's usual. Its type and thickness are
+ * settled by classifyWalls after.
+ */
+export function restyleWall(wall: Wall, pick: WallPick): Wall {
+  const was = wallKind(wall);
+  const kind = pick.kind ?? was;
+  const { build: _build, typeLocked: _locked, ...rest } = wall;
+  void _build;
+  void _locked;
+  if (kind === "half" || kind === "line" || kind === "fence") {
+    return { ...rest, build: kind, thickness: WALL_BUILDS[kind].defaultIn / 12 };
+  }
+  const material = pick.material ?? wallMaterial(wall);
+  const role: WallType = kind === "interior" ? "interior" : (wall.type ?? "exterior");
+  const keeps = (was === "wall" || was === "interior") && material === wallMaterial(wall) && !(material === "framed" && kind !== was);
+  const thicknessIn = pick.thicknessIn ?? (keeps ? wall.thickness * 12 : defaultThicknessIn(material, role));
+  return {
+    ...rest,
+    ...(material === "framed" ? {} : { build: material }),
+    ...(kind === "interior" ? { type: "interior" as const, typeLocked: true } : {}),
+    thickness: thicknessIn / 12,
+  };
+}
+
+/** Every material and thickness a wall or interior wall comes in, as `type`: what Tab steps through. */
+export function buildRing(type: WallType): { material: WallMaterial; thicknessIn: number }[] {
+  return WALL_MATERIALS.flatMap((material) => thicknessOptionsIn(material, type).map((thicknessIn) => ({ material, thicknessIn })));
 }

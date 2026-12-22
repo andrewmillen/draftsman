@@ -38,10 +38,11 @@ import {
 } from "@/lib/fixtures";
 import { defaultRisers, isStair } from "@/lib/stairs";
 import { OUTDOOR_KINDS, OUTDOOR_MATERIALS, PATH_WIDTHS_IN, SURFACE_KINDS, outdoorMaterial } from "@/lib/outdoors";
-import { WALL_PRESET_ORDER, presetFixtureSize, presetWallThicknessIn } from "@/lib/store";
+import { WALL_PRESET_ORDER, presetBuild, presetFixtureSize, presetWallThicknessIn } from "@/lib/store";
 import { DEFAULT_RUN_DEPTH_IN } from "@/lib/counters";
-import type { CounterKind, FixtureKind, Tool, WallBuild } from "@/lib/types";
-import { WALL_BUILDS } from "@/lib/wallTypes";
+import type { CounterKind, FixtureKind, Tool } from "@/lib/types";
+import { WALL_BUILDS, WALL_KIND_NAMES, WALL_MATERIALS, thicknessName, thicknessOptionsIn, type WallKind } from "@/lib/wallTypes";
+import { WALL_KIND_TIPS } from "./canvas/WallMenu";
 import {
   ApplianceIcon,
   CounterIcon,
@@ -259,15 +260,15 @@ function TypeGrid<T extends string>({
   );
 }
 
-/** The "Width" heading, with its Tab shortcut (unless `plain`). */
-function WidthLabel({ label = "Width", plain = false }: { label?: string; plain?: boolean }) {
+/** The "Width" heading, with its Tab shortcut (unless `plain`): Tab for the next `next`. */
+function WidthLabel({ label = "Width", plain = false, next }: { label?: string; plain?: boolean; next?: string }) {
   return (
     <div className="mb-1.5 mt-3 flex items-center justify-between text-[11px] font-medium text-slate-400">
       {label}
       {!plain && (
         <span className="flex items-center gap-1 font-normal">
           <kbd className="rounded bg-slate-100 px-1.5 font-sans text-[10px] font-semibold text-slate-500">Tab</kbd>
-          next {label.toLowerCase()}
+          next {next ?? label.toLowerCase()}
         </span>
       )}
     </div>
@@ -430,20 +431,20 @@ function FixturePanel({ category }: { category: PlacingCategory }) {
   );
 }
 
-/** The Wall tool's types: each material, then columns. */
-const WALL_PRESET_TYPES: { id: WallBuild | "column"; label: string; description: string }[] = WALL_PRESET_ORDER.map((id) =>
+/** The Wall tool's types: walls, interior walls, half walls, room lines and fences, then columns. */
+const WALL_PRESET_TYPES: { id: WallKind | "column"; label: string; description: string }[] = WALL_PRESET_ORDER.map((id) =>
   id === "column"
     ? { id, label: "Column", description: "Posts and columns: they snap to wall corners and into walls" }
-    : { id, label: id === "framed" ? "Wall" : WALL_BUILDS[id].label, description: WALL_BUILDS[id].description }
+    : { id, label: id === "interior" ? "Interior" : WALL_KIND_NAMES[id], description: WALL_KIND_TIPS[id] }
 );
 
-/** What the Wall tool draws next: a framed, concrete or masonry wall, a half wall, a room line, a fence, or a column. */
+/** What the Wall tool draws next: a wall or interior wall (built of what), a half wall, a room line, a fence, or a column. */
 function WallPanel() {
   const preset = usePlanStore((s) => s.wallPreset);
   const setWallPreset = usePlanStore((s) => s.setWallPreset);
   const sizes = usePlanStore((s) => s.fixturePreset);
   const setFixturePreset = usePlanStore((s) => s.setFixturePreset);
-  const build = preset.build;
+  const build = preset.kind;
 
   if (build === "column") {
     const kind = preset.column;
@@ -451,7 +452,7 @@ function WallPanel() {
     const size = presetFixtureSize(sizes, kind);
     return (
       <PanelShell title="Wall to draw" cycleKey="W">
-        <TypeGrid types={WALL_PRESET_TYPES} value={build} columns={3} onPick={(id) => setWallPreset({ build: id })} icon={(id) => <WallBuildIcon build={id} />} />
+        <TypeGrid types={WALL_PRESET_TYPES} value={build} columns={3} onPick={(id) => setWallPreset({ kind: id })} icon={(id) => <WallBuildIcon build={id} />} />
         <WidthLabel label="Column" plain />
         <TypeGrid
           types={kindsIn("structure").map((t) => ({ ...t, label: t.label.replace(/ column$/i, "") }))}
@@ -484,30 +485,51 @@ function WallPanel() {
     );
   }
 
-  const info = WALL_BUILDS[build];
-  const thickness = presetWallThicknessIn(preset, build);
+  const kind = build;
+  const material = presetBuild(preset);
+  const thickness = presetWallThicknessIn(preset);
+  const built = kind === "wall" || kind === "interior";
+  const options = built ? thicknessOptionsIn(material, kind === "interior" ? "interior" : "exterior") : [];
   return (
     <PanelShell title="Wall to draw" cycleKey="W">
-      <TypeGrid types={WALL_PRESET_TYPES} value={build} columns={3} onPick={(id) => setWallPreset({ build: id })} icon={(id) => <WallBuildIcon build={id} />} />
-      {(build === "concrete" || build === "brick" || build === "stone") && (
+      <TypeGrid types={WALL_PRESET_TYPES} value={kind} columns={3} onPick={(id) => setWallPreset({ kind: id })} icon={(id) => <WallBuildIcon build={id} />} />
+      {built && (
         <>
-          <WidthLabel label="Thickness" />
+          <WidthLabel label="Built of" plain={options.length > 1} next="material" />
           <div className="flex flex-wrap gap-1">
-            {info.thicknessesIn.map((t) => (
-              <Chip key={t} active={t === thickness} onClick={() => setWallPreset({ thicknessIn: t })}>
-                {t}&quot;
+            {WALL_MATERIALS.map((m) => (
+              <Chip key={m} active={m === material} onClick={() => setWallPreset({ material: m })}>
+                {WALL_BUILDS[m].label}
               </Chip>
             ))}
           </div>
+          {options.length > 1 && (
+            <>
+              <WidthLabel label="Thickness" />
+              <div className="flex flex-wrap gap-1">
+                {options.map((t) => (
+                  <Chip key={t} active={t === thickness} onClick={() => setWallPreset({ thicknessIn: t })}>
+                    {thicknessName(material, t)}
+                  </Chip>
+                ))}
+              </div>
+            </>
+          )}
         </>
       )}
       <Note>
         <span className="font-semibold text-slate-700">
-          {build === "framed" ? "Framed wall." : build === "half" || build === "fence" || build === "line" ? `${info.name}.` : `${info.name}, ${thickness}".`}
+          {built
+            ? `${WALL_KIND_NAMES[kind]}${material === "framed" && kind === "wall" ? ", framed" : `, ${WALL_BUILDS[material].label.toLowerCase()} ${thicknessName(material, thickness)}`}.`
+            : `${WALL_BUILDS[material].name}.`}
         </span>{" "}
-        {info.description}
-        {build === "framed" && (
-          <span className="mt-1.5 block">To change one you&apos;ve drawn, select it and pick from its menu, or press <Kbd>W</Kbd>.</span>
+        {WALL_BUILDS[material].description}
+        {kind === "wall" && <span className="mt-1.5 block">Outside walls are 6&quot; thick at least.</span>}
+        {kind === "interior" && (
+          <span className="mt-1.5 block">
+            Lay out the rooms first; it stays interior with nothing outside it. Make the outer ones Walls later: they grow
+            outward, so the rooms keep their sizes.
+          </span>
         )}
       </Note>
     </PanelShell>

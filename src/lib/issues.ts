@@ -45,6 +45,7 @@ export function applyFix(fix: IssueFix) {
       if (step.type === "flip") usePlanStore.getState().flipDoor(step.openingId, step.part);
       else if (step.type === "move") usePlanStore.getState().moveNode(step.nodeId, step.point);
       else if (step.type === "fixture") usePlanStore.getState().updateFixture(step.fixtureId, step.patch);
+      else if (step.type === "walls") usePlanStore.getState().restyleWalls(step.wallIds, step.pick);
       else usePlanStore.getState().updateOpening(step.openingId, step.patch);
     }
   });

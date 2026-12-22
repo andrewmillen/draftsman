@@ -30,7 +30,7 @@ import {
 import { LANDING_FT, isStair } from "./stairs";
 import { counterOutline, counterPieces, standsOnFloor } from "./counters";
 import { wallEnds } from "./wallAxis";
-import { isRoomLine } from "./wallTypes";
+import { classifyWall, isRoomLine, wallKind, type WallPick } from "./wallTypes";
 
 /** Clear floor all round a kitchen island (NKBA: 42" for one cook, 48" for two). */
 const ISLAND_AISLE_IN = 42;
@@ -53,7 +53,8 @@ export type FixStep =
   | { type: "flip"; openingId: string; part: "hinge" | "swing" }
   | { type: "update"; openingId: string; patch: OpeningPatch }
   | { type: "move"; nodeId: string; point: Point }
-  | { type: "fixture"; fixtureId: string; patch: FixturePatch };
+  | { type: "fixture"; fixtureId: string; patch: FixturePatch }
+  | { type: "walls"; wallIds: string[]; pick: WallPick };
 
 export type IssueFix = { label: string; steps: FixStep[] };
 
@@ -624,6 +625,31 @@ function squareChecks(floor: Floor): Issue[] {
     });
   }
   return issues;
+}
+
+/**
+ * Interior walls left on the outside of the house: drawn first to lay out rooms, then forgotten
+ * once the house was closed up. Only asked once there's an outside, so a plan laid out from the
+ * inside isn't nagged while it's under way.
+ */
+function interiorWallChecks(floor: Floor): Issue[] {
+  if (!floor.walls.some((w) => wallKind(w) === "wall" && w.type === "exterior")) return [];
+  const rooms = floor.rooms.map((r) => r.nodeIds.map((id) => floor.nodes[id]?.point).filter(Boolean) as Point[]);
+  const outside = floor.walls.filter((w) => wallKind(w) === "interior" && classifyWall(w, floor, rooms) === "exterior");
+  if (outside.length === 0) return [];
+  const ids = outside.map((w) => w.id);
+  const one = outside.length === 1;
+  return [
+    {
+      id: issueId("interior-outside", ids),
+      severity: "warning",
+      title: one ? "An interior wall is on the outside" : `${outside.length} interior walls are on the outside`,
+      detail: `${one ? "It's" : "They're"} built like a partition, with nothing outside ${one ? "it" : "them"}: too thin to keep the weather out, with no room for insulation. Made ${one ? "a Wall" : "Walls"}, ${one ? "it grows" : "they grow"} outward to an exterior wall's thickness, so the rooms keep their sizes.`,
+      targets: { walls: ids },
+      area: outside.flatMap((w) => [floor.nodes[w.startNodeId]?.point, floor.nodes[w.endNodeId]?.point].filter(Boolean) as Point[]),
+      fix: { label: one ? "Make it a Wall" : "Make them Walls", steps: [{ type: "walls", wallIds: ids, pick: { kind: "wall" } }] },
+    },
+  ];
 }
 
 /** The ground floor wants a proper front door. */
@@ -1220,6 +1246,7 @@ export function checkFloor(plan: Floor, below: Floor | null = null): Issue[] {
     ...roomChecks(floor),
     ...entryChecks(floor, geos),
     ...squareChecks(floor),
+    ...interiorWallChecks(floor),
     ...fixtureChecks(floor, geos),
     ...kitchenChecks(floor, geos),
     ...stairChecks(floor, geos, below),

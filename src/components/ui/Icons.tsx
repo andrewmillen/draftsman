@@ -724,7 +724,14 @@ export function WallBuildIcon({ build, size = 30 }: { build: string; size?: numb
   const thin = { strokeWidth: 1 };
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      {build === "framed" && (
+      {build === "interior" && (
+        <>
+          <rect x="3" y="13.5" width="26" height="5" />
+          <path d="M3 21.5h26" {...thin} strokeDasharray="1.5 2.5" opacity={0.6} />
+          <path d="M3 10.5h26" {...thin} strokeDasharray="1.5 2.5" opacity={0.6} />
+        </>
+      )}
+      {(build === "framed" || build === "wall") && (
         <>
           <rect x="3" y="12" width="26" height="8" fill="currentColor" fillOpacity={0.12} />
           <path d="M6 20l8-8M11 20l8-8M16 20l8-8M21 20l8-8M3 17l5-5" {...thin} opacity={0.6} />

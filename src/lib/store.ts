@@ -21,6 +21,7 @@ import type {
   WallType,
   WindowStyle,
 } from "./types";
+import { growOutward } from "./wallGrow";
 import { DEFAULT_PATH_WIDTH_IN, OUTDOOR_KINDS, PATH_WIDTHS_IN, SURFACE_KINDS, type SurfaceKind } from "./outdoors";
 import { DEFAULT_LAYERS, type LayerId, type LayerState } from "./layers";
 import type { SnapTarget } from "./geometry";
@@ -37,7 +38,20 @@ import {
   stretchPlan as stretchPlanOp,
   weldFloor,
 } from "./planOps";
-import { LEGACY_BUILDS, WALL_BUILDS, WALL_BUILD_ORDER, WALL_TYPES, classifyWalls, wallBuild } from "./wallTypes";
+import {
+  LEGACY_BUILDS,
+  WALL_BUILDS,
+  WALL_KINDS,
+  WALL_MATERIALS,
+  classifyWalls,
+  defaultThicknessIn,
+  restyleWall,
+  thicknessOptionsIn,
+  wallBuild,
+  type WallKind,
+  type WallMaterial,
+  type WallPick,
+} from "./wallTypes";
 import { reseatOnMovedWalls } from "./reseat";
 import { copyItems, pasteItems, pasteOffset, type Clip } from "./clipboard";
 import { DEFAULT_DOOR_WIDTH_IN, DEFAULT_WINDOW_WIDTH_IN, GARAGE_DOOR_WIDTHS_IN } from "./catalog";
@@ -228,10 +242,11 @@ export type PlanState = {
   deleteWall: (id: string) => void;
   /** Takes out the joints where other walls carry straight on from this one, making them one wall. */
   joinWalls: (id: string) => void;
-  /** Sets a wall's type by hand (it then stays that way), or hands it back to automatic. */
-  setWallType: (id: string, type: WallType | "auto") => void;
-  /** Rebuilds a wall in another material (at a thickness it comes in), or as framing of a set type. */
-  setWallBuild: (id: string, build: WallBuild, opts?: { thicknessIn?: number; type?: WallType | "auto" }) => void;
+  /**
+   * Makes walls another kind (wall, interior wall, half wall...), or builds them of another
+   * material or thickness. A wall with a room on one side only grows or shrinks on its outside.
+   */
+  restyleWalls: (ids: string[], pick: WallPick) => void;
   /**
    * Joins a corner onto another corner or onto a wall (making a T). Rooms are worked out again.
    * Returns false if it can't join there.
@@ -350,7 +365,7 @@ export type PlanState = {
    * remembered for that kind.
    */
   setFixturePreset: (patch: { kind?: FixtureKind; size?: FixtureSize; rotation?: number }) => void;
-  setWallPreset: (patch: { build?: WallBuild | "column"; thicknessIn?: number; column?: FixtureKind }) => void;
+  setWallPreset: (patch: { kind?: WallKind | "column"; material?: WallMaterial; thicknessIn?: number; column?: FixtureKind }) => void;
   setCounterPreset: (patch: Partial<CounterPreset>) => void;
   setOutdoorPreset: (patch: { surface?: SurfaceKind; material?: [OutdoorKind, OutdoorMaterial]; pathWidthIn?: number; bedCurved?: boolean }) => void;
   toggleNorthArrow: () => void;
@@ -472,22 +487,37 @@ export function presetFixtureSize(preset: FixturePreset, kind: FixtureKind): Fix
 }
 
 /**
- * The Wall tool's next wall: what it's built of (or a column instead), the thickness last used
- * for each material that comes in more than one, and the kind of column.
+ * The Wall tool's next wall: a wall, interior wall, half wall, room line or fence (or a column
+ * instead); what walls and interior walls are built of; the thickness last used for each
+ * material, keyed `material:kind`; and the kind of column.
  */
 export type WallPreset = {
-  build: WallBuild | "column";
-  thicknessIn: Partial<Record<WallBuild, number>>;
+  kind: WallKind | "column";
+  material: Record<"wall" | "interior", WallMaterial>;
+  thicknessIn: Partial<Record<string, number>>;
   column: FixtureKind;
 };
-export const WALL_PRESET_ORDER: (WallBuild | "column")[] = [...WALL_BUILD_ORDER, "column"];
+export const WALL_PRESET_ORDER: (WallKind | "column")[] = [...WALL_KINDS, "column"];
 const COLUMN_KINDS: FixtureKind[] = FIXTURE_TYPES.filter((t) => t.category === "structure").map((t) => t.id);
-const DEFAULT_WALL_PRESET: WallPreset = { build: "framed", thicknessIn: {}, column: "post" };
+const DEFAULT_WALL_PRESET: WallPreset = { kind: "wall", material: { wall: "framed", interior: "framed" }, thicknessIn: {}, column: "post" };
 
-/** The thickness (inches) the Wall tool draws a material at. */
-export function presetWallThicknessIn(preset: WallPreset, build: WallBuild): number {
-  const t = preset.thicknessIn[build];
-  return t !== undefined && WALL_BUILDS[build].thicknessesIn.includes(t) ? t : WALL_BUILDS[build].defaultIn;
+/** What the Wall tool's next wall is built of. */
+export function presetBuild(preset: WallPreset): WallBuild {
+  if (preset.kind === "wall" || preset.kind === "interior") return preset.material[preset.kind];
+  return preset.kind === "column" ? "framed" : preset.kind;
+}
+
+/**
+ * The thickness (inches) the Wall tool draws at. A wall's is as it'd be outside, unless `type`
+ * says what it'll turn out to be (an automatic framed wall is 2x4 inside).
+ */
+export function presetWallThicknessIn(preset: WallPreset, type?: WallType): number {
+  const build = presetBuild(preset);
+  if (preset.kind !== "wall" && preset.kind !== "interior") return WALL_BUILDS[build].defaultIn;
+  const role: WallType = preset.kind === "interior" ? "interior" : (type ?? "exterior");
+  if (build === "framed" && preset.kind === "wall") return defaultThicknessIn("framed", role);
+  const t = preset.thicknessIn[`${build}:${preset.kind}`];
+  return t !== undefined && thicknessOptionsIn(build, role).includes(t) ? t : defaultThicknessIn(build, role);
 }
 
 /** The tool that places a category of fixture, and the other way round. */
@@ -512,7 +542,7 @@ export function placingFixtureKind(
 ): FixtureKind | null {
   const category = toolCategory(state.tool);
   if (category) return state.fixturePreset.kinds[category];
-  if (state.tool === "wall" && state.wallPreset.build === "column") return state.wallPreset.column;
+  if (state.tool === "wall" && state.wallPreset.kind === "column") return state.wallPreset.column;
   if (state.tool === "counter" && state.counterPreset.kind === "island") return "island";
   return null;
 }
@@ -863,8 +893,15 @@ const planStore: StateCreator<PlanState> = (set, get) => {
       const state = get();
       const floor = state.floors.find((f) => f.id === state.activeFloorId);
       if (!floor) return null;
-      const build = state.wallPreset.build === "column" ? "framed" : state.wallPreset.build;
-      const result = placeWallOp(floor, start, end, presetWallThicknessIn(state.wallPreset, build) / 12, build);
+      const preset = state.wallPreset;
+      const result = placeWallOp(
+        floor,
+        start,
+        end,
+        presetWallThicknessIn(preset) / 12,
+        presetBuild(preset),
+        preset.kind === "interior" ? { type: "interior", typeLocked: true } : undefined
+      );
       if (!result) return null;
       const placed = classifyWalls(result.floor);
       set((s) => commit(s, s.floors.map((f) => (f.id === floor.id ? placed : f))));
@@ -889,43 +926,25 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         return { ...commit(state, floors), ...NO_SELECTION, selectedWallId: id };
       }),
 
-    setWallType: (id, type) =>
-      set((state) =>
-        commit(
-          state,
-          mapActiveFloor(state.floors, state.activeFloorId, (f) =>
-            classifyWalls({
-              ...f,
-              walls: f.walls.map((w) =>
-                w.id !== id
-                  ? w
-                  : type === "auto"
-                    ? { ...w, typeLocked: false }
-                    : { ...w, type, typeLocked: true, thickness: WALL_TYPES[type].thickness }
-              ),
-            })
-          )
-        )
-      ),
-
-    setWallBuild: (id, build, opts = {}) =>
+    restyleWalls: (ids, pick) =>
       set((state) => {
+        const picked = new Set(ids);
         const floors = mapActiveFloor(state.floors, state.activeFloorId, (f) => {
-          const was = f.walls.find((w) => w.id === id);
-          if (!was) return f;
-          const thicknessIn = opts.thicknessIn ?? WALL_BUILDS[build].defaultIn;
-          const { build: _drop, ...rest } = was;
-          void _drop;
-          let wall = { ...rest, ...(build === "framed" ? {} : { build }), thickness: thicknessIn / 12 };
-          if (opts.type === "auto") wall = { ...wall, typeLocked: false };
-          else if (opts.type) wall = { ...wall, type: opts.type, typeLocked: true };
-          const walls = f.walls.map((w) => (w.id === id ? wall : w));
+          let fenceChanged = false;
+          const lines = new Set<string>();
+          const walls = f.walls.map((w) => {
+            if (!picked.has(w.id)) return w;
+            const wall = restyleWall(w, pick);
+            if ((wallBuild(w) === "fence") !== (wallBuild(wall) === "fence")) fenceChanged = true;
+            if (wallBuild(wall) === "line") lines.add(w.id);
+            return wall;
+          });
           // A room line isn't built, so there's nothing to hang a door or window in.
-          const openings = build === "line" ? f.openings.filter((o) => o.wallId !== id) : f.openings;
+          const openings = lines.size > 0 ? f.openings.filter((o) => !lines.has(o.wallId)) : f.openings;
           const next = { ...f, walls, openings };
           // Turning a wall into a fence (or back) opens or closes the rooms it bounds.
-          const fenceChanged = (wallBuild(was) === "fence") !== (build === "fence");
-          return classifyWalls(fenceChanged ? { ...next, rooms: detectRooms(next) } : next);
+          const classified = classifyWalls(fenceChanged ? { ...next, rooms: detectRooms(next) } : next);
+          return growOutward(f, classified, picked);
         });
         return { ...commit(state, floors), ...validSelection(floors, state.activeFloorId, state) };
       }),
@@ -1445,11 +1464,13 @@ const planStore: StateCreator<PlanState> = (set, get) => {
         if (bedCurved !== undefined) next.bedCurved = bedCurved;
         return { outdoorPreset: next };
       }),
-    setWallPreset: ({ build, thicknessIn, column }) =>
+    setWallPreset: ({ kind, material, thicknessIn, column }) =>
       set((state) => {
-        const next = { ...state.wallPreset, thicknessIn: { ...state.wallPreset.thicknessIn } };
-        if (build) next.build = build;
-        if (thicknessIn !== undefined && next.build !== "column") next.thicknessIn[next.build] = thicknessIn;
+        const next = { ...state.wallPreset, material: { ...state.wallPreset.material }, thicknessIn: { ...state.wallPreset.thicknessIn } };
+        if (kind) next.kind = kind;
+        const built = next.kind === "wall" || next.kind === "interior" ? next.kind : null;
+        if (material && built) next.material[built] = material;
+        if (thicknessIn !== undefined && built) next.thicknessIn[`${next.material[built]}:${built}`] = thicknessIn;
         if (column && COLUMN_KINDS.includes(column)) next.column = column;
         return { wallPreset: next };
       }),
@@ -1572,7 +1593,14 @@ export function restorePlan(persisted: unknown): PersistedPlan {
       ...f,
       nodes: f.nodes && typeof f.nodes === "object" && !Array.isArray(f.nodes) ? f.nodes : {},
       walls: Array.isArray(f.walls)
-        ? f.walls.map((w) => (w.build && !(w.build in WALL_BUILDS) ? { ...w, build: LEGACY_BUILDS[w.build] } : w))
+        ? f.walls.map((w) => {
+            const wall = w.build && !(w.build in WALL_BUILDS) ? { ...w, build: LEGACY_BUILDS[w.build] } : w;
+            // Walls could once be set to exterior by hand; walls work that out for themselves now.
+            if (!wall.typeLocked || wall.type === "interior") return wall;
+            const { typeLocked: _locked, ...rest } = wall;
+            void _locked;
+            return rest;
+          })
         : [],
       rooms: Array.isArray(f.rooms) ? f.rooms : [],
       openings: Array.isArray(f.openings) ? f.openings : [],
@@ -1643,19 +1671,35 @@ export function restorePlan(persisted: unknown): PersistedPlan {
   const counterPreset: CounterPreset = {
     kind: COUNTER_ORDER.includes(saved.counterPreset?.kind as CounterKind) ? saved.counterPreset!.kind : "base",
   };
-  const savedWall = saved.wallPreset;
-  const savedBuild = savedWall?.build && (LEGACY_BUILDS[savedWall.build] ?? savedWall.build);
+  // Older saves name what was drawn by its build: framed, concrete, brick and stone were walls.
+  const savedWall = saved.wallPreset as
+    | (Partial<WallPreset> & { build?: string; thicknessIn?: Record<string, number> })
+    | undefined;
+  const oldBuild = savedWall?.build && (LEGACY_BUILDS[savedWall.build] ?? savedWall.build);
+  const isMaterial = (m: unknown): m is WallMaterial => (WALL_MATERIALS as unknown[]).includes(m);
+  const savedKind =
+    savedWall?.kind ?? (isMaterial(oldBuild) ? "wall" : (oldBuild as WallKind | "column" | undefined));
   const wallPreset: WallPreset = {
-    build: WALL_PRESET_ORDER.includes(savedBuild as WallBuild) ? savedBuild! : "framed",
+    kind: WALL_PRESET_ORDER.includes(savedKind as WallKind) ? savedKind! : "wall",
+    material: {
+      wall: isMaterial(savedWall?.material?.wall) ? savedWall.material.wall : isMaterial(oldBuild) ? oldBuild : "framed",
+      interior: isMaterial(savedWall?.material?.interior) ? savedWall.material.interior : "framed",
+    },
     thicknessIn:
       savedWall?.thicknessIn && typeof savedWall.thicknessIn === "object"
         ? Object.fromEntries(
-            Object.entries(savedWall.thicknessIn).map(([b, t]) => [LEGACY_BUILDS[b] ?? b, t]).filter(
-              ([b, t]) => b in WALL_BUILDS && WALL_BUILDS[b as WallBuild].thicknessesIn.includes(t as number)
-            )
+            Object.entries(savedWall.thicknessIn)
+              .map(([key, t]) => {
+                const [b, kind = "wall"] = key.split(":");
+                return [`${LEGACY_BUILDS[b] ?? b}:${kind}`, t] as const;
+              })
+              .filter(([key, t]) => {
+                const [b, kind] = key.split(":");
+                return isMaterial(b) && thicknessOptionsIn(b, kind === "interior" ? "interior" : "exterior").includes(t as number);
+              })
           )
         : {},
-    column: COLUMN_KINDS.includes(savedWall?.column as FixtureKind) ? savedWall!.column : "post",
+    column: COLUMN_KINDS.includes(savedWall?.column as FixtureKind) ? savedWall!.column! : "post",
   };
   const savedOutdoor = saved.outdoorPreset;
   const outdoorPreset: OutdoorPreset = {

@@ -106,9 +106,9 @@ export function starterPlan(): PersistedPlan {
     walls([BED2, 0], [BED2, BEDS]);
     walls([BED1, BATH], [BED2, BATH]);
     // The living room and kitchen are one open space, split by a room line.
-    act().setWallPreset({ build: "line" });
+    act().setWallPreset({ kind: "line" });
     walls([KITCHEN, BEDS], [KITCHEN, D]);
-    act().setWallPreset({ build: "framed" });
+    act().setWallPreset({ kind: "wall" });
 
     const wood: FloorFinish = { material: "hardwood" };
     const tile: FloorFinish = { material: "tile", tileSize: "12x12" };

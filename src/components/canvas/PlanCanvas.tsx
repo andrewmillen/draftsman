@@ -30,7 +30,7 @@ import OpeningLayer from "./OpeningLayer";
 import RoomLayer, { RoomHighlight, roomLabelAnchor } from "./RoomLayer";
 import RoomMenu from "./RoomMenu";
 import { measureRoom, roomAt } from "@/lib/rooms";
-import { WALL_BUILDS, WALL_TYPES, wallBuild } from "@/lib/wallTypes";
+import { WALL_KINDS, WALL_KIND_NAMES, WALL_TYPES, buildRing, wallKind, wallMaterial } from "@/lib/wallTypes";
 import ScaleLegend from "./ScaleLegend";
 import NorthArrow from "./NorthArrow";
 import { useSheetStore } from "@/lib/sheet";
@@ -47,6 +47,7 @@ import {
   landscapePickNow,
   placingFixtureKind,
   placingGarageDoor,
+  presetBuild,
   presetFixtureSize,
   presetWallThicknessIn,
   toolCategory,
@@ -342,8 +343,8 @@ function contextualHint({
         return `Click to add a ${wallTool.name} · Snaps to corners and into walls, ⌘ for free · Tab for the size, W for the next`;
       return drafting
         ? `Click to place the next corner · Shift locks to 45° steps · Esc to stop · W for ${wallTool.next}`
-        : `Click to start a ${wallTool.name} · Snaps to corners, along walls, and 15° angles · ${
-            wallTool.sized ? "Tab for the thickness, " : ""
+        : `Click to start ${/^[aeiou]/.test(wallTool.name) ? "an" : "a"} ${wallTool.name} · Snaps to corners, along walls, and 15° angles · ${
+            wallTool.sized ? "Tab for what it's built of, " : ""
           }W for ${wallTool.next}`;
     case "door":
       if (selectedOpening === "door")
@@ -380,8 +381,8 @@ function contextualHint({
       if (selectedCounter) return "C switches its type · Drag an end to make it longer or shorter · Delete or X removes";
       if (selectedRoom) return "Name the room and pick its floor · Enter to finish · Click another room to edit it";
       if (selectedWall && selectedWallInSeries)
-        return "W for the next material · Drag or arrow keys move it, ⌥-drag a copy, ⌃-drag pulls it out of its run · ⇧-click picks more · X removes";
-      if (selectedWall) return "W for the next material · Drag or arrow keys move it, drag an end to reshape, ⌘ for free · ⇧-click picks more · X removes";
+        return "W for the next kind, Tab what it's built of · Drag or arrow keys move it, ⌥-drag a copy, ⌃-drag pulls it out of its run · ⇧-click picks more · X removes";
+      if (selectedWall) return "W for the next kind, Tab what it's built of · Drag or arrow keys move it, drag an end to reshape, ⌘ for free · ⇧-click picks more · X removes";
       if (wallsLocked) return "Walls are locked · Click a room to name it and pick its floor";
       return "Click anything to edit it · Click a dimension to type it · Drag the background to pan";
   }
@@ -454,7 +455,7 @@ export default function PlanCanvas() {
   const extrudeWall = usePlanStore((s) => s.extrudeWall);
   const placeWall = usePlanStore((s) => s.placeWall);
   const deleteWall = usePlanStore((s) => s.deleteWall);
-  const setWallBuild = usePlanStore((s) => s.setWallBuild);
+  const restyleWalls = usePlanStore((s) => s.restyleWalls);
   const wallPreset = usePlanStore((s) => s.wallPreset);
   const setWallPreset = usePlanStore((s) => s.setWallPreset);
   const joinCorner = usePlanStore((s) => s.joinCorner);
@@ -524,7 +525,7 @@ export default function PlanCanvas() {
   const placingCategory = toolCategory(tool);
   const placingKindNow = placingCategory ? fixturePreset.kinds[placingCategory] : null;
   // The Wall tool set to columns places them like fixtures.
-  const columnMode = tool === "wall" && wallPreset.build === "column";
+  const columnMode = tool === "wall" && wallPreset.kind === "column";
   // The tool's own layer: what it places goes on (furniture for Furniture, cars for a car...).
   const toolLayer: FixtureLayerId | null =
     tool === "patio" || tool === "path" || tool === "bed"
@@ -856,9 +857,7 @@ export default function PlanCanvas() {
   // Drawing a wall: where its centerline goes to sit flush beside a stair (see flushOutlines).
   // It's inside the house, so a framed one is a partition.
   const drawThickness =
-    wallPreset.build === "framed" || wallPreset.build === "column"
-      ? WALL_TYPES.interior.thickness
-      : presetWallThicknessIn(wallPreset, wallPreset.build) / 12;
+    wallPreset.kind === "column" ? WALL_TYPES.interior.thickness : presetWallThicknessIn(wallPreset, "interior") / 12;
   const wallAnchors = useMemo(() => flushAnchors(flushOutlines, drawThickness), [flushOutlines, drawThickness]);
 
   /**
@@ -1234,9 +1233,9 @@ export default function PlanCanvas() {
   }
 
   /**
-   * W again. With the Wall tool out: the next thing it draws, round framed, concrete, masonry,
-   * half wall, fence, then each kind of column. Otherwise, with a wall selected, the next
-   * material for it; with a column selected, the next kind of column. ⇧W goes back (`step` -1).
+   * W again. With the Wall tool out: the next thing it draws, round wall, interior wall, half
+   * wall, room line, fence, then each kind of column. Otherwise, with a wall selected, the next
+   * kind for it; with a column selected, the next kind of column. ⇧W goes back (`step` -1).
    */
   function cycleWallMaterial(step: 1 | -1 = 1): boolean {
     const state = usePlanStore.getState();
@@ -1245,12 +1244,12 @@ export default function PlanCanvas() {
       const columns = kindsIn("structure").map((t) => t.id);
       // One ring: each material, then each kind of column.
       const ring = [
-        ...WALL_PRESET_ORDER.filter((b) => b !== "column").map((build) => ({ build, column: null })),
-        ...columns.map((column) => ({ build: "column" as const, column })),
+        ...WALL_KINDS.map((kind) => ({ kind, column: null })),
+        ...columns.map((column) => ({ kind: "column" as const, column })),
       ];
-      const at = ring.findIndex((r) => r.build === preset.build && (r.build !== "column" || r.column === preset.column));
+      const at = ring.findIndex((r) => r.kind === preset.kind && (r.kind !== "column" || r.column === preset.column));
       const next = ring[(Math.max(0, at) + step + ring.length) % ring.length];
-      setWallPreset(next.column ? { build: "column", column: next.column } : { build: next.build });
+      setWallPreset(next.column ? { kind: "column", column: next.column } : { kind: next.kind });
       // The pointer is tracked in either mode, so the preview switches over where it is.
       if (next.column) {
         endChain();
@@ -1268,27 +1267,38 @@ export default function PlanCanvas() {
     }
     const wall = state.tool === "select" && state.selectedWallId ? activeFloor.walls.find((w) => w.id === state.selectedWallId) : null;
     if (wall) {
-      const order = WALL_PRESET_ORDER.filter((b) => b !== "column") as ReturnType<typeof wallBuild>[];
-      const next = order[(order.indexOf(wallBuild(wall)) + step + order.length) % order.length];
-      setWallBuild(wall.id, next, { thicknessIn: next === "framed" ? undefined : presetWallThicknessIn(state.wallPreset, next) });
+      const next = WALL_KINDS[(WALL_KINDS.indexOf(wallKind(wall)) + step + WALL_KINDS.length) % WALL_KINDS.length];
+      restyleWalls([wall.id], { kind: next });
       return true;
     }
     return false;
   }
 
-  /** Tab with the Wall tool (or a concrete, brick or stone wall selected): the next thickness it comes in. */
+  /**
+   * Tab with the Wall tool drawing walls or interior walls (or one selected): the next thickness
+   * its material comes in, then on through each material's.
+   */
   function stepWallThickness(step: 1 | -1): boolean {
     const state = usePlanStore.getState();
     const wall = state.tool === "select" && state.selectedWallId ? activeFloor.walls.find((w) => w.id === state.selectedWallId) : null;
-    const build = wall ? wallBuild(wall) : state.tool === "wall" && state.wallPreset.build !== "column" ? state.wallPreset.build : null;
-    if (!build || build === "framed") return false;
-    const options = WALL_BUILDS[build].thicknessesIn;
-    if (options.length < 2) return false;
-    const current = wall ? wall.thickness * 12 : presetWallThicknessIn(state.wallPreset, build);
-    const i = options.findIndex((t) => Math.abs(t - current) < 0.01);
-    const thicknessIn = options[(i + step + options.length) % options.length];
-    if (wall) setWallBuild(wall.id, build, { thicknessIn });
-    else setWallPreset({ thicknessIn });
+    // The next one round from where it is (from the start, if it's none of them).
+    const turn = <T,>(ring: T[], at: number) =>
+      ring[at < 0 ? (step > 0 ? 0 : ring.length - 1) : (at + step + ring.length) % ring.length];
+    if (wall) {
+      const kind = wallKind(wall);
+      if (kind !== "wall" && kind !== "interior") return false;
+      const ring = buildRing(kind === "interior" ? "interior" : (wall.type ?? "exterior"));
+      const at = ring.findIndex((r) => r.material === wallMaterial(wall) && Math.abs(r.thicknessIn - wall.thickness * 12) < 0.01);
+      restyleWalls([wall.id], turn(ring, at));
+      return true;
+    }
+    const preset = state.wallPreset;
+    if (state.tool !== "wall" || (preset.kind !== "wall" && preset.kind !== "interior")) return false;
+    const ring = buildRing(preset.kind === "interior" ? "interior" : "exterior");
+    const at = ring.findIndex((r) => r.material === presetBuild(preset) && r.thicknessIn === presetWallThicknessIn(preset));
+    const next = turn(ring, at);
+    setWallPreset({ material: next.material });
+    setWallPreset({ thicknessIn: next.thicknessIn });
     return true;
   }
 
@@ -2882,25 +2892,30 @@ export default function PlanCanvas() {
   /** What the Wall tool draws, in words for the hint, and what W switches it to. */
   function wallToolHint() {
     const columns = kindsIn("structure");
-    const describe = (build: (typeof WALL_PRESET_ORDER)[number], column: FixtureKind) => {
-      if (build !== "column") return build === "framed" ? "wall" : WALL_BUILDS[build].name.toLowerCase();
-      const size = presetFixtureSize(fixturePreset, column);
-      return `${fixtureSizeLabel(column, size)} ${fixtureNoun({ kind: column, width: size.widthIn / 12 })}`;
+    const describe = (kind: (typeof WALL_PRESET_ORDER)[number], column: FixtureKind) => {
+      if (kind === "column") {
+        const size = presetFixtureSize(fixturePreset, column);
+        return `${fixtureSizeLabel(column, size)} ${fixtureNoun({ kind: column, width: size.widthIn / 12 })}`;
+      }
+      const material = presetBuild({ ...wallPreset, kind });
+      if (kind === "wall") return material === "framed" ? "wall" : `${material} wall`;
+      if (kind === "interior") return material === "framed" ? "interior wall" : `interior ${material} wall`;
+      return WALL_KIND_NAMES[kind].toLowerCase();
     };
     const i = columns.findIndex((t) => t.id === wallPreset.column);
     const next =
-      wallPreset.build === "column" && i < columns.length - 1
+      wallPreset.kind === "column" && i < columns.length - 1
         ? describe("column", columns[i + 1].id)
         : (() => {
-            const b = WALL_PRESET_ORDER[(WALL_PRESET_ORDER.indexOf(wallPreset.build) + 1) % WALL_PRESET_ORDER.length];
-            return b === "column" ? "columns" : b === "framed" ? "framed walls" : WALL_BUILDS[b].name.toLowerCase();
+            const k = WALL_PRESET_ORDER[(WALL_PRESET_ORDER.indexOf(wallPreset.kind) + 1) % WALL_PRESET_ORDER.length];
+            return k === "column" ? "columns" : `${WALL_KIND_NAMES[k].toLowerCase()}s`;
           })();
-    const build = wallPreset.build;
+    const kind = wallPreset.kind;
     return {
-      name: describe(build, wallPreset.column),
+      name: describe(kind, wallPreset.column),
       next,
-      column: build === "column",
-      sized: build !== "column" && WALL_BUILDS[build].thicknessesIn.length > 1 && build !== "framed",
+      column: kind === "column",
+      sized: kind === "wall" || kind === "interior",
     };
   }
   const placingFixture = placingFixtureKind({ tool, fixturePreset, counterPreset, wallPreset });
@@ -3198,7 +3213,7 @@ export default function PlanCanvas() {
           wall={wallToolbarTarget.wall}
           container={size}
           onLength={(feet) => setWallLength(wallToolbarTarget.id, feet)}
-          onBuild={(build, opts) => setWallBuild(wallToolbarTarget.id, build, opts)}
+          onPick={(pick) => restyleWalls([wallToolbarTarget.id], pick)}
           onJoin={
             seriesJoints(activeFloor, wallToolbarTarget.id).length > 0
               ? () => usePlanStore.getState().joinWalls(wallToolbarTarget.id)
@@ -3387,6 +3402,7 @@ export default function PlanCanvas() {
           onCopy={() => usePlanStore.getState().copySelection()}
           onCut={() => usePlanStore.getState().cutSelection()}
           onDelete={deleteSelection}
+          onRestyle={(pick) => restyleWalls(multiSelection.walls, pick)}
         />
       )}
       {size.width > 0 && size.height > 0 && (
@@ -4011,11 +4027,10 @@ export default function PlanCanvas() {
                       chainStart && previewEnd
                         ? { x: (chainStart.point.x + previewEnd.x) / 2, y: (chainStart.point.y + previewEnd.y) / 2 }
                         : (chainStart?.point ?? hoverTarget?.point);
-                    const build = wallPreset.build === "column" ? "framed" : wallPreset.build;
                     const t =
-                      build === "framed"
-                        ? WALL_TYPES[probe && roomAt(activeFloor, probe) ? "interior" : "exterior"].thickness
-                        : presetWallThicknessIn(wallPreset, build) / 12;
+                      wallPreset.kind === "column"
+                        ? WALL_TYPES.exterior.thickness
+                        : presetWallThicknessIn(wallPreset, probe && roomAt(activeFloor, probe) ? "interior" : "exterior") / 12;
 
                     let corners: Point[];
                     if (chainStart && previewEnd && previewLength >= 0.05) {

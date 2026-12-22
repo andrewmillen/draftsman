@@ -1,17 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import type { Point, Wall, WallBuild, WallType } from "@/lib/types";
-import { WALL_BUILDS, WALL_TYPES, wallBuild, wallLabel } from "@/lib/wallTypes";
+import type { Point, Wall } from "@/lib/types";
+import { wallLabel, type WallPick } from "@/lib/wallTypes";
+import WallMenu from "./WallMenu";
 import { arrowStepIn, formatFeetInches, parseFeetInches } from "@/lib/units";
 import { JoinWallsIcon, TrashIcon } from "../ui/Icons";
 import { DOCK_MENUS, dockedPanel } from "./placePanel";
-import { Chip, FLOATING_SURFACE, IconButton, POPOVER_SURFACE, Row } from "../ui/primitives";
+import { FLOATING_SURFACE, IconButton, POPOVER_SURFACE } from "../ui/primitives";
 
 /**
  * The floating toolbar over a selected wall: its length, which you can type over to resize the
- * wall; what it's built of (framed exterior or interior, concrete, masonry, a half wall or a
- * fence), from a menu; and delete. Sits above the wall so it never
+ * wall; what it is (a wall, an interior wall, a half wall, a room line or a fence) and what
+ * it's built of, from a menu; and delete. Sits above the wall so it never
  * covers what you're working on.
  */
 export default function WallToolbar({
@@ -20,7 +21,7 @@ export default function WallToolbar({
   wall,
   container,
   onLength,
-  onBuild,
+  onPick,
   onJoin,
   joinBlocked,
   onDelete,
@@ -31,7 +32,7 @@ export default function WallToolbar({
   wall: Pick<Wall, "build" | "thickness" | "type" | "typeLocked">;
   container: { width: number; height: number };
   onLength: (feet: number) => void;
-  onBuild: (build: WallBuild, opts?: { thicknessIn?: number; type?: WallType | "auto" }) => void;
+  onPick: (pick: WallPick) => void;
   /** Set when another wall carries straight on from this one: takes out the joint between them. */
   onJoin?: () => void;
   /** Why the joint can't come out, when there's one that can't (a room line ends there). */
@@ -40,9 +41,8 @@ export default function WallToolbar({
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const build = wallBuild(wall);
-  const pick = (b: WallBuild, opts?: { thicknessIn?: number; type?: WallType | "auto" }) => {
-    onBuild(b, opts);
+  const pick = (p: WallPick) => {
+    onPick(p);
     setMenuOpen(false);
   };
   const shown = draft ?? formatFeetInches(length);
@@ -112,7 +112,7 @@ export default function WallToolbar({
           onClick={() => setMenuOpen((o) => !o)}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          title="What it's built of (W for the next)"
+          title="What it is (W for the next) and what it's built of (Tab)"
           className={`flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 ${
             menuOpen ? "bg-slate-100 text-slate-900" : "text-slate-700 hover:bg-slate-100"
           }`}
@@ -129,45 +129,7 @@ export default function WallToolbar({
               opensUp ? "bottom-full mb-2" : "top-full mt-2"
             }`}
           >
-            <Row label="Framed">
-              {(["auto", "exterior", "interior"] as const).map((t) => {
-                const active = build === "framed" && (t === "auto" ? !wall.typeLocked : wall.typeLocked && wall.type === t);
-                return (
-                  <Chip
-                    key={t}
-                    active={active}
-                    onClick={() => pick("framed", { type: t })}
-                    title={t === "auto" ? "Exterior or interior, worked out from the rooms around it" : WALL_TYPES[t].build}
-                  >
-                    {t === "auto" ? "Automatic" : t === "exterior" ? "Exterior 2x6" : "Interior 2x4"}
-                  </Chip>
-                );
-              })}
-            </Row>
-            {(["concrete", "brick", "stone"] as const).map((b) => (
-              <Row key={b} label={WALL_BUILDS[b].label}>
-                {WALL_BUILDS[b].thicknessesIn.map((t) => (
-                  <Chip
-                    key={t}
-                    active={build === b && Math.abs(wall.thickness * 12 - t) < 0.01}
-                    onClick={() => pick(b, { thicknessIn: t })}
-                    title={WALL_BUILDS[b].description}
-                  >
-                    {t}&quot;
-                  </Chip>
-                ))}
-              </Row>
-            ))}
-            <Row label="Other">
-              {(["half", "fence", "line"] as const).map((b) => (
-                <Chip key={b} active={build === b} onClick={() => pick(b)} title={WALL_BUILDS[b].description}>
-                  {WALL_BUILDS[b].name}
-                </Chip>
-              ))}
-            </Row>
-            <p className="mt-1 border-t border-slate-100 pt-2.5 text-[11px] leading-snug text-slate-500">
-              {WALL_BUILDS[build].description}
-            </p>
+            <WallMenu walls={[wall]} onPick={pick} />
           </div>
         )}
       </div>

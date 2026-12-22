@@ -156,9 +156,10 @@ export function placeWall(
   start: SnapTarget,
   end: SnapTarget,
   thickness: number,
-  build?: WallBuild
+  build?: WallBuild,
+  props?: Pick<Wall, "type" | "typeLocked">
 ): { floor: Floor; endNodeId: string; closedRoom: boolean } | null {
-  const placed = placeWallOnly(floor, start, end, thickness, build);
+  const placed = placeWallOnly(floor, start, end, thickness, build, props);
   // The bookkeeping above follows simple loops. A room can also wrap a wall that stands in it
   // (walked up one side and back down the other), which it doesn't, so the rooms are worked out
   // from the walls once more: each keeps its id, name and floor.
@@ -170,7 +171,8 @@ function placeWallOnly(
   start: SnapTarget,
   end: SnapTarget,
   thickness: number,
-  build?: WallBuild
+  build?: WallBuild,
+  props?: Pick<Wall, "type" | "typeLocked">
 ): { floor: Floor; endNodeId: string; closedRoom: boolean } | null {
   let f = floor;
   const s = ensureNode(f, start);
@@ -186,7 +188,7 @@ function placeWallOnly(
     return { floor: f, endNodeId: b, closedRoom: false };
   }
 
-  const wall: Wall = { id: nanoid(), startNodeId: a, endNodeId: b, thickness, ...(build && build !== "framed" ? { build } : {}) };
+  const wall: Wall = { id: nanoid(), startNodeId: a, endNodeId: b, thickness, ...(build && build !== "framed" ? { build } : {}), ...props };
   // A fence runs round a yard, not a room: it never closes or splits one.
   if (isFence(wall)) return { floor: { ...f, walls: [...f.walls, wall] }, endNodeId: b, closedRoom: false };
 

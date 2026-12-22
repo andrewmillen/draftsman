@@ -7,11 +7,13 @@ import { worldToScreen } from "@/lib/units";
 import { swingReach } from "@/lib/catalog";
 import { fixtureCorners } from "@/lib/fixtures";
 import { counterOutline, isClosetKind } from "@/lib/counters";
+import { wallLabel, type WallPick } from "@/lib/wallTypes";
 import { CopyIcon, ScissorsIcon, TrashIcon } from "../ui/Icons";
-import { FLOATING_SURFACE, Tooltip } from "../ui/primitives";
+import { FLOATING_SURFACE, POPOVER_SURFACE, Tooltip } from "../ui/primitives";
+import WallMenu from "./WallMenu";
 
 const BUTTON =
-  "flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200";
+  "flex h-8 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-200";
 
 /** Keeps the bar below the header islands. */
 const MIN_TOP_PX = 68;
@@ -22,7 +24,8 @@ function plural(n: number, one: string, many = `${one}s`) {
 
 /**
  * The floating bar over a multi-selection: what's picked, and buttons to copy, cut or delete it
- * all. Doors and windows in a picked wall are counted, since they go with it.
+ * all. Doors and windows in a picked wall are counted, since they go with it. With walls picked,
+ * a menu switches them all to another kind or material at once.
  */
 export default function SelectionBar({
   floor,
@@ -32,6 +35,7 @@ export default function SelectionBar({
   onCopy,
   onCut,
   onDelete,
+  onRestyle,
 }: {
   floor: Floor;
   selection: MultiSelection;
@@ -40,7 +44,9 @@ export default function SelectionBar({
   onCopy: () => void;
   onCut: () => void;
   onDelete: () => void;
+  onRestyle: (pick: WallPick) => void;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   // "Copied" for a moment after copying, since nothing on the plan changes to show it.
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -53,8 +59,10 @@ export default function SelectionBar({
   if (picked !== selection) {
     setPicked(selection);
     setCopied(false);
+    setMenuOpen(false);
   }
   const walls = new Set(selection.walls);
+  const pickedWalls = floor.walls.filter((w) => walls.has(w.id));
   const openings = floor.openings.filter((o) => selection.openings.includes(o.id) || walls.has(o.wallId));
   const fixtures = floor.fixtures.filter((f) => selection.fixtures.includes(f.id));
   const counters = floor.counters.filter((c) => selection.counters.includes(c.id));
@@ -112,6 +120,33 @@ export default function SelectionBar({
     >
       <span className="whitespace-nowrap text-xs font-semibold text-slate-700">{summary}</span>
       <span className="mx-1.5 h-5 w-px bg-slate-200" />
+      {pickedWalls.length > 0 && (
+        <div className="relative">
+          <button
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            title="What the walls are, and what they're built of"
+            className={`${BUTTON} ${menuOpen ? "bg-slate-100 text-slate-900" : ""}`}
+          >
+            {new Set(pickedWalls.map(wallLabel)).size === 1 ? wallLabel(pickedWalls[0]) : "Mixed walls"}
+            <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} aria-hidden>
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          {menuOpen && (
+            <div role="menu" className={`absolute left-0 top-full z-30 mt-2 w-[330px] p-3 text-slate-700 ${POPOVER_SURFACE}`}>
+              <WallMenu
+                walls={pickedWalls}
+                onPick={(pick) => {
+                  onRestyle(pick);
+                  setMenuOpen(false);
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
       <Tooltip label="Copy, to paste on any floor" shortcut="⌘C">
         <button
           onClick={() => {
