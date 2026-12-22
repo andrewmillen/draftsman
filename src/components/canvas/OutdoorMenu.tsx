@@ -141,7 +141,7 @@ export default function OutdoorMenu({
 
       <p className="mt-2 text-[11.5px] leading-snug text-slate-400">
         {outdoor.kind === "bed" && "Click a corner to switch just that one between square and curved. "}
-        Drag a corner to reshape it, or the small knob on a side for a new corner. Double-click a corner to take it out.
+        Drag a corner to reshape it, or the small knob on a side for a new corner. Double-click a corner to nudge it with the arrow keys, or X to take it out.
       </p>
     </div>
   );

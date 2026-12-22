@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Group, Layer, Rect, Shape, Stage, Text } from "react-konva";
+import { Circle, Group, Layer, Rect, Shape, Stage, Text } from "react-konva";
 import type { KonvaEventObject } from "konva/lib/Node";
 import type Konva from "konva";
 import { COUNTER_ORDER, usePlanStore, useActiveFloor, useFloorBelow } from "@/lib/store";
@@ -239,6 +239,21 @@ const RUN_HINTS: Record<CounterKind, { start: string; next: string }> = {
 /** How close (feet) to a wall's face a click must be to start a counter run there. */
 const COUNTER_REACH_FT = 2.5;
 
+/** A corner picked to nudge: where walls meet, or one of a bed's, patio's or path's corners. */
+type PickedJoint =
+  | { kind: "node"; floorId: string; nodeId: string }
+  | { kind: "outdoor"; floorId: string; outdoorId: string; index: number };
+
+/** Where a picked corner is now, if it's still there on this floor. */
+function jointPoint(joint: PickedJoint | null, floor: Floor): Point | null {
+  if (!joint || joint.floorId !== floor.id) return null;
+  if (joint.kind === "node") {
+    const used = floor.walls.some((w) => w.startNodeId === joint.nodeId || w.endNodeId === joint.nodeId);
+    return used ? (floor.nodes[joint.nodeId]?.point ?? null) : null;
+  }
+  return outdoors(floor).find((o) => o.id === joint.outdoorId)?.points[joint.index] ?? null;
+}
+
 function contextualHint({
   tool,
   drafting,
@@ -382,7 +397,7 @@ function contextualHint({
       if (selectedRoom) return "Name the room and pick its floor · Enter to finish · Click another room to edit it";
       if (selectedWall && selectedWallInSeries)
         return "W for the next kind, Tab what it's built of · Drag or arrow keys move it, ⌥-drag a copy, ⌃-drag pulls it out of its run · ⇧-click picks more · X removes";
-      if (selectedWall) return "W for the next kind, Tab what it's built of · Drag or arrow keys move it, drag an end to reshape, ⌘ for free · ⇧-click picks more · X removes";
+      if (selectedWall) return "W for the next kind, Tab what it's built of · Drag or arrow keys move it, drag an end to reshape (double-click one to nudge), ⌘ for free · ⇧-click picks more · X removes";
       if (wallsLocked) return "Walls are locked · Click a room to name it and pick its floor";
       return "Click anything to edit it · Click a dimension to type it · Drag the background to pan";
   }
@@ -1105,6 +1120,35 @@ export default function PlanCanvas() {
   }
 
   /**
+   * A corner picked by double-clicking it, for the arrow keys to nudge on its own: where walls
+   * meet, or one of a bed's, patio's or path's corners. Let go with Esc or the next click.
+   */
+  const [pickedJoint, setPickedJoint] = useState<PickedJoint | null>(null);
+  const pickedJointRef = useRef<PickedJoint | null>(null);
+  function pickJoint(joint: PickedJoint | null) {
+    pickedJointRef.current = joint;
+    setPickedJoint(joint);
+  }
+
+  /** Arrow keys with a corner picked: just that corner, an inch or a foot. */
+  function nudgeJoint(dx: number, dy: number): boolean {
+    const state = usePlanStore.getState();
+    const floor = state.floors.find((f) => f.id === state.activeFloorId);
+    const joint = pickedJointRef.current;
+    const at = floor && jointPoint(joint, floor);
+    if (!floor || !joint || !at) return false;
+    if (joint.kind === "node") {
+      if (!canEditWalls) return false;
+      moveNodes({ [joint.nodeId]: { x: at.x + dx, y: at.y + dy } });
+      return true;
+    }
+    const o = outdoors(floor).find((x) => x.id === joint.outdoorId);
+    if (!o) return false;
+    updateOutdoor(o.id, { points: o.points.map((p, i) => (i === joint.index ? { x: p.x + dx, y: p.y + dy } : p)) });
+    return true;
+  }
+
+  /**
    * Arrow keys: nudge the selected fixture (or, with Multi-select, the picked ones) an inch, or a
    * foot with Shift. No snapping: it goes exactly where you push it.
    */
@@ -1213,6 +1257,12 @@ export default function PlanCanvas() {
   /** Arrow keys: whatever's selected that can be nudged, as one undo step. */
   function nudgeSelection(dx: number, dy: number): boolean {
     let handled = false;
+    if (pickedJointRef.current) {
+      transact(() => {
+        handled = nudgeJoint(dx, dy);
+      });
+      if (handled) return true;
+    }
     transact(() => {
       handled = nudgeFixtures(dx, dy);
       handled = nudgeOpenings(dx, dy) || handled;
@@ -1570,6 +1620,7 @@ export default function PlanCanvas() {
   const [outdoorGesture, setOutdoorGesture] = useState(false);
 
   function startOutdoorCorner(o: Outdoor, index: number, insert: boolean) {
+    pickJoint(null);
     beginBatch();
     const points = [...o.points];
     const curves = o.curves && [...o.curves];
@@ -1627,19 +1678,29 @@ export default function PlanCanvas() {
 
   // A click on a bed's corner switches it; the second click of a double-click takes it out
   // instead, so that switch is taken back first.
-  const cornerToggled = useRef<{ id: string; index: number; at: number } | null>(null);
+  const cornerToggled = useRef<{ id: string; index: number } | null>(null);
 
   function toggleOutdoorCorner(id: string, index: number) {
     const o = outdoors(activeFloor).find((x) => x.id === id);
     if (!o || o.kind !== "bed") return;
-    cornerToggled.current = { id, index, at: Date.now() };
+    const toggled = { id, index };
+    cornerToggled.current = toggled;
+    // Only the second click of a double-click takes it back.
+    window.setTimeout(() => {
+      if (cornerToggled.current === toggled) cornerToggled.current = null;
+    }, 1000);
     updateOutdoor(id, { curves: o.points.map((_, i) => (i === index ? !o.curves?.[i] : !!o.curves?.[i])) });
   }
 
-  function removeOutdoorCorner(id: string, index: number) {
+  /** Double-clicking a corner picks it, to nudge; the click before it didn't mean to switch it. */
+  function pickOutdoorCorner(id: string, index: number) {
     const toggled = cornerToggled.current;
     cornerToggled.current = null;
-    if (toggled && toggled.id === id && toggled.index === index && Date.now() - toggled.at < 1000) undo();
+    if (toggled && toggled.id === id && toggled.index === index) undo();
+    pickJoint({ kind: "outdoor", floorId: activeFloor.id, outdoorId: id, index });
+  }
+
+  function removeOutdoorCorner(id: string, index: number) {
     const state = usePlanStore.getState();
     const o = state.floors.find((f) => f.id === state.activeFloorId)?.outdoors?.find((x) => x.id === id);
     if (!o) return;
@@ -2041,7 +2102,9 @@ export default function PlanCanvas() {
         return;
       }
 
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && pickedJointRef.current) {
+        pickJoint(null);
+      } else if (e.key === "Escape") {
         endChain();
         setCounterDraft(null);
         outdoorActionsRef.current.carryOver();
@@ -2050,7 +2113,16 @@ export default function PlanCanvas() {
       } else if (e.key === "Delete" || e.key === "Backspace" || (key === "x" && !mod && !e.altKey && !e.shiftKey)) {
         // X too, so deleting stays under the left hand (⌘X is left alone).
         const multi = usePlanStore.getState().multiSelection;
-        if (multi.walls.length + multi.openings.length + multi.fixtures.length + multi.counters.length > 0) {
+        const joint = pickedJointRef.current;
+        if (joint) {
+          // A picked corner of a bed or patio comes out; walls' corners stay (it'd take the walls too).
+          e.preventDefault();
+          const o = joint.kind === "outdoor" ? outdoors(activeFloor).find((x) => x.id === joint.outdoorId) : null;
+          if (o && joint.kind === "outdoor" && o.points.length > (isSurface(o.kind) ? 3 : 2)) {
+            removeOutdoorCorner(o.id, joint.index);
+            pickJoint(null);
+          }
+        } else if (multi.walls.length + multi.openings.length + multi.fixtures.length + multi.counters.length > 0) {
           e.preventDefault();
           deleteSelection();
         } else if (selectedWallId) {
@@ -2396,8 +2468,13 @@ export default function PlanCanvas() {
   function handleMouseDown(e: KonvaEventObject<MouseEvent>) {
     const stage = e.target.getStage();
     if (!stage) return;
+    pickJoint(null);
     const pointer = getPointer(stage);
     if (!pointer) return;
+    if (e.evt.button === 0 && e.evt.detail === 2 && !spaceHeld && pickWallJointAt(pointer)) {
+      mouseDownRef.current = null;
+      return;
+    }
 
     const isMiddleButton = e.evt.button === 1;
     const targetIsEmpty = e.target === stage;
@@ -2800,6 +2877,34 @@ export default function PlanCanvas() {
     if (tool === "wall") endChain();
   }
 
+  /**
+   * With Select, the second click of a double-click on a corner where walls meet picks it, to
+   * nudge on its own. (Found here, not on Konva's double-click: the first click selects a wall,
+   * which redraws it, and Konva then doesn't see two clicks on the same shape.)
+   */
+  function pickWallJointAt(pointer: Point): boolean {
+    if (tool !== "select" || !canEditWalls) return false;
+    const at = screenToWorld(pointer, zoom, pan);
+    const px = PIXELS_PER_FOOT * zoom;
+    let best: string | null = null;
+    let bestD = Infinity;
+    for (const [id, node] of Object.entries(activeFloor.nodes)) {
+      const walls = activeFloor.walls.filter((w) => w.startNodeId === id || w.endNodeId === id);
+      if (walls.length === 0) continue;
+      // Anywhere on the corner itself, out to the outside of the thickest wall there.
+      const reach = Math.max(12 / px, Math.max(...walls.map((w) => w.thickness)) * 0.75);
+      const d = distance(node.point, at);
+      if (d < reach && d < bestD) {
+        best = id;
+        bestD = d;
+      }
+    }
+    if (!best) return false;
+    selectWall(null);
+    pickJoint({ kind: "node", floorId: activeFloor.id, nodeId: best });
+    return true;
+  }
+
   const previewEnd = drafting ? hoverTarget?.point ?? chainStart.point : null;
   const previewScreenEnd = previewEnd ? worldToScreen(previewEnd, zoom, pan) : null;
   const previewLength = chainStart && previewEnd ? distance(chainStart.point, previewEnd) : 0;
@@ -2996,7 +3101,7 @@ export default function PlanCanvas() {
       return `Click to add a ${fixtureSizeLabel(kind, presetFixtureSize(fixturePreset, kind))} ${fixtureType(kind).label.toLowerCase()} · Tab for the next size · L for the next type`;
     }
     if (tool === "select" && selectedOutdoor)
-      return `${isPatioKind(selectedOutdoor.kind) ? "P for the next type · " : ""}Drag to move it, a corner to reshape it · Double-click a corner to take it out · X removes`;
+      return `${isPatioKind(selectedOutdoor.kind) ? "P for the next type · " : ""}Drag to move it, a corner to reshape it · Double-click a corner to nudge it · X removes`;
     return null;
   })();
   const outdoorMenuTarget = (() => {
@@ -3052,7 +3157,11 @@ export default function PlanCanvas() {
       : tool === "select" && selectedNote
         ? "Drag or arrow keys move it · Enter or double-click to change it · Tab for the size · X removes"
         : null;
-  const hint = sketchHint ?? textHint ?? outdoorHint ?? contextualHint({
+  const jointAt = jointPoint(pickedJoint, activeFloor);
+  const jointHint = jointAt
+    ? `Arrow keys nudge this corner an inch, ⇧ a foot · ${pickedJoint?.kind === "outdoor" ? "X takes it out · " : ""}Esc to let go`
+    : null;
+  const hint = jointHint ?? sketchHint ?? textHint ?? outdoorHint ?? contextualHint({
     tool,
     drafting,
     selectedWall: Boolean(visibleSelectedWallId),
@@ -3847,8 +3956,8 @@ export default function PlanCanvas() {
                 onDrag={dragOutdoorCorner}
                 onEnd={endOutdoorCorner}
                 onToggle={selectedOutdoor.kind === "bed" ? (index) => toggleOutdoorCorner(selectedOutdoor.id, index) : undefined}
-                // Once the second click's own (empty) drag has ended: undoing inside its batch would muddle the history.
-                onRemove={(index) => window.setTimeout(() => removeOutdoorCorner(selectedOutdoor.id, index), 0)}
+                // Called once the second click's own (empty) drag has ended, so the undo inside lands cleanly.
+                onPick={(index) => pickOutdoorCorner(selectedOutdoor.id, index)}
               />
             )}
 
@@ -3982,6 +4091,12 @@ export default function PlanCanvas() {
               <OutdoorSides outdoor={selectedOutdoor} zoom={zoom} pan={pan} font={font} />
             )}
 
+            {jointAt && (
+              <Group listening={false} {...worldToScreen(jointAt, zoom, pan)}>
+                <Circle radius={9} stroke={BLUE_PENCIL} strokeWidth={1.5} fill={BLUE_PENCIL_FILL} opacity={0.9} />
+                <Circle radius={3.5} fill={BLUE_PENCIL} />
+              </Group>
+            )}
             {drawingRuns && (counterDraftRun || counterStartMark) && (
               <CounterDraft run={counterDraftRun} start={counterStartMark} zoom={zoom} pan={pan} />
             )}

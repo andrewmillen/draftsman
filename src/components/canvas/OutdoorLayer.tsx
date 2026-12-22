@@ -489,8 +489,8 @@ export function OutdoorHits({
 
 /**
  * The selected one's corners (or a path's points), to drag; and a smaller knob on each side,
- * which pulls out a new corner there. Double-click a corner to take it out. A bed's corners
- * switch between square and curved with a click, and their knobs show which they are.
+ * which pulls out a new corner there. Double-click a corner to pick it, to nudge or take out. A
+ * bed's corners switch between square and curved with a click, and their knobs show which they are.
  */
 export function OutdoorHandles({
   outdoor,
@@ -500,7 +500,7 @@ export function OutdoorHandles({
   onDrag,
   onEnd,
   onToggle,
-  onRemove,
+  onPick,
 }: {
   outdoor: Outdoor;
   zoom: number;
@@ -511,7 +511,8 @@ export function OutdoorHandles({
   onEnd: () => void;
   /** Clicked without dragging. */
   onToggle?: (index: number) => void;
-  onRemove: (index: number) => void;
+  /** Double-clicked: picked, for the arrow keys to nudge. */
+  onPick: (index: number) => void;
 }) {
   const bed = outdoor.kind === "bed";
   const pts = outdoor.points;
@@ -539,8 +540,9 @@ export function OutdoorHandles({
       window.removeEventListener("mouseup", up);
       container.style.cursor = "";
       onEnd();
-      // (Not the second click of a double-click, which takes the corner out.)
+      // The second click of a double-click picks the corner instead.
       if (!dragging && ev.detail < 2) onToggle?.(index);
+      else if (!dragging && ev.detail === 2 && !insert) onPick(index);
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -591,10 +593,6 @@ export function OutdoorHandles({
               onMouseEnter={(e) => setCursor(e, "pointer")}
               onMouseLeave={(e) => setCursor(e, "")}
               onMouseDown={(e) => begin(e, i, false)}
-              onDblClick={(e) => {
-                e.cancelBubble = true;
-                if (pts.length > min) onRemove(i);
-              }}
             />
           </Group>
         );
