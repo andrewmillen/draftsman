@@ -106,9 +106,8 @@ function drawFence(
  * between the faces, crossed corners, end caps on free ends, and jamb lines at openings.
  * Each material is filled as it's drawn on a construction set: framed outside walls hatched for
  * their insulation, concrete stippled, brick closely hatched, stone drawn as its stones (hatched,
- * in dark mortar). A half
- * wall is below the cut, so
- * it's left open and drawn in a lighter line.
+ * in dark mortar). A half wall is below the cut, so it's left open and drawn in a lighter line,
+ * with its cap down the middle: picked, it stays that way, so it never reads as a partition.
  * Purely visual: interaction lives in WallShape.
  */
 export default function WallLayer({
@@ -210,11 +209,11 @@ export default function WallLayer({
           // Pass 1: poché under everything, so ink overshoots read on top of neighbouring walls.
           for (const wall of pieces) {
             const selected = picked.has(wall.wallId);
-            // A half wall stays open: only a selection tint. A fence is just its line.
+            // A half wall stays open: only a faint selection tint. A fence is just its line.
             if (wall.build === "fence" || (wall.build === "half" && !selected)) continue;
             const fill = ghost ? FAINT_GRAPHITE : selected ? BLUE_PENCIL_FILL : POCHE;
             for (const body of wall.bodies) {
-              fillPolygon(ctx, body.map(toScreen), fill, ghost ? 0.18 : 1);
+              fillPolygon(ctx, body.map(toScreen), fill, ghost ? 0.18 : wall.build === "half" ? 0.35 : 1);
             }
           }
 
@@ -299,6 +298,19 @@ export default function WallLayer({
                 wobble: 0,
               });
             });
+            // A half wall's cap, seen from above: a fine line down its middle.
+            if (half) {
+              wall.bodies.forEach((body, i) => {
+                if (body.length !== 4) return;
+                const mid = (p: Point, q: Point) => toScreen({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+                drawInkLine(ctx, mid(body[0], body[3]), mid(body[1], body[2]), {
+                  seed: `${wall.wallId}:cap${i}`,
+                  color,
+                  width: width * 0.6,
+                  alpha: alpha * 0.85,
+                });
+              });
+            }
           }
         }}
       />
