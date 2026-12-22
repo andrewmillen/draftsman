@@ -43,6 +43,7 @@ import {
   type SharedChimney,
   type OutsideChimney,
   stairFlareSides,
+  grandPianoShape,
 } from "@/lib/fixtures";
 import { isStair, stairPlan } from "@/lib/stairs";
 import { drawStair, type StairView } from "./stairDrawing";
@@ -819,6 +820,28 @@ export function drawFixture(
       box(-seat / 2, D - 7 * IN, seat / 2, D - 7 * IN + seat, "chair", { width: fine, color: light });
       line([-seat / 2 + 1.5 * IN, D - 7 * IN + seat - 2 * IN], [seat / 2 - 1.5 * IN, D - 7 * IN + seat - 2 * IN], light, fine, "rail");
       box(-W, -D, W, D, "k");
+      break;
+    }
+    case "grand-piano":
+    case "upright-piano": {
+      // Its bench, at the keys, then the piano over it: an upright's case against the wall with
+      // the keys standing out from it; a grand's wing, straight down the bass side, the treble
+      // side bending in to a rounded tail.
+      const benchW = Math.min(30 * IN, f.width * 0.55);
+      const bench = [D + 5 * IN, D + 19 * IN];
+      box(-benchW / 2, bench[0], benchW / 2, bench[1], "bench", { width: fine, color: light });
+      const keys = 6 * IN;
+      const outline: Local[] = f.kind === "grand-piano" ? grandPianoShape(f.width, f.depth) : [[-W, -D], [W, -D], [W, D], [-W, D]];
+      path(outline, ink, heavy, PAPER);
+      // The keys, with a tick at each octave; an upright's case stands behind them.
+      const front = D - keys;
+      line([-W, front], [W, front], light, fine, "keys");
+      const octave = 6.5 * IN;
+      const span = f.width - 4 * IN;
+      for (let k = 1; k * octave < span; k++) {
+        const u = -span / 2 + k * octave;
+        line([u, front], [u, D], light, fine * 0.8, `oct${k}`);
+      }
       break;
     }
     case "desk-l": {

@@ -137,6 +137,8 @@ export type FixtureKind =
   | "desk"
   | "desk-l"
   | "bookshelf"
+  | "grand-piano"
+  | "upright-piano"
   | "car"
   | "ev-charger"
   | "tree"

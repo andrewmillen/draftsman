@@ -756,10 +756,10 @@ const fixturesOverlap = (a: Fixture, b: Fixture) => fixtureCores(a).some((ca) =>
 
 /**
  * A fixture's footprint as convex pieces pulled in a hair: one for most things, the two legs of
- * an L desk (so what stands in its crook, like its chair, isn't on it).
+ * an L desk (so what stands in its crook, like its chair, isn't on it), slices of a grand piano.
  */
 function fixtureCores(f: Fixture): Point[][] {
-  if (lLeg(f) !== null) return fixturePieces(f, 0.5 / 12);
+  if (lLeg(f) !== null || f.kind === "grand-piano") return fixturePieces(f, 0.5 / 12);
   return [fixtureCore(f)];
 }
 

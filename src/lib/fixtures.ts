@@ -435,6 +435,31 @@ export const FIXTURE_TYPES: FixtureType[] = [
     sizes: [24, 36, 48].map((widthIn) => ({ widthIn, depthIn: 12 })),
   },
   {
+    id: "grand-piano",
+    label: "Piano",
+    name: "Grand piano",
+    category: "furniture",
+    description:
+      "Stands free, its straight side toward a wall and the curved side, where the lid opens, toward the room. Leave 36\" behind the keys for the bench.",
+    sizes: [
+      { widthIn: 58, depthIn: 61 },
+      { widthIn: 62, depthIn: 108 },
+    ],
+    sizeNames: { 58: "Baby grand", 62: "Full grand" },
+    freeStanding: true,
+  },
+  {
+    id: "upright-piano",
+    label: "Piano",
+    name: "Upright piano",
+    category: "furniture",
+    description:
+      "Back to an inside wall, away from windows, radiators and sun. Leave 36\" in front for the bench and the player.",
+    sizes: [{ widthIn: 58, depthIn: 25 }],
+    sizeNames: { 58: "Upright" },
+    variantOf: "grand-piano",
+  },
+  {
     id: "tree",
     label: "Tree",
     category: "landscape",
@@ -652,6 +677,8 @@ export const DEFAULT_FIXTURE_SIZES: Record<FixtureKind, FixtureSize> = {
   desk: { widthIn: 48, depthIn: 24 },
   "desk-l": { widthIn: 60, depthIn: 60 },
   bookshelf: { widthIn: 36, depthIn: 12 },
+  "grand-piano": { widthIn: 58, depthIn: 61 },
+  "upright-piano": { widthIn: 58, depthIn: 25 },
   car: { widthIn: CAR_SEDAN_WIDTH_IN, depthIn: 192 },
   "ev-charger": { widthIn: 14, depthIn: 6 },
   tree: { widthIn: 180, depthIn: 180 },
@@ -832,6 +859,10 @@ export function fixtureOutline(f: Pick<Fixture, "kind" | "center" | "rotation" |
       return { x: f.center.x + (Math.cos(t) * f.width) / 2, y: f.center.y + (Math.sin(t) * f.depth) / 2 };
     });
   }
+  if (f.kind === "grand-piano") {
+    const m = f.mirrored ? -1 : 1;
+    return grandPianoShape(f.width, f.depth).map(([u, v]) => fixturePoint(f, u * m, v));
+  }
   const leg = lLeg(f);
   if (leg !== null) {
     const m = f.mirrored ? -1 : 1;
@@ -845,6 +876,65 @@ export function fixtureOutline(f: Pick<Fixture, "kind" | "center" | "rotation" |
   return [fixturePoint(f, -w, -d), fixturePoint(f, w, -d), fixturePoint(f, -w, d)];
 }
 
+/**
+ * A grand piano's case from above, in its own frame (u across, v from its back toward the keys
+ * at depth/2): straight down the bass side, the treble side running straight from the keys a
+ * way, then bending in to a rounded tail.
+ */
+export function grandPianoShape(width: number, depth: number): [number, number][] {
+  const W = width / 2;
+  const D = depth / 2;
+  const at = (a: number, t: number): [number, number] => [-W + a * width, D - t * depth];
+  const bez = (p0: [number, number], p1: [number, number], p2: [number, number], p3: [number, number], n: number) =>
+    Array.from({ length: n }, (_, k): [number, number] => {
+      const t = (k + 1) / n;
+      const s = 1 - t;
+      return [
+        s * s * s * p0[0] + 3 * s * s * t * p1[0] + 3 * s * t * t * p2[0] + t * t * t * p3[0],
+        s * s * s * p0[1] + 3 * s * s * t * p1[1] + 3 * s * t * t * p2[1] + t * t * t * p3[1],
+      ];
+    });
+  const bend = at(1, 0.3);
+  const tail = at(0.4, 0.88);
+  return [
+    at(0, 0),
+    at(1, 0),
+    bend,
+    ...bez(bend, at(1, 0.58), at(0.48, 0.6), tail, 16),
+    ...bez(tail, at(0.36, 0.96), at(0.24, 1), at(0.14, 1), 8),
+    ...bez(at(0.14, 1), at(0.05, 1), at(0, 0.98), at(0, 0.94), 6),
+  ];
+}
+
+/**
+ * A grand piano's case as convex pieces, each pulled in by `inset`: thin slices across it, so
+ * what's tucked into the curve of its side isn't taken to be on it.
+ */
+function grandPianoPieces(width: number, depth: number, inset: number): [number, number][][] {
+  const shape = grandPianoShape(width, depth);
+  const D = depth / 2;
+  /** Where the case crosses the line at `v`: its left and right. */
+  const across = (v: number): [number, number] | null => {
+    const us: number[] = [];
+    shape.forEach(([u0, v0], i) => {
+      const [u1, v1] = shape[(i + 1) % shape.length];
+      if ((v0 - v) * (v1 - v) > 0 || v0 === v1) return;
+      us.push(u0 + ((v - v0) / (v1 - v0)) * (u1 - u0));
+    });
+    return us.length < 2 ? null : [Math.min(...us) + inset, Math.max(...us) - inset];
+  };
+  const slices = 14;
+  const vs = Array.from({ length: slices + 1 }, (_, i) => -D + inset + ((2 * (D - inset)) * i) / slices);
+  const pieces: [number, number][][] = [];
+  for (let i = 0; i < slices; i++) {
+    const a = across(vs[i]);
+    const b = across(vs[i + 1]);
+    if (!a || !b || a[0] >= a[1] || b[0] >= b[1]) continue;
+    pieces.push([[a[0], vs[i]], [a[1], vs[i]], [b[1], vs[i + 1]], [b[0], vs[i + 1]]]);
+  }
+  return pieces;
+}
+
 /** How deep an L's legs are (feet), for one that's an L (a corner desk); else null. */
 export function lLeg(f: Pick<Fixture, "kind" | "width" | "depth">): number | null {
   const legIn = fixtureType(f.kind).lLegIn;
@@ -856,6 +946,10 @@ export function lLeg(f: Pick<Fixture, "kind" | "width" | "depth">): number | nul
  * L stair, so what stands in the crook of the L isn't taken to be on it.
  */
 export function fixturePieces(f: Pick<Fixture, "kind" | "center" | "rotation" | "width" | "depth" | "mirrored">, inset = 0): Point[][] {
+  if (f.kind === "grand-piano") {
+    const m = f.mirrored ? -1 : 1;
+    return grandPianoPieces(f.width, f.depth, inset).map((piece) => piece.map(([u, v]) => fixturePoint(f, u * m, v)));
+  }
   const leg = lLeg(f);
   if (leg !== null) {
     // The leg along its back, and the return down its left (right when mirrored).

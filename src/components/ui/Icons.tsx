@@ -584,6 +584,12 @@ export function FixtureKindIcon({ kind, size = 28, className }: { kind: string; 
           <rect x="11.5" y="14.5" width="9" height="9" rx="2" {...thin} />
         </>
       )}
+      {(kind === "grand-piano" || kind === "upright-piano") && (
+        <>
+          <path d="M7 27.5h18V21c0-3.6-5.6-4.6-7.2-8.4C16.6 9.6 15.6 4.5 11 4.5c-2.6 0-4 1.6-4 4Z" />
+          <path d="M7 24h18M10 24v3.5M13 24v3.5M16 24v3.5M19 24v3.5M22 24v3.5" {...thin} />
+        </>
+      )}
       {kind === "desk-l" && (
         <>
           <path d="M3.5 4.5h25v10h-15v13h-10z" />
